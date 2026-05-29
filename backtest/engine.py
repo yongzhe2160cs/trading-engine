@@ -180,7 +180,39 @@ def run_backtest(
                         if trail_sl < position["sl"]:
                             position["sl"] = trail_sl
 
-            # Check SL / TP hit within the candle (pessimistic: SL first)
+            # ── Partial TP1 (first half exit) ─────────────────────────
+            if (not position["tp1_hit"] and position["tp1"] is not None):
+                tp1_p    = position["tp1"]
+                tp1_size = position["size"] * getattr(p, "partial_tp1_pct", 0.5)
+                tp1_hit  = (side == "long" and hi >= tp1_p) or \
+                           (side == "short" and lo <= tp1_p)
+                if tp1_hit:
+                    fill = tp1_p * (1 - slippage if side == "long" else 1 + slippage)
+                    direction = 1 if side == "long" else -1
+                    pnl1 = direction * (fill - position["entry"]) * tp1_size
+                    equity += pnl1
+                    peak_equity = max(peak_equity, equity)
+
+                    trades.append(Trade(
+                        symbol      = symbol,
+                        side        = side,
+                        entry_time  = position["entry_time"],
+                        entry_price = position["entry"],
+                        exit_time   = ts,
+                        exit_price  = fill,
+                        size        = tp1_size,
+                        sl          = position["sl"],
+                        tp          = tp1_p,
+                        exit_reason = "tp1",
+                    ))
+                    # Reduce size, move SL to breakeven, target TP2
+                    position["size"]    -= tp1_size
+                    position["sl"]       = position["entry"]   # breakeven
+                    position["tp"]       = position["tp2"] if position["tp2"] else position["tp"]
+                    position["tp1_hit"]  = True
+                    equity_curve.append((ts, equity))
+
+            # ── Full exit: SL / TP2 / signal flip ─────────────────────
             exit_price  = None
             exit_reason = None
 
@@ -190,7 +222,7 @@ def run_backtest(
                     exit_reason = "sl"
                 elif hi >= position["tp"]:
                     exit_price  = position["tp"] * (1 - slippage)
-                    exit_reason = "tp"
+                    exit_reason = "tp" if not position["tp1_hit"] else "tp2"
                 # Signal flip exit
                 elif prev["signal"] == -1:
                     exit_price  = row["open"] * (1 - slippage)
@@ -201,7 +233,7 @@ def run_backtest(
                     exit_reason = "sl"
                 elif lo <= position["tp"]:
                     exit_price  = position["tp"] * (1 + slippage)
-                    exit_reason = "tp"
+                    exit_reason = "tp" if not position["tp1_hit"] else "tp2"
                 elif prev["signal"] == 1:
                     exit_price  = row["open"] * (1 + slippage)
                     exit_reason = "signal_exit"
@@ -259,11 +291,24 @@ def run_backtest(
                 risk_amount = equity * rp.risk_per_trade
                 size = risk_amount / stop_dist
 
+                # Partial TP levels
+                use_partial = getattr(p, "partial_tp_enable", False)
+                if use_partial:
+                    tp1_dist = getattr(p, "partial_tp1_r", 1.5) * stop_dist
+                    tp2_dist = getattr(p, "partial_tp2_r", 3.0) * stop_dist
+                    tp1 = entry + tp1_dist if side == "long" else entry - tp1_dist
+                    tp2 = entry + tp2_dist if side == "long" else entry - tp2_dist
+                else:
+                    tp1, tp2 = None, None
+
                 position = {
                     "side":         side,
                     "entry":        entry,
                     "sl":           sl,
                     "tp":           tp,
+                    "tp1":          tp1,    # partial TP1 (or None)
+                    "tp2":          tp2,    # partial TP2 (or None)
+                    "tp1_hit":      False,  # True after first partial exit
                     "size":         size,
                     "entry_time":   ts,
                     "sl_dist":      stop_dist,
