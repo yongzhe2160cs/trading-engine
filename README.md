@@ -38,6 +38,33 @@ CSV columns are auto-detected (timestamp aliases, epoch ms/s or ISO, OHLCV casin
 - **Over-participating does not fix it.** `entry_mode="state"` (hold the trend, not just the crossover) raised exposure but *hurt* risk-adjusted returns everywhere — mid-trend entries buy worse prices and get chopped. Kept as a measured-worse option; default is `"cross"`.
 - **Selectivity generalises.** ADX-on configs do better out-of-sample than loose ones, which overfit in-sample and die OOS. **Do not config-fish on these tiny per-symbol samples.**
 
+### Research-backed strategies (added after the EMA audit)
+
+Three further strategies were implemented test-first and screened on the same
+real data. Each has its own module, runner, and findings write-up in `results/`:
+
+- **Time-Series Momentum — TSMOM (`strategy/tsmom.py`).** Direction = sign of the
+  trailing N-bar return; position vol-targeted (Moskowitz-Ooi-Pedersen 2012).
+  **A real, generalising edge on ETH**: at lookback 336 bars the out-of-sample
+  Sharpe is ~1.2 with +44.7% return while buy-&-hold lost 21.7% over the same
+  window, and OOS > IS (robust, not overfit). BTC is OOS-negative and SOL
+  collapses OOS, so **deploy on ETH only**. The first positive-edge signal found.
+  (`run_tsmom_compare.py`, `results/TSMOM_FINDINGS.md`.)
+- **Delta-neutral funding-rate arb (`strategy/funding_arb.py`) — refuted at real
+  costs.** Mean funding (~0.14-0.23 bp/interval on OKX BTC/ETH/SOL) is far below
+  the ~30 bp two-leg round-trip cost, so threshold entry churns and bleeds ~-12%
+  APR; only a hold-forever variant could work, and its 1.5-2.5% gross carry dies
+  under borrow cost. (`data/download_funding.py`, `results/FUNDING_ARB_FINDINGS.md`.)
+- **BTC-ETH Kalman statistical arbitrage (`strategy/stat_arb.py`) — refuted on 1h.**
+  The Kalman dynamic-hedge-ratio / z-score machinery is correct (profitable on
+  synthetic cointegrated data), but on real BTC-ETH 1h every config loses
+  (OOS Sharpe -0.6 to -8.9): the pair doesn't mean-revert fast enough to beat
+  two-leg costs. Would need finer frequency or a cointegration gate.
+  (`run_statarb_compare.py`, `results/STATARB_FINDINGS.md`.)
+
+The recurring lesson: high-turnover strategies on 1h crypto bars are
+cost-dominated. The one survivor (ETH TSMOM) is low-turnover and directional.
+
 ### Forward test on Bybit testnet, then go live
 ```bash
 python run_forward_test.py --duration-hours 48
