@@ -36,12 +36,44 @@ TRAIL_GRID = {
 }
 
 
-def _sharpe(result) -> float:
+def _metric(result, key: str, default: float = -999.0) -> float:
+    """Parse a (possibly formatted) metric value from a BacktestResult."""
     m = result.metrics()
+    if "error" in m or key not in m:
+        return default
     try:
-        return float(m["sharpe"])
+        return float(str(m[key]).replace("%", "").replace("∞", "inf"))
     except Exception:
-        return -999.0
+        return default
+
+
+# ── Named optimisation objectives ──────────────────────────────────────────
+# Default is the calendar-based daily Sharpe — the per-trade Sharpe ("sharpe")
+# massively overstates risk-adjusted return at low exposure, so optimising on
+# it selects params that look great on a handful of lucky trades. All metrics
+# are already net of fees + funding.
+
+def sharpe_daily_obj(result) -> float:
+    return _metric(result, "sharpe_daily")
+
+def sharpe_obj(result) -> float:
+    return _metric(result, "sharpe")
+
+def calmar_obj(result) -> float:
+    return _metric(result, "calmar")
+
+def return_obj(result) -> float:
+    return _metric(result, "total_return")
+
+OBJECTIVES = {
+    "sharpe_daily": sharpe_daily_obj,
+    "sharpe":       sharpe_obj,
+    "calmar":       calmar_obj,
+    "return":       return_obj,
+}
+
+# Default objective used throughout the optimiser.
+_sharpe = sharpe_daily_obj   # name kept for backward compatibility
 
 
 def grid_search(
@@ -85,7 +117,7 @@ def grid_search(
             best_params = params
 
     results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
-    log.info(f"Grid search: {len(rows)} combos tested. Best Sharpe: {best_score:.2f}")
+    log.info(f"Grid search: {len(rows)} combos tested. Best score: {best_score:.2f}")
     return best_params, best_score, results_df
 
 
@@ -124,7 +156,7 @@ def optimize_trail_params(
             best_params = params
 
     results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
-    log.info(f"Trail grid: {len(rows)} combos. Best Sharpe: {best_score:.2f}")
+    log.info(f"Trail grid: {len(rows)} combos. Best score: {best_score:.2f}")
     return best_params, best_score, results_df
 
 
