@@ -131,6 +131,46 @@ class TestRunBacktest:
         assert max_dd >= -0.15, f"Max DD exceeded expected bound: {max_dd:.2%}"
 
 
+class TestMarkToMarket:
+    """The reported equity curve is marked to market every bar, so it captures
+    open-position drawdown that a realized-only (close-events) curve hides."""
+
+    def test_curve_is_dense(self, bull_ohlcv):
+        """MTM curve has roughly one point per bar — far more than trade count."""
+        p = StrategyParams(adx_filter=False)
+        result = run_backtest(bull_ohlcv, "BULL", params=p)
+        assert len(result.equity_curve) > 5 * max(len(result.trades), 1)
+
+    def test_mtm_drawdown_at_least_as_deep_as_realized(self, bear_ohlcv):
+        """MTM max drawdown must be >= (deeper than) the realized-only drawdown
+        built purely from closed-trade net PnL."""
+        p = StrategyParams(adx_filter=False)
+        result = run_backtest(bear_ohlcv, "BEAR", params=p, initial_equity=10_000)
+
+        # Realized-only equity sequence: cumulate net PnL at each close
+        realized = [10_000.0]
+        for t in result.trades:
+            realized.append(realized[-1] + t.net_pnl)
+        realized = pd.Series(realized)
+        realized_dd = ((realized - realized.cummax()) / realized.cummax()).min()
+
+        eq = result.equity_curve
+        mtm_dd = ((eq - eq.cummax()) / eq.cummax()).min()
+
+        # MTM drawdown is at least as deep (more negative) — small tolerance
+        assert mtm_dd <= realized_dd + 1e-6, (
+            f"MTM dd {mtm_dd:.4f} shallower than realized {realized_dd:.4f}"
+        )
+
+    def test_final_equity_unchanged_by_mtm(self, bull_ohlcv):
+        """Marking to market does not change the final (realized) equity."""
+        p = StrategyParams(adx_filter=False)
+        result = run_backtest(bull_ohlcv, "BULL", params=p, initial_equity=10_000)
+        gross = sum(t.pnl for t in result.trades)
+        fees  = sum(t.fee for t in result.trades)
+        assert result.equity_curve.iloc[-1] == pytest.approx(10_000 + gross - fees, rel=1e-6)
+
+
 class TestBacktestMetrics:
     def test_metrics_returns_dict(self, bull_ohlcv):
         result = run_backtest(bull_ohlcv, "BULL")

@@ -181,9 +181,12 @@ def run_backtest(
     slippage = slippage_bps / 10_000
     fee_rate = fee_bps / 10_000
 
-    equity      = initial_equity
+    equity      = initial_equity   # realized (cash) equity — drives sizing & circuit breakers
     peak_equity = initial_equity
     trades: list[Trade] = []
+    # Mark-to-market equity curve: realized equity + unrealised PnL of any open
+    # position, sampled every bar. This captures open-position drawdown that a
+    # realized-only curve (updated solely at trade closes) would hide.
     equity_curve: list[tuple] = [(df.index[0], equity)]
 
     position: Optional[dict] = None   # current open position
@@ -277,7 +280,6 @@ def run_backtest(
                     # rather than sitting at entry, which almost never allows TP2 to be hit
                     position["be_triggered"] = True
                     position["best_price"]   = fill  # best_price = TP1 fill price
-                    equity_curve.append((ts, equity))
 
             # ── Full exit: SL / TP / signal flip ──────────────────────
             # After TP1 is already closed (tp1_hit), the remainder has a
@@ -351,7 +353,6 @@ def run_backtest(
                     if max_consec_losses > 0 and consec_losses >= max_consec_losses:
                         consec_pause_remaining = consec_cooldown_b
                         consec_losses = 0   # reset counter after triggering pause
-                equity_curve.append((ts, equity))
 
         # ── Check for new entry (only if flat, cooldowns expired) ────
         if position is None and cooldown_remaining == 0 and consec_pause_remaining == 0:
@@ -428,6 +429,14 @@ def run_backtest(
                     "best_price":   entry,
                     "be_triggered": False,
                 }
+
+        # ── Mark-to-market: sample equity (incl. unrealised PnL) every bar ──
+        if position is not None:
+            direction = 1 if position["side"] == "long" else -1
+            unrealised = direction * (row["close"] - position["entry"]) * position["size"]
+        else:
+            unrealised = 0.0
+        equity_curve.append((ts, equity + unrealised))
 
     # Force-close any open position at last bar
     if position is not None:
