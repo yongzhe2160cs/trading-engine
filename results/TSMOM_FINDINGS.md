@@ -1,5 +1,12 @@
 # TSMOM (Time-Series Momentum) — Real-Data Findings
 
+> **UPDATE — read `TSMOM_VALIDATION.md` first.** The single 70/30 split below
+> shows ETH OOS Sharpe ~1.2, but a rolling 6-fold walk-forward does NOT clear
+> the project's |t|>=2 significance gate (ETH lb=720: mean fold Sharpe +0.62,
+> t=0.99). The per-config numbers here are correct; the "deploy on ETH" call is
+> downgraded to **promising but unproven — do not deploy real size yet.**
+
+
 Strategy: Moskowitz, Ooi, Pedersen (2012). Direction = sign of trailing N-bar
 return; position sized by inverse realised volatility (vol-targeting), leverage
 capped at 2.0. Leak-free: the position decided at the close of bar *t* is applied
