@@ -46,6 +46,36 @@ def _row(m: dict) -> str:
             f"maxDD={m['max_drawdown']:>8} n={m['n_trades']:>3} expo={m['exposure']:>5}")
 
 
+def rolling_wfo(data, n_folds, equity):
+    """Split each symbol's history into n_folds equal sequential windows and run
+    the SHIPPED default config (no per-fold tuning) on each. Reports sharpe_daily
+    per fold + the across-fold mean/std → an honest read on stability, not a
+    single lucky/unlucky split."""
+    import statistics
+    for sym, df in data.items():
+        bounds = [int(len(df) * k / n_folds) for k in range(n_folds + 1)]
+        print(f"\n{'='*90}\n{sym}  rolling WFO ({n_folds} folds, shipped default config)\n{'='*90}")
+        sharpes = []
+        for i in range(n_folds):
+            sl = df.iloc[bounds[i]:bounds[i + 1]]
+            m = run_backtest(sl, sym, params=STRATEGY, risk_params=RISK,
+                             initial_equity=equity).metrics()
+            if "error" in m:
+                print(f"  fold {i+1}: {m['error']}")
+                continue
+            sd = float(str(m["sharpe_daily"]))
+            sharpes.append(sd)
+            print(f"  fold {i+1} {sl.index[0].date()}→{sl.index[-1].date()}: "
+                  f"ret={m['total_return']:>8} sharpeD={m['sharpe_daily']:>6} "
+                  f"n={m['n_trades']:>3} expo={m['exposure']:>5}")
+        if len(sharpes) > 1:
+            mean = statistics.mean(sharpes)
+            sd = statistics.pstdev(sharpes)
+            pos = sum(1 for s in sharpes if s > 0)
+            print(f"  → sharpeD across folds: mean={mean:+.2f} std={sd:.2f} "
+                  f"positive={pos}/{len(sharpes)}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="data/cache")
@@ -53,11 +83,18 @@ def main():
     ap.add_argument("--timeframe", default=TIMEFRAME)
     ap.add_argument("--is_pct", type=float, default=0.70)
     ap.add_argument("--equity", type=float, default=10_000.0)
+    ap.add_argument("--rolling", type=int, default=0,
+                    help="N sequential folds: report the DEFAULT config's "
+                         "sharpe_daily per fold (fixed params, no per-fold tuning)")
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
     if not data:
         print("No data loaded.")
+        return
+
+    if args.rolling > 0:
+        rolling_wfo(data, args.rolling, args.equity)
         return
 
     for sym, df in data.items():
