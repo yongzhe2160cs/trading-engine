@@ -214,35 +214,50 @@ def run_backtest(
                         initial_sl  = position["initial_sl"],
                         initial_tp  = position["initial_tp"],
                     ))
-                    # Reduce size, move SL to breakeven, target TP2
-                    position["size"]    -= tp1_size
-                    position["sl"]       = position["entry"]   # breakeven
-                    position["tp"]       = position["tp2"] if position["tp2"] else position["tp"]
-                    position["tp1_hit"]  = True
+                    # Reduce size; trail the remainder from TP1 level
+                    position["size"]        -= tp1_size
+                    position["sl"]           = position["entry"]   # floor at breakeven
+                    position["tp"]           = position["tp2"] if position["tp2"] else position["tp"]
+                    position["tp1_hit"]      = True
+                    # Engage trailing immediately from TP1 so SL = TP1 - trail_atr
+                    # rather than sitting at entry, which almost never allows TP2 to be hit
+                    position["be_triggered"] = True
+                    position["best_price"]   = fill  # best_price = TP1 fill price
                     equity_curve.append((ts, equity))
 
-            # ── Full exit: SL / TP2 / signal flip ─────────────────────
+            # ── Full exit: SL / TP / signal flip ──────────────────────
+            # After TP1 is already closed (tp1_hit), the remainder has a
+            # fixed TP2 target and a trailing SL. Check TP2 first — it
+            # represents a resting limit order that fills on the way up,
+            # before any subsequent intrabar pullback to the trailing SL.
             exit_price  = None
             exit_reason = None
 
             if side == "long":
-                if lo <= position["sl"]:
+                tp_val = position["tp"]
+                if position["tp1_hit"] and hi >= tp_val:
+                    exit_price  = tp_val * (1 - slippage)
+                    exit_reason = "tp2"
+                elif lo <= position["sl"]:
                     exit_price  = position["sl"] * (1 - slippage)
                     exit_reason = "sl"
-                elif hi >= position["tp"]:
-                    exit_price  = position["tp"] * (1 - slippage)
-                    exit_reason = "tp" if not position["tp1_hit"] else "tp2"
-                # Signal flip exit
+                elif not position["tp1_hit"] and hi >= tp_val:
+                    exit_price  = tp_val * (1 - slippage)
+                    exit_reason = "tp"
                 elif prev["signal"] == -1:
                     exit_price  = row["open"] * (1 - slippage)
                     exit_reason = "signal_exit"
             else:  # short
-                if hi >= position["sl"]:
+                tp_val = position["tp"]
+                if position["tp1_hit"] and lo <= tp_val:
+                    exit_price  = tp_val * (1 + slippage)
+                    exit_reason = "tp2"
+                elif hi >= position["sl"]:
                     exit_price  = position["sl"] * (1 + slippage)
                     exit_reason = "sl"
-                elif lo <= position["tp"]:
-                    exit_price  = position["tp"] * (1 + slippage)
-                    exit_reason = "tp" if not position["tp1_hit"] else "tp2"
+                elif not position["tp1_hit"] and lo <= tp_val:
+                    exit_price  = tp_val * (1 + slippage)
+                    exit_reason = "tp"
                 elif prev["signal"] == 1:
                     exit_price  = row["open"] * (1 + slippage)
                     exit_reason = "signal_exit"

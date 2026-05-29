@@ -56,7 +56,7 @@ class StrategyParams:
     partial_tp_enable: bool  = True
     partial_tp1_r:     float = 1.5  # first exit at 1.5R (locks in 50% position)
     partial_tp1_pct:   float = 0.5  # fraction to close at TP1
-    partial_tp2_r:     float = 3.0  # second exit at 3R (remainder trails from breakeven)
+    partial_tp2_r:     float = 2.0  # second exit at 2R — sweep shows this maximises TP2 reach
 
 STRATEGY = StrategyParams()
 
