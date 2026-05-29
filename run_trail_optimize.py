@@ -61,7 +61,7 @@ def walk_forward_trail(
 
         oos = run_backtest(test_df, symbol, params=best_p)
         m   = oos.metrics()
-        log.info(f"  OOS: return={m['total_return']}  sharpe={m['sharpe']}  "
+        log.info(f"  OOS: return={m['total_return']}  sharpe={m['sharpe_daily']}  "
                  f"win={m['win_rate']}  trades={m['n_trades']}")
 
         oos_rows.append({
@@ -70,7 +70,7 @@ def walk_forward_trail(
             "trail_atr_mult": best_p.trail_atr_mult,
             "is_sharpe":      best_s,
             "oos_return":     m["total_return"],
-            "oos_sharpe":     m["sharpe"],
+            "oos_sharpe":     m["sharpe_daily"],
             "oos_win_rate":   m["win_rate"],
             "oos_trades":     m["n_trades"],
         })
@@ -91,7 +91,7 @@ def full_grid_heatmap(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
                 rows.append({
                     "trail_be_r":     be_r,
                     "trail_atr_mult": atr_m,
-                    "sharpe":         float(m["sharpe"]),
+                    "sharpe":         float(m["sharpe_daily"]),
                     "total_return":   m["total_return"],
                     "win_rate":       m["win_rate"],
                     "max_drawdown":   m["max_drawdown"],

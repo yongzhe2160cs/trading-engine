@@ -43,17 +43,17 @@ def compare_one(df: pd.DataFrame, symbol: str) -> dict:
 
     return {
         "adx_on_return":   _f(m_on,  "total_return"),
-        "adx_on_sharpe":   _f(m_on,  "sharpe"),
+        "adx_on_sharpe":   _f(m_on,  "sharpe_daily"),
         "adx_on_maxdd":    _f(m_on,  "max_drawdown"),
         "adx_on_winrate":  _f(m_on,  "win_rate"),
         "adx_on_trades":   m_on.get("n_trades", 0),
         "adx_off_return":  _f(m_off, "total_return"),
-        "adx_off_sharpe":  _f(m_off, "sharpe"),
+        "adx_off_sharpe":  _f(m_off, "sharpe_daily"),
         "adx_off_maxdd":   _f(m_off, "max_drawdown"),
         "adx_off_winrate": _f(m_off, "win_rate"),
         "adx_off_trades":  m_off.get("n_trades", 0),
         "return_delta":    _f(m_on, "total_return") - _f(m_off, "total_return"),
-        "sharpe_delta":    _f(m_on, "sharpe")       - _f(m_off, "sharpe"),
+        "sharpe_delta":    _f(m_on, "sharpe_daily") - _f(m_off, "sharpe_daily"),
     }
 
 
