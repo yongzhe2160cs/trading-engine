@@ -29,6 +29,12 @@ PARAM_GRID = {
     "atr_tp_mult": [2.5, 3.0],
 }
 
+# Focused grid for trailing-stop parameters
+TRAIL_GRID = {
+    "trail_be_r":     [0.5, 1.0, 1.5, 2.0],
+    "trail_atr_mult": [1.0, 1.5, 2.0, 2.5, 3.0],
+}
+
 
 def _sharpe(result) -> float:
     m = result.metrics()
@@ -71,6 +77,45 @@ def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> 
 
     results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
     log.info(f"Grid search: {len(rows)} combos tested. Best Sharpe: {best_score:.2f}")
+    return best_params, best_score, results_df
+
+
+def optimize_trail_params(
+    df: pd.DataFrame,
+    symbol: str,
+    base_params=None,
+    score_fn: Callable = _sharpe,
+) -> tuple:
+    """
+    Grid search over TRAIL_GRID holding all other strategy params fixed.
+    Returns (best_params, best_score, results_df).
+    """
+    from dataclasses import replace as dc_replace
+    base = base_params or StrategyParams()
+    keys   = list(TRAIL_GRID.keys())
+    values = list(TRAIL_GRID.values())
+    combos = list(itertools.product(*values))
+
+    rows = []
+    best_score  = -np.inf
+    best_params = None
+
+    for combo in combos:
+        kw = dict(zip(keys, combo))
+        params = dc_replace(base, **kw)
+        try:
+            result = run_backtest(df, symbol, params=params)
+            score  = score_fn(result)
+        except Exception as e:
+            log.debug(f"Trail combo {kw} failed: {e}")
+            continue
+        rows.append({**kw, "score": score, "n_trades": len(result.trades)})
+        if score > best_score and len(result.trades) >= 3:
+            best_score  = score
+            best_params = params
+
+    results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
+    log.info(f"Trail grid: {len(rows)} combos. Best Sharpe: {best_score:.2f}")
     return best_params, best_score, results_df
 
 

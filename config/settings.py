@@ -46,8 +46,8 @@ class StrategyParams:
     htf_resample: str = "4h"       # resample timeframe for ema_trend ("" = use 1h)
     # Trailing stop
     trail_enable:   bool  = True
-    trail_be_r:     float = 1.0    # move SL to breakeven after 1R of unrealised profit
-    trail_atr_mult: float = 2.0    # once BE triggered, trail SL at N*ATR from best price
+    trail_be_r:     float = 2.0    # move SL to breakeven after 2R of unrealised profit (WFO result)
+    trail_atr_mult: float = 1.0    # once BE triggered, trail SL at 1*ATR from best price (WFO result)
 
 STRATEGY = StrategyParams()
 
