@@ -31,25 +31,51 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     p = params or P
     df = df.copy()
 
+    # ── ADX trend filter ──────────────────────────────────────────────
     adx_ok = (
         (df["adx"] > p.adx_threshold)
         if getattr(p, "adx_filter", False) and "adx" in df.columns
         else pd.Series(True, index=df.index)
     )
 
+    # ── RSI regime adaptation ─────────────────────────────────────────
+    # In strongly trending markets (ADX > threshold * strong_mult), relax
+    # the RSI overbought/oversold bounds to avoid filtering out trend entries.
+    rsi_ob_trending = getattr(p, "rsi_ob_trending", p.rsi_ob)
+    rsi_os_trending = getattr(p, "rsi_os_trending", p.rsi_os)
+    strong_mult     = getattr(p, "adx_strong_mult", 1.5)
+    if "adx" in df.columns and rsi_ob_trending != p.rsi_ob:
+        strong_trend = df["adx"] > p.adx_threshold * strong_mult
+        rsi_ob_eff   = strong_trend.map({True: rsi_ob_trending, False: p.rsi_ob})
+        rsi_os_eff   = strong_trend.map({True: rsi_os_trending, False: p.rsi_os})
+    else:
+        rsi_ob_eff   = pd.Series(p.rsi_ob,  index=df.index)
+        rsi_os_eff   = pd.Series(p.rsi_os,  index=df.index)
+
+    # ── Volatility percentile filter ──────────────────────────────────
+    # Block entries when current ATR/price is in the top (1 - vol_filter_pct)
+    # of the rolling distribution — prevents entering in spike-volatility.
+    if getattr(p, "vol_filter", False) and "atr_pct_rank" in df.columns:
+        pct     = getattr(p, "vol_filter_pct", 0.80)
+        vol_ok  = df["atr_pct_rank"] <= pct
+    else:
+        vol_ok  = pd.Series(True, index=df.index)
+
     long_cond = (
         df["ema_cross_up"]
         & df["trend_bull"]
-        & df["rsi"].between(40, p.rsi_ob)
+        & (df["rsi"] >= 40) & (df["rsi"] <= rsi_ob_eff)
         & (df["vol_ratio"] > 1.0)
         & adx_ok
+        & vol_ok
     )
     short_cond = (
         df["ema_cross_down"]
         & ~df["trend_bull"]
-        & df["rsi"].between(p.rsi_os, 60)
+        & (df["rsi"] >= rsi_os_eff) & (df["rsi"] <= 60)
         & (df["vol_ratio"] > 1.0)
         & adx_ok
+        & vol_ok
     )
 
     df["signal"] = 0

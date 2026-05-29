@@ -91,6 +91,12 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     df["atr"]       = atr(df["high"], df["low"], c, p.atr_period)
     df["vol_ratio"] = volume_ratio(df["volume"], p.volume_ma)
     df["adx"]       = adx(df["high"], df["low"], c, getattr(p, "adx_period", 14))
+
+    # Volatility percentile rank (ATR as % of price, rolling percentile)
+    if getattr(p, "vol_filter", False):
+        lb = getattr(p, "vol_filter_lookback", 200)
+        df["atr_pct_rank"] = (df["atr"] / c).rolling(lb).rank(pct=True)
+
     # Derived
     df["ema_bull"]       = (df["ema_fast"] > df["ema_slow"]).astype(bool)
     df["trend_bull"]     = (c > df["ema_trend"]).astype(bool)

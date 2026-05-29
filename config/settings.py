@@ -43,15 +43,24 @@ class StrategyParams:
     atr_tp_mult: float = 3.0       # take-profit = entry ± atr_tp_mult * ATR (R:R = 1.5)
     volume_ma:  int   = 20         # volume confirmation period
     # ADX trend-strength filter
-    adx_period:    int   = 14
-    adx_threshold: float = 25.0    # only trade when ADX > this (trending market)
-    adx_filter:    bool  = True    # set False to disable
+    adx_period:       int   = 14
+    adx_threshold:    float = 25.0    # only trade when ADX > this (trending market)
+    adx_filter:       bool  = True    # set False to disable
+    adx_strong_mult:  float = 0.8     # ADX * mult = "strong trend" threshold for RSI relaxation
+                                       # effective threshold = 25 * 0.8 = 20; sweep shows this optimal
+    # RSI regime adaptation: relax OB/OS thresholds in strongly trending markets
+    rsi_ob_trending:  float = 75.0    # RSI OB threshold when ADX > adx_threshold * adx_strong_mult
+    rsi_os_trending:  float = 25.0    # RSI OS threshold in strong trend
     # Multi-timeframe trend filter
     htf_resample: str = "4h"       # resample timeframe for ema_trend ("" = use 1h)
     # Trailing stop
     trail_enable:   bool  = True
     trail_be_r:     float = 2.0    # move SL to breakeven after 2R of unrealised profit (WFO result)
     trail_atr_mult: float = 1.0    # once BE triggered, trail SL at 1*ATR from best price (WFO result)
+    # Volatility percentile filter: skip entries during peak-ATR periods
+    vol_filter:          bool  = True
+    vol_filter_pct:      float = 0.80   # block entries when ATR/price is in top 20%
+    vol_filter_lookback: int   = 200    # rolling window for percentile rank
     # Re-entry cooldown: bars to wait after a trade closes before entering again
     cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Partial take-profit
