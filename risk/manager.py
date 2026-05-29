@@ -43,7 +43,9 @@ class RiskManager:
     _halted:         bool   = field(init=False, default=False)
     open_positions:  dict   = field(default_factory=dict)   # symbol → Position
     # Per-symbol daily P&L tracking (dollar amounts)
-    _symbol_daily_pnl: dict = field(default_factory=dict)   # symbol → cumulative daily $ P&L
+    _symbol_daily_pnl:    dict = field(default_factory=dict)
+    # Consecutive-loss counter
+    _consec_losses:       int  = field(init=False, default=0)
 
     def __post_init__(self):
         self._peak_equity  = self.equity
@@ -63,8 +65,15 @@ class RiskManager:
         self._peak_equity = max(self._peak_equity, new_equity)
 
     def record_trade_pnl(self, symbol: str, pnl: float) -> None:
-        """Call after each closed trade to track per-symbol daily P&L."""
+        """Call after each closed trade to update per-symbol P&L and streak counter."""
         self._symbol_daily_pnl[symbol] = self._symbol_daily_pnl.get(symbol, 0.0) + pnl
+
+    def record_trade_result(self, pnl: float) -> None:
+        """Update consecutive-loss counter. Call after every completed trade."""
+        if pnl > 0:
+            self._consec_losses = 0
+        else:
+            self._consec_losses += 1
 
     def can_trade(self, symbol: str | None = None) -> tuple[bool, str]:
         """Return (True, '') if trading is allowed, or (False, reason) otherwise."""
@@ -88,6 +97,16 @@ class RiskManager:
         # Concurrent positions (portfolio-wide)
         if len(self.open_positions) >= self.params.max_open_trades:
             return False, "max open trades"
+
+        # Portfolio heat circuit-breaker
+        max_heat = getattr(self.params, "max_portfolio_heat", None)
+        if max_heat and max_heat > 0 and self.portfolio_heat >= max_heat:
+            return False, f"portfolio heat {self.portfolio_heat:.1%} ≥ {max_heat:.1%}"
+
+        # Consecutive-loss circuit-breaker
+        max_cl = getattr(self.params, "max_consec_losses", 0)
+        if max_cl and self._consec_losses >= max_cl:
+            return False, f"consecutive losses: {self._consec_losses} ≥ {max_cl}"
 
         # Per-symbol daily loss limit
         if symbol is not None:
@@ -156,6 +175,18 @@ class RiskManager:
     # ------------------------------------------------------------------
     # Convenience properties
     # ------------------------------------------------------------------
+
+    @property
+    def portfolio_heat(self) -> float:
+        """Total open risk as a fraction of equity: sum(sl_dist * size) / equity."""
+        if self.equity <= 0:
+            return 0.0
+        total_risk = sum(
+            pos.sl_dist * pos.size
+            for pos in self.open_positions.values()
+            if pos.sl_dist > 0
+        )
+        return total_risk / self.equity
 
     @property
     def drawdown(self) -> float:

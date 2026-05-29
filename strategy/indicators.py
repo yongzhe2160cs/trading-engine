@@ -93,7 +93,9 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     df["adx"]       = adx(df["high"], df["low"], c, getattr(p, "adx_period", 14))
 
     # Volatility percentile rank (ATR as % of price, rolling percentile)
-    if getattr(p, "vol_filter", False):
+    # Computed whenever vol_filter OR atr_sl_adaptive is enabled
+    need_vol_rank = getattr(p, "vol_filter", False) or getattr(p, "atr_sl_adaptive", False)
+    if need_vol_rank:
         lb = getattr(p, "vol_filter_lookback", 200)
         df["atr_pct_rank"] = (df["atr"] / c).rolling(lb).rank(pct=True)
 

@@ -61,6 +61,13 @@ class StrategyParams:
     vol_filter:          bool  = True
     vol_filter_pct:      float = 0.80   # block entries when ATR/price is in top 20%
     vol_filter_lookback: int   = 200    # rolling window for percentile rank
+    # Adaptive ATR stop multiplier: widen/tighten based on vol regime
+    atr_sl_adaptive: bool  = True
+    atr_sl_lo_pct:   float = 0.33  # below this vol rank → tight stop
+    atr_sl_hi_pct:   float = 0.67  # above this vol rank → wide stop
+    atr_sl_lo_mult:  float = 1.5   # SL multiplier in low-vol regime
+    atr_sl_hi_mult:  float = 2.5   # SL multiplier in high-vol regime
+    # (atr_sl_mult is used in the middle regime and as the TP reference ratio)
     # Re-entry cooldown: bars to wait after a trade closes before entering again
     cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Partial take-profit
@@ -83,6 +90,9 @@ class RiskParams:
     min_rrr:                float = 1.5    # minimum risk-reward ratio to enter
     max_symbol_daily_loss:  float = 0.02   # per-symbol: block new entries if symbol lost > 2 % today
     corr_discount:          float = 0.50   # reduce size by this fraction when a correlated asset is open
+    max_portfolio_heat:     float = 0.03   # max total open risk (sum sl_dist*size / equity)
+    max_consec_losses:      int   = 4      # pause after N consecutive losses (0 = disabled)
+    consec_loss_cooldown:   int   = 168    # bars to wait after hitting the limit (168 = 7 days on 1h)
 
 # Symbols treated as a single correlation cluster (all highly correlated to BTC)
 CORR_GROUP: frozenset = frozenset({

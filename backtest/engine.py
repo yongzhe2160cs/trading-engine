@@ -121,6 +121,23 @@ class BacktestResult:
         log.info(f"{'='*50}\n")
 
 
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _adaptive_sl_mult(p, vol_rank: float) -> float:
+    """Return the ATR stop multiplier appropriate for the current vol regime."""
+    if not getattr(p, "atr_sl_adaptive", False) or pd.isna(vol_rank):
+        return p.atr_sl_mult
+    lo_pct  = getattr(p, "atr_sl_lo_pct",  0.33)
+    hi_pct  = getattr(p, "atr_sl_hi_pct",  0.67)
+    lo_mult = getattr(p, "atr_sl_lo_mult",  1.5)
+    hi_mult = getattr(p, "atr_sl_hi_mult",  2.5)
+    if vol_rank < lo_pct:
+        return lo_mult
+    if vol_rank > hi_pct:
+        return hi_mult
+    return p.atr_sl_mult
+
+
 # ── Core engine ───────────────────────────────────────────────────────────────
 
 def run_backtest(
@@ -151,9 +168,13 @@ def run_backtest(
     equity_curve: list[tuple] = [(df.index[0], equity)]
 
     position: Optional[dict] = None   # current open position
-    cooldown_remaining: int  = 0      # bars until next entry is allowed
+    cooldown_remaining:    int = 0    # bars until next entry is allowed
+    consec_losses:         int = 0    # consecutive losing trades
+    consec_pause_remaining:int = 0    # bars remaining in consecutive-loss pause
 
-    cooldown_bars = getattr(p, "cooldown_bars", 0)
+    cooldown_bars      = getattr(p,  "cooldown_bars",         0)
+    max_consec_losses  = getattr(rp, "max_consec_losses",     0)
+    consec_cooldown_b  = getattr(rp, "consec_loss_cooldown",  48)
 
     for i in range(1, len(df)):
         row    = df.iloc[i]
@@ -162,6 +183,8 @@ def run_backtest(
 
         if cooldown_remaining > 0:
             cooldown_remaining -= 1
+        if consec_pause_remaining > 0:
+            consec_pause_remaining -= 1
 
         # ── Manage open position ──────────────────────────────────────
         if position is not None:
@@ -289,11 +312,19 @@ def run_backtest(
                     initial_tp  = position["initial_tp"],
                 ))
                 position = None
-                cooldown_remaining = cooldown_bars   # start cooldown after each close
+                cooldown_remaining = cooldown_bars
+                # Track consecutive losses; trigger timed pause at limit
+                if pnl > 0:
+                    consec_losses = 0
+                else:
+                    consec_losses += 1
+                    if max_consec_losses > 0 and consec_losses >= max_consec_losses:
+                        consec_pause_remaining = consec_cooldown_b
+                        consec_losses = 0   # reset counter after triggering pause
                 equity_curve.append((ts, equity))
 
-        # ── Check for new entry (only if flat and cooldown expired) ───
-        if position is None and cooldown_remaining == 0:
+        # ── Check for new entry (only if flat, cooldowns expired) ────
+        if position is None and cooldown_remaining == 0 and consec_pause_remaining == 0:
             sig_val = prev["signal"]      # signal fires on prev close
             if sig_val != 0:
                 side = "long" if sig_val == 1 else "short"
@@ -305,10 +336,16 @@ def run_backtest(
                 if pd.isna(atr_val) or atr_val == 0:
                     continue
 
-                sl = entry - p.atr_sl_mult * atr_val if side == "long" else entry + p.atr_sl_mult * atr_val
-                tp = entry + p.atr_tp_mult * atr_val if side == "long" else entry - p.atr_tp_mult * atr_val
-                stop_dist = p.atr_sl_mult * atr_val
-                reward    = p.atr_tp_mult * atr_val
+                # Adaptive SL multiplier based on current vol regime
+                vol_rank  = prev.get("atr_pct_rank", float("nan"))
+                sl_mult   = _adaptive_sl_mult(p, vol_rank)
+                # TP maintains the same R:R as the default atr_tp_mult / atr_sl_mult
+                tp_mult   = sl_mult * (p.atr_tp_mult / p.atr_sl_mult)
+
+                sl = entry - sl_mult * atr_val if side == "long" else entry + sl_mult * atr_val
+                tp = entry + tp_mult * atr_val if side == "long" else entry - tp_mult * atr_val
+                stop_dist = sl_mult * atr_val
+                reward    = tp_mult * atr_val
 
                 # Risk checks (RRR is exact by construction; still validate)
                 if stop_dist == 0:
@@ -320,6 +357,8 @@ def run_backtest(
                 dd = (peak_equity - equity) / peak_equity
                 if dd > rp.max_total_dd:
                     continue
+
+                # (consecutive-loss pause handled via consec_pause_remaining check above)
 
                 risk_amount = equity * rp.risk_per_trade
                 size = risk_amount / stop_dist
