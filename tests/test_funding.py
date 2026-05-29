@@ -63,3 +63,23 @@ class TestFundingCost:
         assert all(t.funding >= 0 for t in rf.trades)
         # At least one multi-window trade should carry funding
         assert any(t.funding > 0 for t in rf.trades)
+
+
+class TestFundingBarTiming:
+    def test_is_funding_bar_hourly(self):
+        import pandas as pd
+        from backtest.engine import _is_funding_bar
+        fh = (0, 8, 16)
+        assert _is_funding_bar(pd.Timestamp("2024-01-01 08:00", tz="UTC"), fh)
+        assert _is_funding_bar(pd.Timestamp("2024-01-01 16:00", tz="UTC"), fh)
+        assert not _is_funding_bar(pd.Timestamp("2024-01-01 09:00", tz="UTC"), fh)
+
+    def test_is_funding_bar_subhourly_charged_once(self):
+        """Within a funding hour, only the :00 sub-hourly bar settles funding."""
+        import pandas as pd
+        from backtest.engine import _is_funding_bar
+        fh = (0, 8, 16)
+        assert _is_funding_bar(pd.Timestamp("2024-01-01 08:00", tz="UTC"), fh)
+        assert not _is_funding_bar(pd.Timestamp("2024-01-01 08:15", tz="UTC"), fh)
+        assert not _is_funding_bar(pd.Timestamp("2024-01-01 08:30", tz="UTC"), fh)
+        assert not _is_funding_bar(pd.Timestamp("2024-01-01 08:45", tz="UTC"), fh)

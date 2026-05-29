@@ -186,6 +186,13 @@ class BacktestResult:
 from strategy.indicators import adaptive_sl_mult as _adaptive_sl_mult
 
 
+def _is_funding_bar(ts, funding_hours) -> bool:
+    """True if *ts* is a funding settlement instant. Requires minute == 0 so
+    sub-hourly bars (e.g. 15m at 08:15/08:30/08:45) aren't charged multiple
+    times within a single funding hour."""
+    return ts.hour in funding_hours and ts.minute == 0
+
+
 def _adx_scale(rp, adx_value: float | None) -> float:
     """Return the ADX-strength size multiplier (1.0 if disabled or no ADX)."""
     if adx_value is None or not getattr(rp, "adx_size_scale", False):
@@ -283,7 +290,7 @@ def run_backtest(
             atr_now = row["atr"]
 
             # Funding settlement: charged on notional at each funding timestamp held.
-            if funding_rate > 0 and ts.hour in funding_hours:
+            if funding_rate > 0 and _is_funding_bar(ts, funding_hours):
                 f = funding_rate * row["close"] * position["size"]
                 equity -= f
                 position["funding_unallocated"] += f
