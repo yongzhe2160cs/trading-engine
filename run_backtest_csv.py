@@ -33,6 +33,8 @@ def main():
     ap.add_argument("--timeframe", default=TIMEFRAME)
     ap.add_argument("--equity", type=float, default=10_000.0)
     ap.add_argument("--report", action="store_true", help="write HTML report per symbol")
+    ap.add_argument("--mc", type=int, default=0,
+                    help="Monte-Carlo bootstrap sims per symbol (0 = off)")
     args = ap.parse_args()
 
     if not args.files and not args.dir:
@@ -67,6 +69,10 @@ def main():
             log.info(f"  {k:<16}: {v}")
         summary.append((label, m))
         results[label] = result
+
+        if args.mc > 0:
+            from analysis.montecarlo import bootstrap, format_report
+            log.info("\n" + format_report(bootstrap(result, n_sims=args.mc, seed=1)))
 
         if args.report:
             try:
