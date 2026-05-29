@@ -16,6 +16,40 @@ from risk.manager import RiskManager, Position
 from config.settings import StrategyParams, RiskParams
 
 
+class TestMinEdgeFilter:
+    """Cost-aware guardrail: reject entries whose TP move can't clear costs."""
+
+    def _signals_df(self, params):
+        df = _make_ohlcv(1000, trend=0.0008, vol=0.005, seed=2)
+        df = add_indicators(df, params)
+        return generate_signals(df, params)
+
+    def test_huge_mult_blocks_all_entries(self):
+        """An absurd cost multiple should suppress every signal."""
+        p = StrategyParams(adx_filter=False, min_edge_filter=True,
+                           min_edge_cost_mult=1e9)
+        sig = self._signals_df(p)
+        assert (sig["signal"] == 0).all()
+
+    def test_disabled_allows_more_or_equal_signals(self):
+        off = StrategyParams(adx_filter=False, min_edge_filter=False)
+        on  = StrategyParams(adx_filter=False, min_edge_filter=True,
+                             min_edge_cost_mult=25.0)
+        n_off = int((self._signals_df(off)["signal"] != 0).sum())
+        n_on  = int((self._signals_df(on)["signal"]  != 0).sum())
+        assert n_on <= n_off
+
+    def test_conservative_default_is_non_destructive(self):
+        """The shipped default (mult=6) should not wipe out trading on normal vol."""
+        off = StrategyParams(adx_filter=False, min_edge_filter=False)
+        on  = StrategyParams(adx_filter=False)  # defaults: filter on, mult=6
+        n_off = int((self._signals_df(off)["signal"] != 0).sum())
+        n_on  = int((self._signals_df(on)["signal"]  != 0).sum())
+        assert n_on > 0
+        # On typical volatility the conservative guard removes few/no signals
+        assert n_on >= 0.9 * n_off
+
+
 # ── adaptive_sl_mult in generate_signals ─────────────────────────────────────
 
 class TestAdaptiveATRInSignals:

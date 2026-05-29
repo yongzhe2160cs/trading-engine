@@ -70,6 +70,24 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         long_regime  = pd.Series(True, index=df.index)
         short_regime = pd.Series(True, index=df.index)
 
+    # ── Per-bar adaptive SL/TP multipliers (needed by the edge filter too) ─
+    if getattr(p, "atr_sl_adaptive", False) and "atr_pct_rank" in df.columns:
+        sl_mults = df["atr_pct_rank"].apply(lambda r: adaptive_sl_mult(r, p))
+        tp_mults = sl_mults * (p.atr_tp_mult / p.atr_sl_mult)
+    else:
+        sl_mults = pd.Series(p.atr_sl_mult, index=df.index)
+        tp_mults = pd.Series(p.atr_tp_mult, index=df.index)
+
+    # ── Minimum net-edge filter ───────────────────────────────────────────
+    # Reject entries whose take-profit move (gross %) is too small relative to
+    # estimated round-trip trading cost — those trades cannot beat fees.
+    if getattr(p, "min_edge_filter", False):
+        tp_move_pct = tp_mults * df["atr"] / df["close"]
+        cost_pct    = getattr(p, "est_round_trip_cost_bps", 12.0) / 10_000
+        edge_ok     = tp_move_pct >= getattr(p, "min_edge_cost_mult", 6.0) * cost_pct
+    else:
+        edge_ok     = pd.Series(True, index=df.index)
+
     long_cond = (
         df["ema_cross_up"]
         & df["trend_bull"]
@@ -77,6 +95,7 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         & (df["vol_ratio"] > 1.0)
         & adx_ok
         & vol_ok
+        & edge_ok
         & long_regime
     )
     short_cond = (
@@ -86,6 +105,7 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         & (df["vol_ratio"] > 1.0)
         & adx_ok
         & vol_ok
+        & edge_ok
         & short_regime
     )
 
@@ -94,16 +114,9 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     df.loc[short_cond, "signal"] = -1
 
     # ── SL / TP levels with adaptive ATR multiplier ───────────────────
-    # Compute per-bar adaptive SL multiplier using the vol-percentile rank.
-    # This makes SL/TP in signals consistent with the backtest engine,
-    # so the live trader always uses the correct (regime-aware) stop distance.
-    if getattr(p, "atr_sl_adaptive", False) and "atr_pct_rank" in df.columns:
-        sl_mults = df["atr_pct_rank"].apply(lambda r: adaptive_sl_mult(r, p))
-        tp_mults = sl_mults * (p.atr_tp_mult / p.atr_sl_mult)
-    else:
-        sl_mults = pd.Series(p.atr_sl_mult, index=df.index)
-        tp_mults = pd.Series(p.atr_tp_mult, index=df.index)
-
+    # sl_mults / tp_mults were computed above (shared with the edge filter),
+    # keeping SL/TP in signals consistent with the backtest engine so the live
+    # trader always uses the correct (regime-aware) stop distance.
     trade_mask = df["signal"] != 0
     df["sl_price"] = np.nan
     df["tp_price"] = np.nan

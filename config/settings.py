@@ -74,6 +74,13 @@ class StrategyParams:
     regime_filter:    bool  = False
     regime_lookback:  int   = 48      # bars for regime determination (48h = 2 days)
     regime_consensus: float = 0.80    # fraction of lookback bars that must agree on direction
+    # Minimum net-edge filter: skip entries whose take-profit move is too small
+    # to clear round-trip trading costs (fees + slippage). Every round trip costs
+    # ~2×taker + 2×slippage ≈ 12 bps of notional; a low-vol trade with a tiny TP
+    # target has negative expectancy before it starts.
+    min_edge_filter:        bool  = True
+    min_edge_cost_mult:     float = 6.0    # TP move must be ≥ this × round-trip cost
+    est_round_trip_cost_bps: float = 12.0  # estimate: 2×5.5 taker + 2×0.5 slippage
     # Re-entry cooldown: bars to wait after a trade closes before entering again
     cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Partial take-profit
