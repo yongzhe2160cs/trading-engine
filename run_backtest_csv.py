@@ -35,13 +35,37 @@ def main():
     ap.add_argument("--report", action="store_true", help="write HTML report per symbol")
     ap.add_argument("--mc", type=int, default=0,
                     help="Monte-Carlo bootstrap sims per symbol (0 = off)")
+    # Strategy overrides (default = shipped config)
+    ap.add_argument("--no-adx-filter", action="store_true",
+                    help="disable the ADX trend filter (more trades on low-ADX data)")
+    ap.add_argument("--no-partial-tp", action="store_true",
+                    help="disable partial TP — matches the current LIVE trader's behaviour")
+    ap.add_argument("--risk", type=float, default=None,
+                    help="override risk_per_trade (e.g. 0.005 for 0.5%%)")
+    ap.add_argument("--max-hold", type=int, default=None,
+                    help="override max_hold_bars time stop")
     args = ap.parse_args()
 
     if not args.files and not args.dir:
         ap.error("provide --files or --dir")
 
+    # Apply strategy/risk overrides
+    from dataclasses import replace
+    strat, risk_p = STRATEGY, RISK
+    overrides = {}
+    if args.no_adx_filter: overrides["adx_filter"] = False
+    if args.no_partial_tp: overrides["partial_tp_enable"] = False
+    if args.max_hold is not None: overrides["max_hold_bars"] = args.max_hold
+    if overrides:
+        strat = replace(STRATEGY, **overrides)
+    if args.risk is not None:
+        risk_p = replace(RISK, risk_per_trade=args.risk)
+    if overrides or args.risk is not None:
+        log.info(f"Config overrides: {overrides}"
+                 + (f" risk_per_trade={args.risk}" if args.risk is not None else ""))
+
     # Validate config before touching data
-    print_validation_report(STRATEGY, RISK)
+    print_validation_report(strat, risk_p)
 
     # Build {label: df}
     data: dict = {}
@@ -60,7 +84,8 @@ def main():
     for label, df in data.items():
         log.info(f"\n{'─'*60}\nBacktesting {label} | {len(df)} candles "
                  f"({df.index[0]} → {df.index[-1]})")
-        result = run_backtest(df, label, initial_equity=args.equity)
+        result = run_backtest(df, label, params=strat, risk_params=risk_p,
+                              initial_equity=args.equity)
         m = result.metrics()
         if "error" in m:
             log.warning(f"{label}: {m['error']}")
