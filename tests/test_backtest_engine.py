@@ -148,6 +148,30 @@ class TestRunBacktest:
         assert max_dd >= -0.15, f"Max DD exceeded expected bound: {max_dd:.2%}"
 
 
+class TestNoLookAhead:
+    """The engine must never use future data: a trade that closes within a
+    truncated dataset must be identical in the full-dataset run."""
+
+    def test_truncation_preserves_closed_trades(self):
+        from data.synthetic import make_gbm_series
+        p = StrategyParams(adx_filter=False)
+        full = make_gbm_series(days=365, seed=44)
+        r_full  = run_backtest(full, "X", params=p)
+        r_trunc = run_backtest(full.iloc[: len(full) // 2], "X", params=p)
+
+        def sig(t):
+            return (t.entry_time, t.exit_time, t.exit_reason,
+                    round(t.exit_price, 6), round(t.size, 8))
+
+        full_sigs = {sig(t) for t in r_full.trades}
+        # Every trade that closed naturally in the truncated run (not the eod
+        # force-close of a still-open position) must appear identically in full.
+        closed = [t for t in r_trunc.trades if t.exit_reason != "eod"]
+        assert len(closed) > 0, "test needs some closed trades to be meaningful"
+        for t in closed:
+            assert sig(t) in full_sigs, f"look-ahead: {sig(t)} not in full run"
+
+
 class TestMarkToMarket:
     """The reported equity curve is marked to market every bar, so it captures
     open-position drawdown that a realized-only (close-events) curve hides."""
