@@ -1,0 +1,76 @@
+"""
+Central configuration for the trading engine.
+Copy .env.example to .env and fill in your Bybit API keys.
+"""
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+ROOT = Path(__file__).parent.parent
+
+# ---------------------------------------------------------------------------
+# Exchange
+# ---------------------------------------------------------------------------
+EXCHANGE_ID       = "bybit"
+API_KEY           = os.getenv("BYBIT_API_KEY", "")
+API_SECRET        = os.getenv("BYBIT_API_SECRET", "")
+TESTNET           = os.getenv("TESTNET", "true").lower() == "true"
+
+# ---------------------------------------------------------------------------
+# Universe
+# ---------------------------------------------------------------------------
+SYMBOLS           = ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]
+TIMEFRAME         = "1h"          # primary candle TF
+HIGHER_TF         = "4h"          # higher-TF trend filter
+LOOKBACK_DAYS     = 365           # history to fetch for backtest
+
+# ---------------------------------------------------------------------------
+# Strategy parameters (tuned via walk-forward optimisation)
+# ---------------------------------------------------------------------------
+@dataclass
+class StrategyParams:
+    ema_fast:   int   = 20
+    ema_slow:   int   = 50
+    ema_trend:  int   = 200        # higher-TF trend filter (only go long above, short below)
+    rsi_period: int   = 14
+    rsi_ob:     float = 65         # overbought — avoid longs above
+    rsi_os:     float = 35         # oversold   — avoid shorts below
+    atr_period: int   = 14
+    atr_sl_mult: float = 2.0       # stop-loss = entry ± atr_sl_mult * ATR
+    atr_tp_mult: float = 3.0       # take-profit = entry ± atr_tp_mult * ATR (R:R = 1.5)
+    volume_ma:  int   = 20         # volume confirmation period
+
+STRATEGY = StrategyParams()
+
+# ---------------------------------------------------------------------------
+# Risk management
+# ---------------------------------------------------------------------------
+@dataclass
+class RiskParams:
+    risk_per_trade:    float = 0.01   # 1 % of equity per trade
+    max_open_trades:   int   = 3      # concurrent positions
+    max_daily_loss:    float = 0.03   # circuit-breaker: halt if daily PnL < -3 %
+    max_total_dd:      float = 0.10   # circuit-breaker: halt if drawdown > 10 %
+    min_rrr:           float = 1.5    # minimum risk-reward ratio to enter
+
+RISK = RiskParams()
+
+# ---------------------------------------------------------------------------
+# Execution
+# ---------------------------------------------------------------------------
+POLL_INTERVAL_SEC  = 60            # seconds between candle checks (live mode)
+ORDER_TYPE         = "limit"       # "market" or "limit"
+SLIPPAGE_BPS       = 5            # assumed slippage in basis points for backtest
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+DATA_DIR           = ROOT / "data" / "cache"
+RESULTS_DIR        = ROOT / "results"
+LOG_DIR            = ROOT / "logs"
+
+for d in [DATA_DIR, RESULTS_DIR, LOG_DIR]:
+    d.mkdir(parents=True, exist_ok=True)

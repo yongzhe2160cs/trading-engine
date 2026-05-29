@@ -1,0 +1,278 @@
+"""
+Event-driven backtester.
+
+Features
+--------
+- Realistic fill model: fills on next-candle open + slippage
+- ATR-based SL/TP tracked bar-by-bar
+- Per-trade PnL and equity curve
+- Walk-forward parameter optimisation
+- Full metrics: Sharpe, Sortino, Calmar, max drawdown, win rate, profit factor
+"""
+from __future__ import annotations
+import numpy as np
+import pandas as pd
+from dataclasses import dataclass, field
+from typing import Optional
+
+from config.settings import STRATEGY, RISK, SLIPPAGE_BPS
+from strategy.indicators import add_indicators
+from strategy.signals import generate_signals
+from utils.logger import get_logger
+
+log = get_logger("backtest")
+
+
+# ── Trade record ──────────────────────────────────────────────────────────────
+
+@dataclass
+class Trade:
+    symbol:      str
+    side:        str       # "long" | "short"
+    entry_time:  object
+    entry_price: float
+    exit_time:   object
+    exit_price:  float
+    size:        float
+    sl:          float
+    tp:          float
+    exit_reason: str       # "tp" | "sl" | "signal_exit" | "eod"
+    pnl:         float = 0.0
+    pnl_pct:     float = 0.0
+
+    def __post_init__(self):
+        direction = 1 if self.side == "long" else -1
+        self.pnl = direction * (self.exit_price - self.entry_price) * self.size
+        self.pnl_pct = direction * (self.exit_price - self.entry_price) / self.entry_price
+
+
+# ── Backtest result ───────────────────────────────────────────────────────────
+
+@dataclass
+class BacktestResult:
+    trades:        list[Trade]
+    equity_curve:  pd.Series
+    params:        object
+    symbol:        str
+
+    # Computed on demand
+    def metrics(self) -> dict:
+        if not self.trades:
+            return {"error": "no trades"}
+
+        returns = pd.Series([t.pnl_pct for t in self.trades])
+        equity  = self.equity_curve
+        peak    = equity.cummax()
+        dd      = (equity - peak) / peak
+        max_dd  = dd.min()
+
+        winners = [t for t in self.trades if t.pnl > 0]
+        losers  = [t for t in self.trades if t.pnl <= 0]
+
+        gross_profit = sum(t.pnl for t in winners)
+        gross_loss   = abs(sum(t.pnl for t in losers))
+
+        # Annualised Sharpe using per-trade returns (correct for low-frequency strategies)
+        trade_rets = pd.Series([t.pnl_pct for t in self.trades])
+        trades_per_year = len(self.trades) / max(
+            (self.equity_curve.index[-1] - self.equity_curve.index[0]).days / 365, 0.01
+        )
+        ann_factor = np.sqrt(trades_per_year)
+        sharpe = (
+            (trade_rets.mean() / trade_rets.std()) * ann_factor
+            if trade_rets.std() > 0 else 0
+        )
+        down_rets = trade_rets[trade_rets < 0]
+        sortino = (
+            (trade_rets.mean() / down_rets.std()) * ann_factor
+            if len(down_rets) > 0 and down_rets.std() > 0 else 0
+        )
+        total_return = (equity.iloc[-1] - equity.iloc[0]) / equity.iloc[0]
+        calmar = (total_return / abs(max_dd)) if max_dd != 0 else 0
+
+        return {
+            "symbol":        self.symbol,
+            "total_return":  f"{total_return:.2%}",
+            "n_trades":      len(self.trades),
+            "win_rate":      f"{len(winners)/len(self.trades):.1%}",
+            "profit_factor": f"{gross_profit/gross_loss:.2f}" if gross_loss else "∞",
+            "sharpe":        f"{sharpe:.2f}",
+            "sortino":       f"{sortino:.2f}",
+            "calmar":        f"{calmar:.2f}",
+            "max_drawdown":  f"{max_dd:.2%}",
+            "avg_trade_pct": f"{returns.mean():.2%}",
+            "final_equity":  f"{self.equity_curve.iloc[-1]:.2f}",
+        }
+
+    def print_metrics(self):
+        m = self.metrics()
+        log.info(f"\n{'='*50}")
+        log.info(f"  BACKTEST RESULTS — {self.symbol}")
+        log.info(f"{'='*50}")
+        for k, v in m.items():
+            log.info(f"  {k:<18}: {v}")
+        log.info(f"{'='*50}\n")
+
+
+# ── Core engine ───────────────────────────────────────────────────────────────
+
+def run_backtest(
+    df_raw: pd.DataFrame,
+    symbol: str,
+    params=None,
+    risk_params=None,
+    initial_equity: float = 10_000.0,
+    slippage_bps: int = SLIPPAGE_BPS,
+) -> BacktestResult:
+    """
+    Run a single backtest pass on *df_raw* (raw OHLCV DataFrame).
+    Returns a BacktestResult with trade list and equity curve.
+    """
+    p  = params      or STRATEGY
+    rp = risk_params or RISK
+
+    # 1. Enrich with indicators + signals
+    df = add_indicators(df_raw, p)
+    sig = generate_signals(df, p)
+    df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
+
+    slippage = slippage_bps / 10_000
+
+    equity      = initial_equity
+    peak_equity = initial_equity
+    trades: list[Trade] = []
+    equity_curve: list[tuple] = [(df.index[0], equity)]
+
+    position: Optional[dict] = None   # current open position
+
+    for i in range(1, len(df)):
+        row    = df.iloc[i]
+        prev   = df.iloc[i - 1]
+        ts     = df.index[i]
+
+        # ── Manage open position ──────────────────────────────────────
+        if position is not None:
+            hi, lo = row["high"], row["low"]
+            side   = position["side"]
+
+            # Check SL / TP hit within the candle (pessimistic: SL first)
+            exit_price  = None
+            exit_reason = None
+
+            if side == "long":
+                if lo <= position["sl"]:
+                    exit_price  = position["sl"] * (1 - slippage)
+                    exit_reason = "sl"
+                elif hi >= position["tp"]:
+                    exit_price  = position["tp"] * (1 - slippage)
+                    exit_reason = "tp"
+                # Signal flip exit
+                elif prev["signal"] == -1:
+                    exit_price  = row["open"] * (1 - slippage)
+                    exit_reason = "signal_exit"
+            else:  # short
+                if hi >= position["sl"]:
+                    exit_price  = position["sl"] * (1 + slippage)
+                    exit_reason = "sl"
+                elif lo <= position["tp"]:
+                    exit_price  = position["tp"] * (1 + slippage)
+                    exit_reason = "tp"
+                elif prev["signal"] == 1:
+                    exit_price  = row["open"] * (1 + slippage)
+                    exit_reason = "signal_exit"
+
+            if exit_price is not None:
+                direction = 1 if side == "long" else -1
+                pnl = direction * (exit_price - position["entry"]) * position["size"]
+                equity += pnl
+                peak_equity = max(peak_equity, equity)
+
+                trades.append(Trade(
+                    symbol      = symbol,
+                    side        = side,
+                    entry_time  = position["entry_time"],
+                    entry_price = position["entry"],
+                    exit_time   = ts,
+                    exit_price  = exit_price,
+                    size        = position["size"],
+                    sl          = position["sl"],
+                    tp          = position["tp"],
+                    exit_reason = exit_reason,
+                ))
+                position = None
+                equity_curve.append((ts, equity))
+
+        # ── Check for new entry (only if flat) ────────────────────────
+        if position is None:
+            sig_val = prev["signal"]      # signal fires on prev close
+            if sig_val != 0:
+                side = "long" if sig_val == 1 else "short"
+
+                # Fill on current open + slippage
+                entry = row["open"] * (1 + slippage if side == "long" else 1 - slippage)
+                # Re-anchor SL/TP to actual fill price so distances are exact
+                atr_val = prev["atr"]
+                if pd.isna(atr_val) or atr_val == 0:
+                    continue
+
+                sl = entry - p.atr_sl_mult * atr_val if side == "long" else entry + p.atr_sl_mult * atr_val
+                tp = entry + p.atr_tp_mult * atr_val if side == "long" else entry - p.atr_tp_mult * atr_val
+                stop_dist = p.atr_sl_mult * atr_val
+                reward    = p.atr_tp_mult * atr_val
+
+                # Risk checks (RRR is exact by construction; still validate)
+                if stop_dist == 0:
+                    continue
+                if reward / stop_dist < rp.min_rrr - 0.01:
+                    continue
+
+                # Drawdown circuit-breaker
+                dd = (peak_equity - equity) / peak_equity
+                if dd > rp.max_total_dd:
+                    continue
+
+                risk_amount = equity * rp.risk_per_trade
+                size = risk_amount / stop_dist
+
+                position = {
+                    "side":       side,
+                    "entry":      entry,
+                    "sl":         sl,
+                    "tp":         tp,
+                    "size":       size,
+                    "entry_time": ts,
+                }
+
+    # Force-close any open position at last bar
+    if position is not None:
+        last_row   = df.iloc[-1]
+        last_ts    = df.index[-1]
+        exit_price = last_row["close"]
+        direction  = 1 if position["side"] == "long" else -1
+        pnl = direction * (exit_price - position["entry"]) * position["size"]
+        equity += pnl
+        trades.append(Trade(
+            symbol      = symbol,
+            side        = position["side"],
+            entry_time  = position["entry_time"],
+            entry_price = position["entry"],
+            exit_time   = last_ts,
+            exit_price  = exit_price,
+            size        = position["size"],
+            sl          = position["sl"],
+            tp          = position["tp"],
+            exit_reason = "eod",
+        ))
+        equity_curve.append((last_ts, equity))
+
+    # Build equity curve Series
+    eq_idx = [e[0] for e in equity_curve]
+    eq_val = [e[1] for e in equity_curve]
+    equity_series = pd.Series(eq_val, index=eq_idx, name="equity")
+
+    return BacktestResult(
+        trades       = trades,
+        equity_curve = equity_series,
+        params       = p,
+        symbol       = symbol,
+    )

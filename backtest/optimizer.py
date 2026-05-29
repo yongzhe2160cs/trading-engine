@@ -1,0 +1,116 @@
+"""
+Walk-forward optimiser.
+
+Splits history into IN-SAMPLE (train) and OUT-OF-SAMPLE (test) windows,
+finds the best StrategyParams in-sample, validates on out-of-sample.
+Repeats across rolling windows to avoid over-fitting.
+"""
+import itertools
+import copy
+from dataclasses import replace
+from typing import Callable
+
+import pandas as pd
+import numpy as np
+
+from config.settings import StrategyParams
+from backtest.engine import run_backtest
+from utils.logger import get_logger
+
+log = get_logger("optimizer")
+
+
+PARAM_GRID = {
+    "ema_fast":    [15, 20, 25],
+    "ema_slow":    [40, 50, 60],
+    "rsi_ob":      [60, 70],
+    "rsi_os":      [30, 40],
+    "atr_sl_mult": [1.5, 2.0],
+    "atr_tp_mult": [2.5, 3.0],
+}
+
+
+def _sharpe(result) -> float:
+    m = result.metrics()
+    try:
+        return float(m["sharpe"])
+    except Exception:
+        return -999.0
+
+
+def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> tuple:
+    """
+    Exhaustive grid search over PARAM_GRID.
+    Returns (best_params, best_score, results_df).
+    """
+    keys   = list(PARAM_GRID.keys())
+    values = list(PARAM_GRID.values())
+    combos = list(itertools.product(*values))
+
+    rows = []
+    best_score  = -np.inf
+    best_params = None
+
+    for combo in combos:
+        kw = dict(zip(keys, combo))
+        # Guard: ema_fast must be < ema_slow
+        if kw["ema_fast"] >= kw["ema_slow"]:
+            continue
+        params = StrategyParams(**{**vars(StrategyParams()), **kw})
+        try:
+            result = run_backtest(df, symbol, params=params)
+            score  = score_fn(result)
+        except Exception as e:
+            log.debug(f"Combo {kw} failed: {e}")
+            continue
+
+        rows.append({**kw, "score": score, "n_trades": len(result.trades)})
+        if score > best_score and len(result.trades) >= 5:
+            best_score  = score
+            best_params = params
+
+    results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
+    log.info(f"Grid search: {len(rows)} combos tested. Best Sharpe: {best_score:.2f}")
+    return best_params, best_score, results_df
+
+
+def walk_forward(
+    df: pd.DataFrame,
+    symbol: str,
+    n_splits: int = 5,
+    train_frac: float = 0.7,
+) -> list[dict]:
+    """
+    Split df into n_splits rolling windows, optimise in-sample,
+    test out-of-sample. Returns list of OOS results.
+    """
+    total = len(df)
+    window = total // n_splits
+    oos_results = []
+
+    for i in range(n_splits):
+        start = i * window
+        end   = min(start + window, total)
+        train_end = start + int((end - start) * train_frac)
+
+        train_df = df.iloc[start:train_end]
+        test_df  = df.iloc[train_end:end]
+
+        if len(train_df) < 300 or len(test_df) < 50:
+            continue
+
+        log.info(f"Walk-forward fold {i+1}/{n_splits}: "
+                 f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
+                 f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}")
+
+        best_p, best_s, _ = grid_search(train_df, symbol)
+        if best_p is None:
+            log.warning(f"No valid params found for fold {i+1}")
+            continue
+
+        oos = run_backtest(test_df, symbol, params=best_p)
+        m   = oos.metrics()
+        log.info(f"  OOS → {m}")
+        oos_results.append({"fold": i + 1, "params": best_p, "metrics": m, "result": oos})
+
+    return oos_results

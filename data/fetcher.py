@@ -1,0 +1,112 @@
+"""
+OHLCV data fetcher via CCXT.
+Caches to parquet files; only fetches incremental updates.
+"""
+import time
+import ccxt
+import pandas as pd
+from pathlib import Path
+from datetime import datetime, timezone
+
+from config.settings import (
+    EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, DATA_DIR, LOOKBACK_DAYS
+)
+from utils.logger import get_logger
+
+log = get_logger("fetcher")
+
+
+def _make_exchange(testnet: bool = TESTNET) -> ccxt.Exchange:
+    ex: ccxt.bybit = getattr(ccxt, EXCHANGE_ID)({
+        "apiKey": API_KEY,
+        "secret": API_SECRET,
+        "enableRateLimit": True,
+        "options": {"defaultType": "linear"},  # USDT-margined perpetuals
+    })
+    if testnet:
+        ex.set_sandbox_mode(True)
+    return ex
+
+
+def fetch_ohlcv(
+    symbol: str,
+    timeframe: str = "1h",
+    since_days: int = LOOKBACK_DAYS,
+    exchange: ccxt.Exchange = None,
+) -> pd.DataFrame:
+    """
+    Fetch OHLCV for *symbol* going back *since_days* days.
+    Returns DataFrame with columns: [open, high, low, close, volume].
+    Uses parquet cache and only fetches new candles.
+    """
+    cache_file = DATA_DIR / f"{symbol.replace('/', '_').replace(':', '_')}_{timeframe}.parquet"
+    exchange = exchange or _make_exchange()
+
+    since_ms = int(
+        (datetime.now(timezone.utc).timestamp() - since_days * 86400) * 1000
+    )
+
+    # Load cached data if available
+    existing = pd.DataFrame()
+    if cache_file.exists():
+        existing = pd.read_parquet(cache_file)
+        if not existing.empty:
+            last_ts = int(existing.index[-1].timestamp() * 1000)
+            since_ms = last_ts + 1  # fetch only new candles
+            log.debug(f"Cache hit for {symbol} {timeframe}, fetching from {datetime.fromtimestamp(since_ms/1000)}")
+
+    # Paginate fetch
+    all_candles = []
+    while True:
+        try:
+            candles = exchange.fetch_ohlcv(symbol, timeframe, since=since_ms, limit=1000)
+        except Exception as e:
+            log.warning(f"Fetch error {symbol}: {e}. Retrying in 5s…")
+            time.sleep(5)
+            continue
+
+        if not candles:
+            break
+        all_candles.extend(candles)
+        since_ms = candles[-1][0] + 1
+        if len(candles) < 1000:
+            break
+        time.sleep(exchange.rateLimit / 1000)
+
+    if not all_candles:
+        if not existing.empty:
+            return existing
+        raise ValueError(f"No data returned for {symbol} {timeframe}")
+
+    new_df = pd.DataFrame(
+        all_candles, columns=["timestamp", "open", "high", "low", "close", "volume"]
+    )
+    new_df["timestamp"] = pd.to_datetime(new_df["timestamp"], unit="ms", utc=True)
+    new_df.set_index("timestamp", inplace=True)
+
+    # Merge and deduplicate
+    df = pd.concat([existing, new_df]).sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+
+    # Drop incomplete last candle
+    df = df.iloc[:-1]
+
+    df.to_parquet(cache_file)
+    log.info(f"Fetched {symbol} {timeframe}: {len(df)} candles ({df.index[0]} → {df.index[-1]})")
+    return df
+
+
+def fetch_multiple(
+    symbols: list[str],
+    timeframe: str = "1h",
+    since_days: int = LOOKBACK_DAYS,
+) -> dict[str, pd.DataFrame]:
+    """Fetch OHLCV for multiple symbols, sharing one exchange instance."""
+    exchange = _make_exchange()
+    result = {}
+    for sym in symbols:
+        try:
+            result[sym] = fetch_ohlcv(sym, timeframe, since_days, exchange)
+        except Exception as e:
+            log.error(f"Failed to fetch {sym}: {e}")
+    return result

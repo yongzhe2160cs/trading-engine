@@ -1,0 +1,130 @@
+"""
+Risk manager: position sizing + circuit breakers.
+
+Position size formula
+---------------------
+  risk_amount  = equity * risk_per_trade          (e.g. 1 % of equity)
+  stop_dist    = abs(entry - sl_price)
+  contracts    = risk_amount / stop_dist           (in quote currency units)
+
+This ensures that if the stop is hit, we lose exactly risk_per_trade % of equity.
+"""
+from __future__ import annotations
+import math
+from dataclasses import dataclass, field
+from datetime import date
+from config.settings import RISK as R
+from utils.logger import get_logger
+
+log = get_logger("risk")
+
+
+@dataclass
+class Position:
+    symbol:     str
+    side:       str          # "long" | "short"
+    entry:      float
+    sl:         float
+    tp:         float
+    size:       float        # in base currency
+    entry_time: object = None
+
+
+@dataclass
+class RiskManager:
+    params:          object = field(default_factory=lambda: R)
+    equity:          float  = 10_000.0   # updated externally
+    _peak_equity:    float  = field(init=False)
+    _daily_start:    float  = field(init=False)
+    _day:            date   = field(init=False, default=None)
+    _halted:         bool   = field(init=False, default=False)
+    open_positions:  dict   = field(default_factory=dict)   # symbol → Position
+
+    def __post_init__(self):
+        self._peak_equity  = self.equity
+        self._daily_start  = self.equity
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def update_equity(self, new_equity: float) -> None:
+        today = date.today()
+        if self._day != today:
+            self._daily_start = new_equity
+            self._day = today
+        self.equity = new_equity
+        self._peak_equity = max(self._peak_equity, new_equity)
+
+    def can_trade(self) -> tuple[bool, str]:
+        """Return (True, '') if trading is allowed, or (False, reason) otherwise."""
+        if self._halted:
+            return False, "manual halt"
+
+        # Daily loss circuit-breaker
+        daily_loss = (self.equity - self._daily_start) / self._daily_start
+        if daily_loss < -self.params.max_daily_loss:
+            self._halted = True
+            log.warning(f"[red]CIRCUIT BREAKER: daily loss {daily_loss:.1%} > limit {self.params.max_daily_loss:.1%}[/red]")
+            return False, "daily loss limit"
+
+        # Max drawdown circuit-breaker
+        dd = (self._peak_equity - self.equity) / self._peak_equity
+        if dd > self.params.max_total_dd:
+            self._halted = True
+            log.warning(f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]")
+            return False, "max drawdown"
+
+        # Concurrent positions
+        if len(self.open_positions) >= self.params.max_open_trades:
+            return False, "max open trades"
+
+        return True, ""
+
+    def size_position(self, entry: float, sl: float) -> float:
+        """
+        Calculate position size in base-currency units.
+        Returns 0.0 if stop distance is zero or risk check fails.
+        """
+        stop_dist = abs(entry - sl)
+        if stop_dist == 0:
+            return 0.0
+        risk_amount = self.equity * self.params.risk_per_trade
+        size = risk_amount / stop_dist
+        # Round down to 4 decimal places (Bybit minimum lot granularity)
+        return math.floor(size * 10_000) / 10_000
+
+    def check_rrr(self, entry: float, sl: float, tp: float, side: str) -> bool:
+        """Reject trades whose reward-to-risk ratio is below the minimum."""
+        risk   = abs(entry - sl)
+        reward = abs(tp - entry)
+        if risk == 0:
+            return False
+        rrr = reward / risk
+        if rrr < self.params.min_rrr - 0.01:  # small epsilon for float precision
+            log.debug(f"Trade rejected: RRR {rrr:.2f} < {self.params.min_rrr}")
+            return False
+        return True
+
+    def register_position(self, pos: Position) -> None:
+        self.open_positions[pos.symbol] = pos
+
+    def close_position(self, symbol: str) -> Position | None:
+        return self.open_positions.pop(symbol, None)
+
+    def resume(self) -> None:
+        """Manually re-enable trading after halt (e.g., next day)."""
+        self._halted = False
+        log.info("Risk manager: trading resumed")
+
+    # ------------------------------------------------------------------
+    # Convenience properties
+    # ------------------------------------------------------------------
+
+    @property
+    def drawdown(self) -> float:
+        return (self._peak_equity - self.equity) / self._peak_equity
+
+    @property
+    def daily_pnl_pct(self) -> float:
+        return (self.equity - self._daily_start) / self._daily_start
