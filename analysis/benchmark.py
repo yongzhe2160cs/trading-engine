@@ -86,12 +86,51 @@ def benchmark(seeds=range(40, 45), days: int = 365, params=None, risk_params=Non
     return agg
 
 
+def report_card(params=None, seeds=range(40, 50), days: int = 365) -> dict:
+    """One-shot honest strategy assessment: both generators × (no-cost vs costed).
+
+    Surfaces the two findings that matter most — (1) how much of the edge is
+    consumed by realistic costs, and (2) whether the strategy actually exploits
+    momentum (realistic) vs merely surviving a random walk (gbm).
+    """
+    rows = {}
+    print("\n" + "=" * 72)
+    print("  STRATEGY REPORT CARD  (mean over "
+          f"{len(list(seeds))} seeds, {days}d; sharpe_daily / return / maxDD)")
+    print("=" * 72)
+    print(f"  {'scenario':<26}{'sharpeD':>9}{'return%':>9}{'maxDD%':>9}{'trades':>8}")
+    for gen in ("gbm", "realistic"):
+        for label, fee, fund in (("no-cost", 0.0, 0.0), ("realistic-cost", None, None)):
+            a = benchmark(seeds=seeds, days=days, params=params, generator=gen,
+                          fee_bps=fee, funding_bps=fund, verbose=False)
+            key = f"{gen}/{label}"
+            rows[key] = a
+            if "error" in a:
+                print(f"  {key:<26}{'— no trades —':>35}")
+                continue
+            print(f"  {key:<26}{a['sharpeD']:>9.2f}{a['return']:>9.2f}"
+                  f"{a['maxDD']:>9.2f}{a['trades']:>8.0f}")
+    # Cost drag callouts
+    for gen in ("gbm", "realistic"):
+        nc, rc = rows.get(f"{gen}/no-cost"), rows.get(f"{gen}/realistic-cost")
+        if nc and rc and "error" not in nc and "error" not in rc:
+            print(f"  → {gen}: costs cut return by "
+                  f"{nc['return'] - rc['return']:.2f}pp")
+    print("=" * 72)
+    return rows
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--days", type=int, default=365)
     ap.add_argument("--fee-bps", type=float, default=None)
     ap.add_argument("--generator", choices=["gbm", "realistic"], default="gbm")
+    ap.add_argument("--report", action="store_true",
+                    help="full report card: both generators × cost on/off")
     args = ap.parse_args()
-    benchmark(seeds=range(40, 40 + args.seeds), days=args.days,
-              fee_bps=args.fee_bps, generator=args.generator)
+    if args.report:
+        report_card(seeds=range(40, 40 + args.seeds), days=args.days)
+    else:
+        benchmark(seeds=range(40, 40 + args.seeds), days=args.days,
+                  fee_bps=args.fee_bps, generator=args.generator)
