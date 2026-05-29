@@ -52,6 +52,8 @@ class StrategyParams:
     trail_enable:   bool  = True
     trail_be_r:     float = 2.0    # move SL to breakeven after 2R of unrealised profit (WFO result)
     trail_atr_mult: float = 1.0    # once BE triggered, trail SL at 1*ATR from best price (WFO result)
+    # Re-entry cooldown: bars to wait after a trade closes before entering again
+    cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Partial take-profit
     partial_tp_enable: bool  = True
     partial_tp1_r:     float = 1.5  # first exit at 1.5R (locks in 50% position)

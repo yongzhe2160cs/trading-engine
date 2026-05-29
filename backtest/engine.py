@@ -151,11 +151,17 @@ def run_backtest(
     equity_curve: list[tuple] = [(df.index[0], equity)]
 
     position: Optional[dict] = None   # current open position
+    cooldown_remaining: int  = 0      # bars until next entry is allowed
+
+    cooldown_bars = getattr(p, "cooldown_bars", 0)
 
     for i in range(1, len(df)):
         row    = df.iloc[i]
         prev   = df.iloc[i - 1]
         ts     = df.index[i]
+
+        if cooldown_remaining > 0:
+            cooldown_remaining -= 1
 
         # ── Manage open position ──────────────────────────────────────
         if position is not None:
@@ -283,10 +289,11 @@ def run_backtest(
                     initial_tp  = position["initial_tp"],
                 ))
                 position = None
+                cooldown_remaining = cooldown_bars   # start cooldown after each close
                 equity_curve.append((ts, equity))
 
-        # ── Check for new entry (only if flat) ────────────────────────
-        if position is None:
+        # ── Check for new entry (only if flat and cooldown expired) ───
+        if position is None and cooldown_remaining == 0:
             sig_val = prev["signal"]      # signal fires on prev close
             if sig_val != 0:
                 side = "long" if sig_val == 1 else "short"
