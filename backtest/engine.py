@@ -70,6 +70,9 @@ class BacktestResult:
     equity_curve:  pd.Series
     params:        object
     symbol:        str
+    bars_in_market: int = 0    # bars with an open position
+    total_bars:     int = 0    # bars processed
+    n_positions:    int = 0    # distinct positions opened (≤ len(trades) with partial TP)
 
     # Computed on demand
     def metrics(self) -> dict:
@@ -114,6 +117,27 @@ class BacktestResult:
         total_return = (equity.iloc[-1] - equity.iloc[0]) / equity.iloc[0]
         calmar = (total_return / abs(max_dd)) if max_dd != 0 else 0
 
+        # Time-based (calendar) Sharpe/Sortino from the mark-to-market curve.
+        # Standard convention: daily returns annualised by sqrt(365). More
+        # comparable across strategies than the per-trade Sharpe above.
+        daily_eq  = equity.resample("1D").last().ffill()
+        daily_ret = daily_eq.pct_change().dropna()
+        if len(daily_ret) > 1 and daily_ret.std() > 0:
+            sharpe_daily = daily_ret.mean() / daily_ret.std() * np.sqrt(365)
+            d_down = daily_ret[daily_ret < 0]
+            sortino_daily = (daily_ret.mean() / d_down.std() * np.sqrt(365)
+                             if len(d_down) > 1 and d_down.std() > 0 else 0.0)
+        else:
+            sharpe_daily = sortino_daily = 0.0
+
+        # Activity / cost-efficiency stats
+        exposure   = (self.bars_in_market / self.total_bars) if self.total_bars else 0.0
+        n_pos      = self.n_positions or len(self.trades)
+        avg_hold   = (self.bars_in_market / n_pos) if n_pos else 0.0
+        expectancy = float(np.mean([t.net_pnl for t in self.trades]))
+        total_cost = total_fees + total_funding
+        cost_ratio = (total_cost / gross_profit) if gross_profit > 0 else float("inf")
+
         return {
             "symbol":        self.symbol,
             "total_return":  f"{total_return:.2%}",
@@ -121,13 +145,20 @@ class BacktestResult:
             "win_rate":      f"{len(winners)/len(self.trades):.1%}",
             "profit_factor": f"{gross_profit/gross_loss:.2f}" if gross_loss else "∞",
             "sharpe":        f"{sharpe:.2f}",
+            "sharpe_daily":  f"{sharpe_daily:.2f}",
             "sortino":       f"{sortino:.2f}",
+            "sortino_daily": f"{sortino_daily:.2f}",
             "calmar":        f"{calmar:.2f}",
             "max_drawdown":  f"{max_dd:.2%}",
             "avg_trade_pct": f"{returns.mean():.2%}",
+            "expectancy":    f"{expectancy:.2f}",
+            "exposure":      f"{exposure:.1%}",
+            "avg_hold_bars": f"{avg_hold:.1f}",
+            "n_positions":   n_pos,
             "total_fees":    f"{total_fees:.2f}",
             "total_funding": f"{total_funding:.2f}",
             "cost_drag":     f"{(total_fees + total_funding) / self.equity_curve.iloc[0]:.2%}",
+            "cost_ratio":    f"{cost_ratio:.2f}",
             "final_equity":  f"{self.equity_curve.iloc[-1]:.2f}",
         }
 
@@ -207,6 +238,8 @@ def run_backtest(
     cooldown_remaining:    int = 0    # bars until next entry is allowed
     consec_losses:         int = 0    # consecutive losing trades
     consec_pause_remaining:int = 0    # bars remaining in consecutive-loss pause
+    bars_in_market:        int = 0    # bars with an open position
+    n_positions:           int = 0    # distinct positions opened
 
     cooldown_bars      = getattr(p,  "cooldown_bars",         0)
     max_consec_losses  = getattr(rp, "max_consec_losses",     0)
@@ -437,6 +470,7 @@ def run_backtest(
                 # Entry fee on full notional, charged immediately.
                 entry_fee = entry * size * fee_rate
                 equity -= entry_fee
+                n_positions += 1
 
                 position = {
                     "side":         side,
@@ -463,6 +497,7 @@ def run_backtest(
         if position is not None:
             direction = 1 if position["side"] == "long" else -1
             unrealised = direction * (row["close"] - position["entry"]) * position["size"]
+            bars_in_market += 1
         else:
             unrealised = 0.0
         equity_curve.append((ts, equity + unrealised))
@@ -502,8 +537,11 @@ def run_backtest(
     equity_series = pd.Series(eq_val, index=eq_idx, name="equity")
 
     return BacktestResult(
-        trades       = trades,
-        equity_curve = equity_series,
-        params       = p,
-        symbol       = symbol,
+        trades         = trades,
+        equity_curve   = equity_series,
+        params         = p,
+        symbol         = symbol,
+        bars_in_market = bars_in_market,
+        total_bars     = len(df) - 1,
+        n_positions    = n_positions,
     )

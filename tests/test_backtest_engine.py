@@ -199,6 +199,40 @@ class TestBacktestMetrics:
             assert np.isfinite(sharpe)
 
 
+class TestEnrichedMetrics:
+    def test_exposure_in_unit_interval(self, bull_ohlcv):
+        p = StrategyParams(adx_filter=False)
+        m = run_backtest(bull_ohlcv, "BULL", params=p).metrics()
+        exp = float(m["exposure"].replace("%", "")) / 100
+        assert 0.0 <= exp <= 1.0
+
+    def test_sharpe_daily_finite(self, bull_ohlcv):
+        p = StrategyParams(adx_filter=False)
+        m = run_backtest(bull_ohlcv, "BULL", params=p).metrics()
+        assert np.isfinite(float(m["sharpe_daily"]))
+
+    def test_n_positions_le_n_trades(self, bull_ohlcv):
+        """Partial TP splits one position into multiple trade records, so the
+        number of distinct positions never exceeds the number of trades."""
+        p = StrategyParams(adx_filter=False, partial_tp_enable=True)
+        r = run_backtest(bull_ohlcv, "BULL", params=p)
+        m = r.metrics()
+        assert m["n_positions"] <= m["n_trades"]
+        assert m["n_positions"] >= 1
+
+    def test_expectancy_matches_mean_net_pnl(self, bull_ohlcv):
+        p = StrategyParams(adx_filter=False)
+        r = run_backtest(bull_ohlcv, "BULL", params=p)
+        m = r.metrics()
+        expected = np.mean([t.net_pnl for t in r.trades])
+        assert float(m["expectancy"]) == pytest.approx(expected, rel=1e-4)
+
+    def test_avg_hold_positive(self, bull_ohlcv):
+        p = StrategyParams(adx_filter=False)
+        m = run_backtest(bull_ohlcv, "BULL", params=p).metrics()
+        assert float(m["avg_hold_bars"]) > 0
+
+
 class TestTrailingStop:
     def test_sl_can_only_improve(self, bull_ohlcv):
         """
