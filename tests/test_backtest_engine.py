@@ -232,6 +232,19 @@ class TestEnrichedMetrics:
         m = run_backtest(bull_ohlcv, "BULL", params=p).metrics()
         assert float(m["avg_hold_bars"]) > 0
 
+    def test_expectancy_r_matches_mean_r(self, bull_ohlcv):
+        """avg_R == mean of per-trade (net_pnl / initial-risk)."""
+        p = StrategyParams(adx_filter=False)
+        r = run_backtest(bull_ohlcv, "BULL", params=p)
+        rs = []
+        for t in r.trades:
+            risk = abs(t.entry_price - t.initial_sl) * t.size
+            if risk > 0:
+                rs.append(t.net_pnl / risk)
+        expected = float(np.mean(rs))
+        # avg_R is reported to 3 decimals → compare with matching abs tolerance
+        assert float(r.metrics()["avg_R"]) == pytest.approx(expected, abs=1e-3)
+
 
 class TestMaxHoldStop:
     """Time-based stop: positions open longer than max_hold_bars are closed."""

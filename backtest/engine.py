@@ -138,6 +138,15 @@ class BacktestResult:
         total_cost = total_fees + total_funding
         cost_ratio = (total_cost / gross_profit) if gross_profit > 0 else float("inf")
 
+        # Expectancy in R-multiples (net PnL per unit of entry-time risk) — the
+        # most comparable measure of per-trade edge across symbols/price levels.
+        r_mults = []
+        for t in self.trades:
+            risk = abs(t.entry_price - t.initial_sl) * t.size
+            if risk > 0:
+                r_mults.append(t.net_pnl / risk)
+        avg_r = float(np.mean(r_mults)) if r_mults else 0.0
+
         return {
             "symbol":        self.symbol,
             "total_return":  f"{total_return:.2%}",
@@ -152,6 +161,7 @@ class BacktestResult:
             "max_drawdown":  f"{max_dd:.2%}",
             "avg_trade_pct": f"{returns.mean():.2%}",
             "expectancy":    f"{expectancy:.2f}",
+            "avg_R":         f"{avg_r:.3f}",
             "exposure":      f"{exposure:.1%}",
             "avg_hold_bars": f"{avg_hold:.1f}",
             "n_positions":   n_pos,
