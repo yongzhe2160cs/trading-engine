@@ -89,6 +89,18 @@ def validate_config(
         if not (0 < tp1_pc < 1):
             err(f"partial_tp1_pct ({tp1_pc}) must be in the open interval (0, 1)")
 
+    # ── Minimum net-edge filter ────────────────────────────────────────
+    if getattr(p, "min_edge_filter", False):
+        cm = getattr(p, "min_edge_cost_mult", 6.0)
+        ec = getattr(p, "est_round_trip_cost_bps", 12.0)
+        if cm <= 0:
+            err(f"min_edge_cost_mult ({cm}) must be > 0 when min_edge_filter is on")
+        if ec < 0:
+            err(f"est_round_trip_cost_bps ({ec}) must be >= 0")
+        if cm >= 25:
+            warn(f"min_edge_cost_mult ({cm}) is very high — it likely blocks most "
+                 "real-data entries (only synthetic high-vol bars survive)")
+
     # ── Trailing stop ──────────────────────────────────────────────────
     if getattr(p, "trail_enable", False):
         if getattr(p, "trail_be_r", 1.0) <= 0:

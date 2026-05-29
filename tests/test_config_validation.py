@@ -24,6 +24,22 @@ class TestValidateConfig:
         issues = validate_config(p, RiskParams())
         assert any("ema_fast" in i and "ERROR" in i for i in issues)
 
+    # ── Minimum net-edge filter ────────────────────────────────────────
+    def test_min_edge_cost_mult_zero_is_error(self):
+        p = StrategyParams(min_edge_filter=True, min_edge_cost_mult=0.0)
+        issues = validate_config(p, RiskParams())
+        assert any("min_edge_cost_mult" in i and "ERROR" in i for i in issues)
+
+    def test_min_edge_high_mult_is_warning(self):
+        p = StrategyParams(min_edge_filter=True, min_edge_cost_mult=30.0)
+        issues = validate_config(p, RiskParams())
+        assert any("min_edge_cost_mult" in i and "WARNING" in i for i in issues)
+
+    def test_negative_cost_estimate_is_error(self):
+        p = StrategyParams(min_edge_filter=True, est_round_trip_cost_bps=-1.0)
+        issues = validate_config(p, RiskParams())
+        assert any("est_round_trip_cost_bps" in i and "ERROR" in i for i in issues)
+
     # ── RSI bounds ─────────────────────────────────────────────────────
     def test_rsi_os_ge_rsi_ob_is_error(self):
         p = StrategyParams(rsi_os=70, rsi_ob=35)

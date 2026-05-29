@@ -255,7 +255,8 @@ def save_report(
 
     trade_rows = ""
     for t in result.trades[-50:]:  # last 50 trades
-        pnl_color = "#4CB96B" if t.pnl > 0 else "#E84C4C"
+        pnl_color = "#4CB96B" if t.net_pnl > 0 else "#E84C4C"
+        cost = t.fee + t.funding
         trade_rows += (
             f"<tr>"
             f"<td>{t.entry_time}</td>"
@@ -263,7 +264,8 @@ def save_report(
             f"<td>{t.entry_price:.2f}</td>"
             f"<td>{t.exit_price:.2f}</td>"
             f"<td>{t.exit_reason}</td>"
-            f"<td style='color:{pnl_color}'>{t.pnl_pct:+.2%}</td>"
+            f"<td style='color:{pnl_color}'>{t.net_pnl:+.2f}</td>"
+            f"<td style='color:#999'>{cost:.2f}</td>"
             f"</tr>"
         )
     trades_html = f"""
@@ -271,7 +273,7 @@ def save_report(
     <table style="border-collapse:collapse;color:#eee;font-family:monospace;font-size:12px;margin:10px auto">
       <thead><tr style="background:#333">
         <th style="padding:4px 12px">Entry Time</th>
-        <th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>PnL %</th>
+        <th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Net PnL $</th><th>Cost $</th>
       </tr></thead>
       <tbody>{trade_rows}</tbody>
     </table>
