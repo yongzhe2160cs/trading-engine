@@ -31,17 +31,25 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     p = params or P
     df = df.copy()
 
+    adx_ok = (
+        (df["adx"] > p.adx_threshold)
+        if getattr(p, "adx_filter", False) and "adx" in df.columns
+        else pd.Series(True, index=df.index)
+    )
+
     long_cond = (
         df["ema_cross_up"]
         & df["trend_bull"]
         & df["rsi"].between(40, p.rsi_ob)
         & (df["vol_ratio"] > 1.0)
+        & adx_ok
     )
     short_cond = (
         df["ema_cross_down"]
         & ~df["trend_bull"]
         & df["rsi"].between(p.rsi_os, 60)
         & (df["vol_ratio"] > 1.0)
+        & adx_ok
     )
 
     df["signal"] = 0

@@ -33,6 +33,33 @@ def volume_ratio(volume: pd.Series, period: int = 20) -> pd.Series:
     return volume / volume.rolling(period).mean()
 
 
+def adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> pd.Series:
+    """
+    Average Directional Index (ADX).
+    Returns values 0–100; > 25 indicates a trending market.
+    """
+    prev_high  = high.shift(1)
+    prev_low   = low.shift(1)
+    prev_close = close.shift(1)
+
+    plus_dm  = (high - prev_high).clip(lower=0)
+    minus_dm = (prev_low - low).clip(lower=0)
+    # Where both are positive, keep the larger one; zero the other
+    both = (plus_dm > 0) & (minus_dm > 0)
+    plus_dm  = plus_dm.where(~both | (plus_dm >= minus_dm), 0)
+    minus_dm = minus_dm.where(~both | (minus_dm > plus_dm), 0)
+
+    atr_vals = atr(high, low, close, period)
+    atr_vals  = atr_vals.replace(0, np.nan)
+
+    di_plus  = 100 * plus_dm.ewm(com=period - 1, min_periods=period).mean() / atr_vals
+    di_minus = 100 * minus_dm.ewm(com=period - 1, min_periods=period).mean() / atr_vals
+
+    dx_denom = (di_plus + di_minus).replace(0, np.nan)
+    dx       = 100 * (di_plus - di_minus).abs() / dx_denom
+    return dx.ewm(com=period - 1, min_periods=period).mean()
+
+
 def htf_trend_ema(df: pd.DataFrame, resample: str = "4h", period: int = 200) -> pd.Series:
     """
     Compute EMA on a resampled (higher) timeframe and forward-fill to the original index.
@@ -63,6 +90,7 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     df["rsi"]       = rsi(c, p.rsi_period)
     df["atr"]       = atr(df["high"], df["low"], c, p.atr_period)
     df["vol_ratio"] = volume_ratio(df["volume"], p.volume_ma)
+    df["adx"]       = adx(df["high"], df["low"], c, getattr(p, "adx_period", 14))
     # Derived
     df["ema_bull"]       = df["ema_fast"] > df["ema_slow"]
     df["trend_bull"]     = c > df["ema_trend"]
