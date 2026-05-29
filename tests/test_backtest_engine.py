@@ -64,10 +64,11 @@ class TestRunBacktest:
         """final_equity - initial == sum(gross PnL) - sum(fees)."""
         initial = 10_000.0
         result = run_backtest(bull_ohlcv, "BULL", initial_equity=initial)
-        total_pnl = sum(t.pnl for t in result.trades)
-        total_fee = sum(t.fee for t in result.trades)
+        total_pnl     = sum(t.pnl for t in result.trades)
+        total_fee     = sum(t.fee for t in result.trades)
+        total_funding = sum(t.funding for t in result.trades)
         assert result.equity_curve.iloc[-1] == pytest.approx(
-            initial + total_pnl - total_fee, rel=1e-6)
+            initial + total_pnl - total_fee - total_funding, rel=1e-6)
 
     def test_exit_reasons_are_valid(self, bull_ohlcv):
         valid_reasons = {"sl", "tp", "tp1", "tp2", "signal_exit", "eod"}
@@ -166,9 +167,11 @@ class TestMarkToMarket:
         """Marking to market does not change the final (realized) equity."""
         p = StrategyParams(adx_filter=False)
         result = run_backtest(bull_ohlcv, "BULL", params=p, initial_equity=10_000)
-        gross = sum(t.pnl for t in result.trades)
-        fees  = sum(t.fee for t in result.trades)
-        assert result.equity_curve.iloc[-1] == pytest.approx(10_000 + gross - fees, rel=1e-6)
+        gross   = sum(t.pnl for t in result.trades)
+        fees    = sum(t.fee for t in result.trades)
+        funding = sum(t.funding for t in result.trades)
+        assert result.equity_curve.iloc[-1] == pytest.approx(
+            10_000 + gross - fees - funding, rel=1e-6)
 
 
 class TestBacktestMetrics:

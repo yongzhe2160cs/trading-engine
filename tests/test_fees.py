@@ -41,7 +41,8 @@ _TRADING_PARAMS = StrategyParams(adx_filter=False)
 class TestFeesReduceEquity:
     def test_zero_fee_matches_legacy(self, bull_ohlcv):
         """fee_bps=0 must reproduce the old (feeless) equity exactly."""
-        r0 = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS, fee_bps=0.0)
+        r0 = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
+                          fee_bps=0.0, funding_bps=0.0)
         total_pnl = sum(t.pnl for t in r0.trades)
         assert r0.equity_curve.iloc[-1] == pytest.approx(10_000 + total_pnl, rel=1e-9)
         assert all(t.fee == 0.0 for t in r0.trades)
@@ -57,7 +58,7 @@ class TestFeesReduceEquity:
         """final_equity == initial + sum(gross pnl) - sum(fees)."""
         initial = 10_000.0
         rf = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                          initial_equity=initial, fee_bps=5.5)
+                          initial_equity=initial, fee_bps=5.5, funding_bps=0.0)
         gross = sum(t.pnl for t in rf.trades)
         fees  = sum(t.fee for t in rf.trades)
         assert rf.equity_curve.iloc[-1] == pytest.approx(initial + gross - fees, rel=1e-6)

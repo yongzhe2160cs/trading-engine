@@ -122,6 +122,11 @@ SLIPPAGE_BPS       = 5            # assumed slippage in basis points for backtes
 # market → taker; entries also assumed taker for a conservative cost estimate.
 TAKER_FEE_BPS      = 5.5           # 0.055 % per fill
 MAKER_FEE_BPS      = 2.0           # 0.02 % per fill (limit maker orders)
+# Funding: Bybit charges/credits funding every 8h (00:00/08:00/16:00 UTC) on
+# the position notional. Modeled conservatively as a holding cost (drag) since
+# a trend-following strategy tends to sit on the crowded side that pays.
+FUNDING_BPS        = 1.0           # per-interval funding rate in bps (~0.01% per 8h)
+FUNDING_HOURS      = (0, 8, 16)    # UTC hours at which funding settles
 
 # ---------------------------------------------------------------------------
 # Paths

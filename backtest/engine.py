@@ -15,7 +15,7 @@ import pandas as pd
 from dataclasses import dataclass, field
 from typing import Optional
 
-from config.settings import STRATEGY, RISK, SLIPPAGE_BPS, TAKER_FEE_BPS
+from config.settings import STRATEGY, RISK, SLIPPAGE_BPS, TAKER_FEE_BPS, FUNDING_BPS, FUNDING_HOURS
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from utils.logger import get_logger
@@ -40,7 +40,8 @@ class Trade:
     initial_sl:  float = 0.0   # stop-loss set at entry (before any trailing)
     initial_tp:  float = 0.0   # take-profit set at entry
     fee:         float = 0.0   # total trading fee for this leg (entry share + exit)
-    pnl:         float = 0.0   # GROSS price-based PnL (excludes fees)
+    funding:     float = 0.0   # total funding cost attributed to this leg
+    pnl:         float = 0.0   # GROSS price-based PnL (excludes fees & funding)
     pnl_pct:     float = 0.0
 
     def __post_init__(self):
@@ -55,8 +56,8 @@ class Trade:
 
     @property
     def net_pnl(self) -> float:
-        """PnL after deducting trading fees."""
-        return self.pnl - self.fee
+        """PnL after deducting trading fees and funding costs."""
+        return self.pnl - self.fee - self.funding
 
 
 # ── Backtest result ───────────────────────────────────────────────────────────
@@ -88,9 +89,10 @@ class BacktestResult:
         winners = [t for t in self.trades if t.net_pnl > 0]
         losers  = [t for t in self.trades if t.net_pnl <= 0]
 
-        gross_profit = sum(t.net_pnl for t in winners)
-        gross_loss   = abs(sum(t.net_pnl for t in losers))
-        total_fees   = sum(t.fee for t in self.trades)
+        gross_profit  = sum(t.net_pnl for t in winners)
+        gross_loss    = abs(sum(t.net_pnl for t in losers))
+        total_fees    = sum(t.fee for t in self.trades)
+        total_funding = sum(t.funding for t in self.trades)
 
         # Annualised Sharpe using net per-trade returns (correct for low-frequency strategies)
         trade_rets = returns
@@ -122,7 +124,8 @@ class BacktestResult:
             "max_drawdown":  f"{max_dd:.2%}",
             "avg_trade_pct": f"{returns.mean():.2%}",
             "total_fees":    f"{total_fees:.2f}",
-            "fee_drag":      f"{total_fees / self.equity_curve.iloc[0]:.2%}",
+            "total_funding": f"{total_funding:.2f}",
+            "cost_drag":     f"{(total_fees + total_funding) / self.equity_curve.iloc[0]:.2%}",
             "final_equity":  f"{self.equity_curve.iloc[-1]:.2f}",
         }
 
@@ -161,6 +164,7 @@ def run_backtest(
     initial_equity: float = 10_000.0,
     slippage_bps: int = SLIPPAGE_BPS,
     fee_bps: float = TAKER_FEE_BPS,
+    funding_bps: float = FUNDING_BPS,
 ) -> BacktestResult:
     """
     Run a single backtest pass on *df_raw* (raw OHLCV DataFrame).
@@ -169,6 +173,9 @@ def run_backtest(
     fee_bps : trading fee in basis points charged on the notional of every
               fill (entry and each exit, including partial-TP legs). Defaults
               to the Bybit taker rate. Pass 0 to disable fees.
+    funding_bps : per-interval funding cost (bps of notional) charged at each
+              funding timestamp (FUNDING_HOURS, UTC) the position is held.
+              Modeled as a conservative cost on both sides. Pass 0 to disable.
     """
     p  = params      or STRATEGY
     rp = risk_params or RISK
@@ -178,8 +185,10 @@ def run_backtest(
     sig = generate_signals(df, p)
     df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
 
-    slippage = slippage_bps / 10_000
-    fee_rate = fee_bps / 10_000
+    slippage     = slippage_bps / 10_000
+    fee_rate     = fee_bps / 10_000
+    funding_rate = funding_bps / 10_000
+    funding_hours = set(FUNDING_HOURS)
 
     equity      = initial_equity   # realized (cash) equity — drives sizing & circuit breakers
     peak_equity = initial_equity
@@ -213,6 +222,12 @@ def run_backtest(
             hi, lo  = row["high"], row["low"]
             side    = position["side"]
             atr_now = row["atr"]
+
+            # Funding settlement: charged on notional at each funding timestamp held.
+            if funding_rate > 0 and ts.hour in funding_hours:
+                f = funding_rate * row["close"] * position["size"]
+                equity -= f
+                position["funding_unallocated"] += f
 
             # Update trailing stop before checking exits
             if p.trail_enable and not pd.isna(atr_now) and atr_now > 0:
@@ -253,6 +268,9 @@ def run_backtest(
                     entry_fee1 = position["entry_fee"] * (tp1_size / position["entry_size"])
                     position["entry_fee_unallocated"] -= entry_fee1
                     leg_fee = exit_fee1 + entry_fee1
+                    # Funding share for the closed fraction (funding already charged to equity)
+                    leg_funding = position["funding_unallocated"] * (tp1_size / position["size"])
+                    position["funding_unallocated"] -= leg_funding
                     equity += pnl1 - exit_fee1
                     peak_equity = max(peak_equity, equity)
 
@@ -270,6 +288,7 @@ def run_backtest(
                         initial_sl  = position["initial_sl"],
                         initial_tp  = position["initial_tp"],
                         fee         = leg_fee,
+                        funding     = leg_funding,
                     ))
                     # Reduce size; trail the remainder from TP1 level
                     position["size"]        -= tp1_size
@@ -325,6 +344,7 @@ def run_backtest(
                 exit_fee  = exit_price * position["size"] * fee_rate
                 entry_fee_share = position["entry_fee_unallocated"]
                 leg_fee = exit_fee + entry_fee_share
+                leg_funding = position["funding_unallocated"]   # remainder
                 equity += pnl - exit_fee
                 peak_equity = max(peak_equity, equity)
 
@@ -342,11 +362,12 @@ def run_backtest(
                     initial_sl  = position["initial_sl"],
                     initial_tp  = position["initial_tp"],
                     fee         = leg_fee,
+                    funding     = leg_funding,
                 ))
                 position = None
                 cooldown_remaining = cooldown_bars
-                # Track consecutive losses (net of fees); trigger timed pause at limit
-                if pnl - leg_fee > 0:
+                # Track consecutive losses (net of costs); trigger timed pause at limit
+                if pnl - leg_fee - leg_funding > 0:
                     consec_losses = 0
                 else:
                     consec_losses += 1
@@ -424,6 +445,7 @@ def run_backtest(
                     "entry_size":   size,         # original size (for entry-fee allocation)
                     "entry_fee":    entry_fee,    # total entry fee (allocated across exit legs)
                     "entry_fee_unallocated": entry_fee,  # remaining to attribute
+                    "funding_unallocated": 0.0,  # funding paid but not yet attributed to a leg
                     "entry_time":   ts,
                     "sl_dist":      stop_dist,
                     "best_price":   entry,
@@ -447,6 +469,7 @@ def run_backtest(
         pnl = direction * (exit_price - position["entry"]) * position["size"]
         exit_fee = exit_price * position["size"] * fee_rate
         leg_fee  = exit_fee + position.get("entry_fee_unallocated", 0.0)
+        leg_funding = position.get("funding_unallocated", 0.0)
         equity += pnl - exit_fee
         trades.append(Trade(
             symbol      = symbol,
@@ -462,6 +485,7 @@ def run_backtest(
             initial_sl  = position.get("initial_sl", position["sl"]),
             initial_tp  = position.get("initial_tp", position["tp"]),
             fee         = leg_fee,
+            funding     = leg_funding,
         ))
         equity_curve.append((last_ts, equity))
 

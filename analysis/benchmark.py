@@ -64,7 +64,8 @@ def _num(metric_str) -> float:
 
 
 def benchmark(seeds=range(40, 45), days: int = 365, params=None, risk_params=None,
-              fee_bps: float | None = None, verbose: bool = True) -> dict:
+              fee_bps: float | None = None, funding_bps: float | None = None,
+              verbose: bool = True) -> dict:
     """Run the engine across several seeds and return aggregate stats."""
     rows = []
     for s in seeds:
@@ -72,6 +73,8 @@ def benchmark(seeds=range(40, 45), days: int = 365, params=None, risk_params=Non
         kwargs = {}
         if fee_bps is not None:
             kwargs["fee_bps"] = fee_bps
+        if funding_bps is not None:
+            kwargs["funding_bps"] = funding_bps
         result = run_backtest(df, "BTC/USDT:USDT", params=params, risk_params=risk_params, **kwargs)
         m = result.metrics()
         if "error" in m:
