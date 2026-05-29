@@ -15,7 +15,9 @@ import pandas as pd
 from dataclasses import dataclass, field
 from typing import Optional
 
-from config.settings import STRATEGY, RISK, SLIPPAGE_BPS, TAKER_FEE_BPS, FUNDING_BPS, FUNDING_HOURS
+from config.settings import (
+    STRATEGY, RISK, SLIPPAGE_BPS, TAKER_FEE_BPS, MAKER_FEE_BPS, FUNDING_BPS, FUNDING_HOURS,
+)
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from utils.logger import get_logger
@@ -164,15 +166,17 @@ def run_backtest(
     initial_equity: float = 10_000.0,
     slippage_bps: int = SLIPPAGE_BPS,
     fee_bps: float = TAKER_FEE_BPS,
+    maker_bps: float = MAKER_FEE_BPS,
     funding_bps: float = FUNDING_BPS,
 ) -> BacktestResult:
     """
     Run a single backtest pass on *df_raw* (raw OHLCV DataFrame).
     Returns a BacktestResult with trade list and equity curve.
 
-    fee_bps : trading fee in basis points charged on the notional of every
-              fill (entry and each exit, including partial-TP legs). Defaults
-              to the Bybit taker rate. Pass 0 to disable fees.
+    fee_bps : TAKER fee (bps) — charged on entries and market exits
+              (SL / signal flip / end-of-data force-close). Pass 0 to disable.
+    maker_bps : MAKER fee (bps) — charged on take-profit exits (tp / tp1 / tp2),
+              which are resting limit orders that fill as maker on Bybit.
     funding_bps : per-interval funding cost (bps of notional) charged at each
               funding timestamp (FUNDING_HOURS, UTC) the position is held.
               Modeled as a conservative cost on both sides. Pass 0 to disable.
@@ -186,7 +190,8 @@ def run_backtest(
     df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
 
     slippage     = slippage_bps / 10_000
-    fee_rate     = fee_bps / 10_000
+    fee_rate     = fee_bps / 10_000      # taker: entries + market exits
+    maker_rate   = maker_bps / 10_000    # maker: resting TP limit exits
     funding_rate = funding_bps / 10_000
     funding_hours = set(FUNDING_HOURS)
 
@@ -264,7 +269,7 @@ def run_backtest(
                     direction = 1 if side == "long" else -1
                     pnl1 = direction * (fill - position["entry"]) * tp1_size
                     # Fee: exit fee on this leg + the entry-fee share for this size
-                    exit_fee1  = fill * tp1_size * fee_rate
+                    exit_fee1  = fill * tp1_size * maker_rate   # TP1 = resting limit (maker)
                     entry_fee1 = position["entry_fee"] * (tp1_size / position["entry_size"])
                     position["entry_fee_unallocated"] -= entry_fee1
                     leg_fee = exit_fee1 + entry_fee1
@@ -341,7 +346,9 @@ def run_backtest(
                 direction = 1 if side == "long" else -1
                 pnl = direction * (exit_price - position["entry"]) * position["size"]
                 # Fee: exit fee on remaining size + any unallocated entry-fee share
-                exit_fee  = exit_price * position["size"] * fee_rate
+                # TP exits fill as maker (resting limit); SL / signal flip are market (taker)
+                exit_rate = maker_rate if exit_reason in ("tp", "tp1", "tp2") else fee_rate
+                exit_fee  = exit_price * position["size"] * exit_rate
                 entry_fee_share = position["entry_fee_unallocated"]
                 leg_fee = exit_fee + entry_fee_share
                 leg_funding = position["funding_unallocated"]   # remainder
