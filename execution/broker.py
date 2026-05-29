@@ -1,8 +1,12 @@
 """
 Bybit order execution via CCXT.
 Handles limit/market orders, SL/TP placement, position queries.
+
+ccxt is imported lazily (inside make_exchange) so this module — and the live
+trader that imports it — can be imported and unit-tested with a mock broker
+in environments where ccxt is not installed.
 """
-import ccxt
+from __future__ import annotations
 import time
 from config.settings import (
     EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
@@ -12,8 +16,9 @@ from utils.logger import get_logger
 log = get_logger("broker")
 
 
-def make_exchange(testnet: bool = TESTNET) -> ccxt.Exchange:
-    ex: ccxt.bybit = getattr(ccxt, EXCHANGE_ID)({
+def make_exchange(testnet: bool = TESTNET):
+    import ccxt
+    ex = getattr(ccxt, EXCHANGE_ID)({
         "apiKey": API_KEY,
         "secret": API_SECRET,
         "enableRateLimit": True,

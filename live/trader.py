@@ -43,10 +43,11 @@ _signal.signal(_signal.SIGINT, _handle_sigterm)
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 class LiveTrader:
-    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True):
+    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None):
         self.symbols   = symbols
         self.timeframe = timeframe
-        self.broker    = Broker(testnet=testnet)
+        # broker is injectable for testing (mock); defaults to the live Bybit broker
+        self.broker    = broker if broker is not None else Broker(testnet=testnet)
         equity         = self.broker.get_equity() or 10_000.0
         self.risk      = RiskManager(equity=equity)
 
@@ -127,6 +128,22 @@ class LiveTrader:
         for sym in self.symbols:
             self._process_symbol(sym)
 
+    def _record_close(self, symbol: str, pos, exit_price: float) -> None:
+        """Close a position in our state and update the risk-manager streak /
+        per-symbol-daily-loss trackers. Without this the consecutive-loss and
+        per-symbol-daily-loss circuit breakers never fire in live trading.
+
+        exit_price is an estimate (the latest candle close) — the exchange may
+        have filled at SL/TP — but the sign/magnitude is sufficient to drive the
+        circuit breakers. The authoritative PnL is reflected in account equity.
+        """
+        direction = 1 if pos.side == "long" else -1
+        pnl = direction * (exit_price - pos.entry) * pos.size
+        self.risk.record_trade_result(pnl)
+        self.risk.record_trade_pnl(symbol, pnl)
+        self.risk.close_position(symbol)
+        save_state(self.risk)
+
     def _process_symbol(self, symbol: str):
         # Fetch recent candles
         try:
@@ -148,8 +165,7 @@ class LiveTrader:
             # Check if SL/TP was already hit by the exchange
             live_pos = self.broker.get_position(symbol)
             if live_pos is None:
-                self.risk.close_position(symbol)
-                save_state(self.risk)
+                self._record_close(symbol, pos, float(current["close"]))
                 log.info(f"[cyan]{symbol} position closed by exchange[/cyan]")
                 return
 
@@ -157,8 +173,7 @@ class LiveTrader:
             if (pos.side == "long" and last["signal"] == -1) or \
                (pos.side == "short" and last["signal"] == 1):
                 self.broker.close_position(symbol, pos.side, pos.size)
-                self.risk.close_position(symbol)
-                save_state(self.risk)
+                self._record_close(symbol, pos, float(current["close"]))
                 log.info(f"[cyan]{symbol} signal-flip exit[/cyan]")
                 return
 
@@ -217,7 +232,13 @@ class LiveTrader:
         if not self.risk.check_rrr(entry_est, sl, tp, side):
             return
 
-        size = self.risk.size_position(entry_est, sl, symbol=symbol)
+        # ADX-strength size scaling — mirror the backtest engine, which passes
+        # the bar's ADX so size_position can scale up in strong trends. Without
+        # this, ADX scaling is silently disabled live and live sizing diverges
+        # from the backtest.
+        adx_val = last.get("adx")
+        adx_arg = None if (adx_val is None or pd.isna(adx_val)) else float(adx_val)
+        size = self.risk.size_position(entry_est, sl, symbol=symbol, adx_value=adx_arg)
         if size <= 0:
             return
 

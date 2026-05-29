@@ -1,9 +1,12 @@
 """
 OHLCV data fetcher via CCXT.
 Caches to parquet files; only fetches incremental updates.
+
+ccxt is imported lazily (inside _make_exchange) so this module can be imported
+without ccxt installed — e.g. for offline backtests that use data.csv_loader.
 """
+from __future__ import annotations
 import time
-import ccxt
 import pandas as pd
 from pathlib import Path
 from datetime import datetime, timezone
@@ -16,8 +19,9 @@ from utils.logger import get_logger
 log = get_logger("fetcher")
 
 
-def _make_exchange(testnet: bool = TESTNET) -> ccxt.Exchange:
-    ex: ccxt.bybit = getattr(ccxt, EXCHANGE_ID)({
+def _make_exchange(testnet: bool = TESTNET):
+    import ccxt
+    ex = getattr(ccxt, EXCHANGE_ID)({
         "apiKey": API_KEY,
         "secret": API_SECRET,
         "enableRateLimit": True,
