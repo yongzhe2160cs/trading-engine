@@ -48,3 +48,7 @@ logs/
 
 # Results / output data (optional — remove if you want to track these)
 results/*.csv
+
+# Real OHLCV data dumps (large; reproducible via data/download_binance.py)
+data/cache/*.csv
+data/cache/*.parquet
