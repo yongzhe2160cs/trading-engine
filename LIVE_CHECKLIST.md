@@ -119,8 +119,28 @@ Check off each box only after you have **verified** it — not just read it.
   4h candle data on Bybit (due to how Bybit builds 4h candles vs pandas resample).
   Acceptable difference but worth monitoring for first 30 days.
 
-- [ ] **Partial TP is implemented** — TP1 exits 50% at 1.5R, remainder trails to TP2 at 2.0R.
-  Verify that Bybit receives the correct modified order after TP1 hits.
+- [ ] **⚠️ CRITICAL — Partial TP is NOT implemented in the live trader.** The backtest
+  engine exits 50% at TP1 (1.5R) and trails the remainder to TP2 (2.0R); the live trader
+  (`live/trader.py`) only places a single full-size TP at `atr_tp_mult` (3R) plus a trailing
+  SL — i.e. it behaves like `partial_tp_enable=False`. **Live results will diverge from the
+  backtest**, which depends heavily on partial TP. Either (a) implement reduce-only TP1
+  order management in `LiveTrader._process_symbol` and verify on testnet, or (b) re-run the
+  backtest with `partial_tp_enable=False` so your expectations match live behaviour.
+
+- [ ] **⚠️ CRITICAL — Backtest cost assumptions must match your Bybit fee tier.** The engine
+  now models fees + funding (`TAKER_FEE_BPS=5.5`, `MAKER_FEE_BPS=2.0`, `FUNDING_BPS=1.0`).
+  Realistic costs cut synthetic net return from +1.36% to ~+0.05% — costs dominate. Verify
+  these match your actual VIP tier and recent funding rates, or the backtest overstates edge.
+  Compare reported `sharpe_daily` (not the per-trade `sharpe`, which overstates ~6× at the
+  strategy's ~2-3% market exposure).
+
+- [ ] **ADX size scaling now applied live** (fixed) — `LiveTrader` passes the bar ADX to
+  `size_position`. Confirm live order sizes match `run_backtest` sizing on the same candles.
+
+- [ ] **Consecutive-loss / per-symbol-daily-loss breakers now wired live** (fixed) — closes
+  call `record_trade_result`/`record_trade_pnl` with a close-price PnL estimate. The estimate
+  drives the breakers; authoritative PnL is account equity. Verify the breakers actually halt
+  after N losses in a testnet dry run.
 
 - [ ] **ADX-based position scaling may over-size in very strong trends** — when ADX > 50,
   size can reach 2× normal (capped at 1.5× by default). Verify minimum fill requirements
