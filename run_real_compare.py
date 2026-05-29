@@ -22,19 +22,20 @@ from data.csv_loader import load_multiple_csv
 from backtest.engine import run_backtest
 
 CONFIGS = {
-    # Baseline long-only with the shipped exit stack (partial TP @1.5/2R).
-    "LONG adx@25 (shipped exit)": {},
-    # Trend-ride: let winners run — drop partial TP, push the hard TP far out so
-    # the trailing stop is the real exit. Tests whether early TP caps upside on
-    # structurally trending crypto.
-    "LONG trail-ride":   {"partial_tp_enable": False, "atr_tp_mult": 20.0, "trail_be_r": 1.0},
-    "LONG trail-ride be2": {"partial_tp_enable": False, "atr_tp_mult": 20.0, "trail_be_r": 2.0},
-    # Wider trail to give trends room.
-    "LONG trail-ride wide": {"partial_tp_enable": False, "atr_tp_mult": 20.0,
-                             "trail_be_r": 1.0, "trail_atr_mult": 3.0},
-    # No-adx trend-ride (more entries).
-    "LONG no_adx trail-ride": {"adx_filter": False, "partial_tp_enable": False,
+    # Baseline long-only, crossover entry, shipped exit stack.
+    "cross | shipped exit":   {},
+    # Trend-STATE entry (participate while the trend holds) + shipped exit.
+    "state | shipped exit":   {"entry_mode": "state"},
+    # Trend-state entry + trail-ride exit (let winners run): the full
+    # trend-following design that the under-participation diagnosis points to.
+    "state | trail-ride":     {"entry_mode": "state", "partial_tp_enable": False,
                                "atr_tp_mult": 20.0, "trail_be_r": 1.0},
+    "state | trail-ride be2": {"entry_mode": "state", "partial_tp_enable": False,
+                               "atr_tp_mult": 20.0, "trail_be_r": 2.0},
+    # No-ADX trend-state to maximise participation.
+    "state no_adx | trail-ride": {"entry_mode": "state", "adx_filter": False,
+                                  "partial_tp_enable": False, "atr_tp_mult": 20.0,
+                                  "trail_be_r": 1.0},
 }
 
 

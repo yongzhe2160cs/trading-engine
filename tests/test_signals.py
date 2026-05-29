@@ -99,6 +99,14 @@ class TestGenerateSignals:
         sig, _ = _enriched(bear_ohlcv, adx_filter=False)  # long_only default True
         assert not (sig["signal"] == -1).any()
 
+    def test_state_entry_fires_more_than_cross(self, bull_ohlcv):
+        """entry_mode='state' participates while the regime holds, so it must
+        produce at least as many long signals as the crossover-only mode."""
+        sig_cross, _ = _enriched(bull_ohlcv, adx_filter=False, entry_mode="cross")
+        sig_state, _ = _enriched(bull_ohlcv, adx_filter=False, entry_mode="state")
+        assert (sig_state["signal"] == 1).sum() >= (sig_cross["signal"] == 1).sum()
+        assert (sig_state["signal"] == 1).any()
+
     def test_signal_is_zero_when_rsi_overbought(self, bull_ohlcv):
         """With extremely low RSI OB threshold, no longs should be allowed."""
         sig, _ = _enriched(bull_ohlcv, rsi_ob=1.0, adx_filter=False)

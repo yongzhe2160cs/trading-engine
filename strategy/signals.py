@@ -88,8 +88,19 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     else:
         edge_ok     = pd.Series(True, index=df.index)
 
+    # ── Entry trigger: crossover event vs. trend-state participation ──────
+    # "state" enters on any bar the trend regime holds (the engine only holds
+    # one position per symbol, so this re-enters after a stop-out while the
+    # trend persists rather than waiting for the next fresh crossover).
+    if getattr(p, "entry_mode", "cross") == "state":
+        long_trigger  = df["ema_bull"]
+        short_trigger = ~df["ema_bull"]
+    else:
+        long_trigger  = df["ema_cross_up"]
+        short_trigger = df["ema_cross_down"]
+
     long_cond = (
-        df["ema_cross_up"]
+        long_trigger
         & df["trend_bull"]
         & (df["rsi"] >= 40) & (df["rsi"] <= rsi_ob_eff)
         & (df["vol_ratio"] > 1.0)
@@ -99,7 +110,7 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         & long_regime
     )
     short_cond = (
-        df["ema_cross_down"]
+        short_trigger
         & ~df["trend_bull"]
         & (df["rsi"] >= rsi_os_eff) & (df["rsi"] <= 60)
         & (df["vol_ratio"] > 1.0)

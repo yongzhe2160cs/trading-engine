@@ -93,6 +93,13 @@ class StrategyParams:
     # is far more robust in aggregate (+999 vs -276). Default long-only.
     long_only:  bool = True    # ignore short signals
     short_only: bool = False   # ignore long signals (for completeness/testing)
+    # Entry mode: "cross" fires only on the EMA-crossover bar (event-driven);
+    # "state" fires on any bar where the trend regime holds (fast>slow for longs)
+    # while flat. Real-data diagnosis showed "cross" massively under-participates
+    # in established trends (re-enters only on a fresh cross, ~444 in 5.4y); the
+    # engine holds one position per symbol, so "state" simply re-enters after a
+    # stop-out while the trend persists, capturing far more of the move.
+    entry_mode: str = "cross"  # "cross" | "state"
     # Partial take-profit
     partial_tp_enable: bool  = True
     partial_tp1_r:     float = 1.5  # first exit at 1.5R (locks in 50% position)
