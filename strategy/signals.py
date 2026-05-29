@@ -7,6 +7,7 @@ signal:  +1 = long entry, -1 = short entry, 0 = no trade
 import pandas as pd
 import numpy as np
 from config.settings import STRATEGY as P
+from strategy.indicators import adaptive_sl_mult
 
 
 def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
@@ -61,6 +62,14 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     else:
         vol_ok  = pd.Series(True, index=df.index)
 
+    # ── Trend consensus regime filter ────────────────────────────────────
+    if getattr(p, "regime_filter", False):
+        long_regime  = df.get("regime_bull", pd.Series(True,  index=df.index))
+        short_regime = df.get("regime_bear", pd.Series(True,  index=df.index))
+    else:
+        long_regime  = pd.Series(True, index=df.index)
+        short_regime = pd.Series(True, index=df.index)
+
     long_cond = (
         df["ema_cross_up"]
         & df["trend_bull"]
@@ -68,6 +77,7 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         & (df["vol_ratio"] > 1.0)
         & adx_ok
         & vol_ok
+        & long_regime
     )
     short_cond = (
         df["ema_cross_down"]
@@ -76,26 +86,32 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         & (df["vol_ratio"] > 1.0)
         & adx_ok
         & vol_ok
+        & short_regime
     )
 
     df["signal"] = 0
     df.loc[long_cond, "signal"]  =  1
     df.loc[short_cond, "signal"] = -1
 
-    # SL / TP levels
-    df["sl_price"] = np.where(
-        df["signal"] ==  1, df["close"] - p.atr_sl_mult * df["atr"],
-        np.where(
-            df["signal"] == -1, df["close"] + p.atr_sl_mult * df["atr"],
-            np.nan,
-        ),
-    )
-    df["tp_price"] = np.where(
-        df["signal"] ==  1, df["close"] + p.atr_tp_mult * df["atr"],
-        np.where(
-            df["signal"] == -1, df["close"] - p.atr_tp_mult * df["atr"],
-            np.nan,
-        ),
-    )
+    # ── SL / TP levels with adaptive ATR multiplier ───────────────────
+    # Compute per-bar adaptive SL multiplier using the vol-percentile rank.
+    # This makes SL/TP in signals consistent with the backtest engine,
+    # so the live trader always uses the correct (regime-aware) stop distance.
+    if getattr(p, "atr_sl_adaptive", False) and "atr_pct_rank" in df.columns:
+        sl_mults = df["atr_pct_rank"].apply(lambda r: adaptive_sl_mult(r, p))
+        tp_mults = sl_mults * (p.atr_tp_mult / p.atr_sl_mult)
+    else:
+        sl_mults = pd.Series(p.atr_sl_mult, index=df.index)
+        tp_mults = pd.Series(p.atr_tp_mult, index=df.index)
+
+    trade_mask = df["signal"] != 0
+    df["sl_price"] = np.nan
+    df["tp_price"] = np.nan
+    longs  = df["signal"] ==  1
+    shorts = df["signal"] == -1
+    df.loc[longs,  "sl_price"] = df.loc[longs,  "close"] - sl_mults[longs]  * df.loc[longs,  "atr"]
+    df.loc[shorts, "sl_price"] = df.loc[shorts, "close"] + sl_mults[shorts] * df.loc[shorts, "atr"]
+    df.loc[longs,  "tp_price"] = df.loc[longs,  "close"] + tp_mults[longs]  * df.loc[longs,  "atr"]
+    df.loc[shorts, "tp_price"] = df.loc[shorts, "close"] - tp_mults[shorts] * df.loc[shorts, "atr"]
 
     return df[["signal", "sl_price", "tp_price", "atr", "close"]]

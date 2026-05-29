@@ -68,6 +68,11 @@ class StrategyParams:
     atr_sl_lo_mult:  float = 1.5   # SL multiplier in low-vol regime
     atr_sl_hi_mult:  float = 2.5   # SL multiplier in high-vol regime
     # (atr_sl_mult is used in the middle regime and as the TP reference ratio)
+    # Trend consensus regime filter (effective on real trending markets; off by default
+    # because GBM synthetic data lacks persistent regimes and it reduces Sharpe there)
+    regime_filter:    bool  = False
+    regime_lookback:  int   = 48      # bars for regime determination (48h = 2 days)
+    regime_consensus: float = 0.80    # fraction of lookback bars that must agree on direction
     # Re-entry cooldown: bars to wait after a trade closes before entering again
     cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Partial take-profit
@@ -93,6 +98,9 @@ class RiskParams:
     max_portfolio_heat:     float = 0.03   # max total open risk (sum sl_dist*size / equity)
     max_consec_losses:      int   = 4      # pause after N consecutive losses (0 = disabled)
     consec_loss_cooldown:   int   = 168    # bars to wait after hitting the limit (168 = 7 days on 1h)
+    adx_size_scale:         bool  = True   # scale position size proportionally to ADX strength
+    adx_size_scale_max:     float = 1.50   # cap: at most 1.5× normal size (at ADX = 2× threshold)
+    adx_threshold_ref:      float = 25.0   # ADX reference for scaling (mirrors StrategyParams.adx_threshold)
 
 # Symbols treated as a single correlation cluster (all highly correlated to BTC)
 CORR_GROUP: frozenset = frozenset({

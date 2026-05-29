@@ -121,21 +121,19 @@ class BacktestResult:
         log.info(f"{'='*50}\n")
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# Re-export from indicators so existing callers work unchanged
+from strategy.indicators import adaptive_sl_mult as _adaptive_sl_mult
 
-def _adaptive_sl_mult(p, vol_rank: float) -> float:
-    """Return the ATR stop multiplier appropriate for the current vol regime."""
-    if not getattr(p, "atr_sl_adaptive", False) or pd.isna(vol_rank):
-        return p.atr_sl_mult
-    lo_pct  = getattr(p, "atr_sl_lo_pct",  0.33)
-    hi_pct  = getattr(p, "atr_sl_hi_pct",  0.67)
-    lo_mult = getattr(p, "atr_sl_lo_mult",  1.5)
-    hi_mult = getattr(p, "atr_sl_hi_mult",  2.5)
-    if vol_rank < lo_pct:
-        return lo_mult
-    if vol_rank > hi_pct:
-        return hi_mult
-    return p.atr_sl_mult
+
+def _adx_scale(rp, adx_value: float | None) -> float:
+    """Return the ADX-strength size multiplier (1.0 if disabled or no ADX)."""
+    if adx_value is None or not getattr(rp, "adx_size_scale", False):
+        return 1.0
+    adx_ref  = getattr(rp, "adx_threshold_ref",  25.0)
+    max_mult = getattr(rp, "adx_size_scale_max",   1.5)
+    if adx_ref > 0 and adx_value > adx_ref:
+        return min(max_mult, adx_value / adx_ref)
+    return 1.0
 
 
 # ── Core engine ───────────────────────────────────────────────────────────────
@@ -338,7 +336,7 @@ def run_backtest(
 
                 # Adaptive SL multiplier based on current vol regime
                 vol_rank  = prev.get("atr_pct_rank", float("nan"))
-                sl_mult   = _adaptive_sl_mult(p, vol_rank)
+                sl_mult   = _adaptive_sl_mult(vol_rank, p)  # (vol_rank, params)
                 # TP maintains the same R:R as the default atr_tp_mult / atr_sl_mult
                 tp_mult   = sl_mult * (p.atr_tp_mult / p.atr_sl_mult)
 
@@ -360,7 +358,9 @@ def run_backtest(
 
                 # (consecutive-loss pause handled via consec_pause_remaining check above)
 
-                risk_amount = equity * rp.risk_per_trade
+                adx_val    = prev.get("adx", float("nan"))
+                adx_scale  = _adx_scale(rp, None if pd.isna(adx_val) else adx_val)
+                risk_amount = equity * rp.risk_per_trade * adx_scale
                 size = risk_amount / stop_dist
 
                 # Partial TP levels

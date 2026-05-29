@@ -60,6 +60,28 @@ def adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> 
     return dx.ewm(com=period - 1, min_periods=period).mean()
 
 
+def adaptive_sl_mult(vol_rank: float, p) -> float:
+    """
+    Return the ATR stop multiplier appropriate for the current vol-percentile rank.
+    Used by both the backtest engine and generate_signals so live and backtest
+    SL distances are always consistent.
+
+    vol_rank : float in [0, 1] — current bar's ATR/price rolling percentile rank
+    p        : StrategyParams instance
+    """
+    if not getattr(p, "atr_sl_adaptive", False) or (vol_rank != vol_rank):  # NaN check
+        return p.atr_sl_mult
+    lo_pct  = getattr(p, "atr_sl_lo_pct",  0.33)
+    hi_pct  = getattr(p, "atr_sl_hi_pct",  0.67)
+    lo_mult = getattr(p, "atr_sl_lo_mult",  1.5)
+    hi_mult = getattr(p, "atr_sl_hi_mult",  2.5)
+    if vol_rank < lo_pct:
+        return lo_mult
+    if vol_rank > hi_pct:
+        return hi_mult
+    return p.atr_sl_mult
+
+
 def htf_trend_ema(df: pd.DataFrame, resample: str = "4h", period: int = 200) -> pd.Series:
     """
     Compute EMA on a resampled (higher) timeframe and forward-fill to the original index.
@@ -99,10 +121,19 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
         lb = getattr(p, "vol_filter_lookback", 200)
         df["atr_pct_rank"] = (df["atr"] / c).rolling(lb).rank(pct=True)
 
-    # Derived
+    # Derived crossover signals
     df["ema_bull"]       = (df["ema_fast"] > df["ema_slow"]).astype(bool)
     df["trend_bull"]     = (c > df["ema_trend"]).astype(bool)
     prev_bull            = df["ema_bull"].shift(1).fillna(False).astype(bool)
     df["ema_cross_up"]   = df["ema_bull"] & (~prev_bull)
     df["ema_cross_down"] = (~df["ema_bull"]) & prev_bull
+
+    # Trend consensus regime filter
+    if getattr(p, "regime_filter", False):
+        lb        = getattr(p, "regime_lookback",  48)
+        consensus = getattr(p, "regime_consensus", 0.75)
+        pct_above = df["trend_bull"].rolling(lb).mean()
+        df["regime_bull"] = (pct_above >= consensus).astype(bool)
+        df["regime_bear"] = ((1 - pct_above) >= consensus).astype(bool)
+
     return df.dropna()

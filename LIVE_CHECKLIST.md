@@ -25,10 +25,14 @@ Check off each box only after you have **verified** it — not just read it.
 - [ ] `max_total_dd = 0.10` (10 % max drawdown halt) — confirmed acceptable
 - [ ] `max_symbol_daily_loss = 0.02` (2 % per-symbol daily cap) — confirmed acceptable
 - [ ] `max_open_trades = 3` confirmed — no more than 3 concurrent positions
+- [ ] `max_portfolio_heat = 0.03` (3 % total dollar risk cap) — confirmed acceptable
+- [ ] `max_consec_losses = 4` + `consec_loss_cooldown = 168` — after 4 consecutive losses, bot pauses 7 days
+- [ ] `adx_size_scale = True` — position size scales up to 1.5× when ADX > 25; verify not over-sizing
 - [ ] Minimum position size validated: `risk_amount / max_stop_dist ≥ exchange min_qty`
   - BTC minimum qty on Bybit: 0.001 BTC
   - ETH minimum qty on Bybit: 0.01 ETH
   - At $10,000 equity × 1% risk = $100 risk per trade: verify ATR doesn't make size < min
+- [ ] ADX scaling: confirm that when ADX = 50, size ≤ 1.5× normal and not below exchange min_qty
 
 ---
 
@@ -39,9 +43,17 @@ Check off each box only after you have **verified** it — not just read it.
 - [ ] Max drawdown < 15 % in all OOS folds
 - [ ] ADX filter verified active (`adx_filter=True`, `adx_threshold=25.0`)
 - [ ] Trailing stop verified active (`trail_enable=True`)
+- [ ] Partial TP verified: `partial_tp_enable=True`, `partial_tp1_r=1.5`, `partial_tp2_r=2.0`
+- [ ] Volatile percentile filter: `vol_filter=True`, `vol_filter_pct=0.80`
+- [ ] Adaptive ATR stop: `atr_sl_adaptive=True` — stop widens in high-vol, tightens in low-vol
+- [ ] RSI regime adaptation: `rsi_ob_trending=75.0` fires when `ADX > 25*0.8 = 20`
+- [ ] Regime consensus filter: `regime_filter=False` by default — **enable only after verifying
+  persistent directional trends in your live data** (set `regime_filter=True, regime_consensus=0.80`)
 - [ ] Sensitivity analysis run — confirm chosen params are not in the high-sensitivity zone
-  - `atr_sl_mult` and `rsi_ob` are sensitive: WFO-selected values only
+  - `atr_sl_mult` and `rsi_ob` are sensitive: WFO-selected values only; now partially mitigated
+    by adaptive ATR multiplier and RSI regime adaptation respectively
   - EMA windows and `rsi_os` are stable: defaults acceptable
+- [ ] Test suite passes: `python3 -m pytest tests/ -q` — all 130 tests pass
 - [ ] Strategy runs correctly on Bybit **testnet** for ≥ 7 days with no errors
 
 ---
@@ -53,10 +65,10 @@ Check off each box only after you have **verified** it — not just read it.
 - [ ] Order placement tested on testnet: limit buy + SL + TP attached in single order
 - [ ] `broker.update_stop_loss()` tested on testnet: SL actually moves on the exchange
 - [ ] Graceful shutdown tested: `SIGTERM` stops the loop cleanly after current tick
-- [ ] Re-start tested: bot recovers open position state from exchange on startup
-  - **Note:** `LiveTrader` currently does NOT persist position state across restarts.
-    On crash-restart, it will re-read open positions from `broker.get_position()`.
-    Verify this works correctly or add state persistence before going live.
+- [ ] Re-start tested: bot recovers position state from `data/cache/live_state.json` on startup
+  - `live/state.py` saves state atomically after every open/close/SL update
+  - On restart: `LiveTrader.__init__` calls `load_state()` and restores entry/SL/trail fields
+  - Verify: kill the bot mid-position, restart, confirm position is correctly restored
 
 ---
 
@@ -89,10 +101,9 @@ Check off each box only after you have **verified** it — not just read it.
 
 > These are open issues in the current codebase. Accept and document each, or fix before launch.
 
-- [ ] **No position state persistence** — if bot crashes mid-position, on restart it will
-  call `broker.get_position()` but the in-memory `RiskManager` does not know the
-  entry price, SL, or trail state. Trailing stop will restart from scratch.
-  *Mitigation: save position state to a JSON file on every state change.*
+- [ ] **Position state persistence implemented** — `live/state.py` saves/loads JSON on every
+  state change. Verify the JSON round-trip works in your environment before going live.
+  Test: `python3 -c "from live.state import save_state, load_state, clear_state; ..."`.
 
 - [ ] **Single-symbol position limit** — `RiskManager` only supports one position per symbol.
   If a signal fires again while a position is open, it is silently skipped (correct).
@@ -101,14 +112,22 @@ Check off each box only after you have **verified** it — not just read it.
 
 - [ ] **Bybit SL/TP are conditional market orders** — in fast-moving markets, SL fill price
   may deviate from `sl_price` by more than 5 bps (the assumed slippage in backtest).
-  Accept or increase `SLIPPAGE_BPS` before running live.
+  The adaptive ATR stop widens stops in high-vol, which partially mitigates this. Still,
+  accept or increase `SLIPPAGE_BPS` before running live.
 
 - [ ] **HTF 4h trend computed from 1h data resample** — is slightly different from the true
   4h candle data on Bybit (due to how Bybit builds 4h candles vs pandas resample).
   Acceptable difference but worth monitoring for first 30 days.
 
-- [ ] **No partial take-profit** — the strategy exits the full position at TP1.
-  Potential improvement: exit 50 % at TP1, trail the rest.
+- [ ] **Partial TP is implemented** — TP1 exits 50% at 1.5R, remainder trails to TP2 at 2.0R.
+  Verify that Bybit receives the correct modified order after TP1 hits.
+
+- [ ] **ADX-based position scaling may over-size in very strong trends** — when ADX > 50,
+  size can reach 2× normal (capped at 1.5× by default). Verify minimum fill requirements
+  are still met and that over-sized positions don't violate your notional exposure limits.
+
+- [ ] **Regime filter disabled by default** — `regime_filter=False`. Enable it manually
+  after ≥ 30 days of real-data observation to confirm persistent directional regimes exist.
 
 ---
 
@@ -122,9 +141,10 @@ All of the following must be true before switching to live:
 | OOS Sharpe (real data WFO) | ≥ 0.5 mean | [ ] |
 | OOS max drawdown | < 15 % in all folds | [ ] |
 | API key permissions | Trade-only, IP-whitelisted | [ ] |
-| Circuit breakers tested | Both daily + DD triggers verified | [ ] |
-| Position persistence | Documented or fixed | [ ] |
-| Alert channel | At least one alert type working | [ ] |
+| Circuit breakers tested | Daily loss, DD, consec-loss, portfolio heat | [ ] |
+| Position persistence | `live/state.py` round-trip verified | [ ] |
+| Alert channel | Telegram fallback-to-log verified | [ ] |
+| Test suite | `pytest tests/ -q` → 130 pass, ≤ 3 skip | [ ] |
 
 **If any row is not green, do NOT go live.**
 
@@ -139,4 +159,4 @@ All of the following must be true before switching to live:
 
 ---
 
-*Last updated: 2026-05-29*
+*Last updated: 2026-05-29 — reflects all features through loop iteration 4*

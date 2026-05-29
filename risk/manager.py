@@ -118,12 +118,19 @@ class RiskManager:
 
         return True, ""
 
-    def size_position(self, entry: float, sl: float, symbol: str | None = None) -> float:
+    def size_position(
+        self,
+        entry:     float,
+        sl:        float,
+        symbol:    str   | None = None,
+        adx_value: float | None = None,
+    ) -> float:
         """
         Calculate position size in base-currency units.
 
-        If *symbol* is provided and a correlated asset is already open,
-        the size is reduced by params.corr_discount to limit cluster risk.
+        Adjustments applied in order:
+          1. Correlation discount  — reduce when a correlated position is open
+          2. ADX-strength scaling  — increase size proportionally to trend strength
         Returns 0.0 if stop distance is zero.
         """
         stop_dist = abs(entry - sl)
@@ -131,7 +138,7 @@ class RiskManager:
             return 0.0
         risk_amount = self.equity * self.params.risk_per_trade
 
-        # Correlation discount: reduce size when a correlated position is open
+        # Correlation discount
         if symbol is not None:
             discount = getattr(self.params, "corr_discount", 0.0)
             if discount > 0:
@@ -140,11 +147,18 @@ class RiskManager:
                     if sym != symbol and sym in CORR_GROUP and symbol in CORR_GROUP
                 )
                 if n_corr > 0:
-                    # Each additional correlated position reduces size by discount
                     factor = max(0.1, 1.0 - n_corr * discount)
                     risk_amount *= factor
-                    log.debug(f"Correlation discount {factor:.0%} applied for {symbol} "
-                              f"({n_corr} correlated positions open)")
+                    log.debug(f"Correlation discount {factor:.0%} applied for {symbol}")
+
+        # ADX-strength scaling: size up proportionally to trend strength
+        if adx_value is not None and getattr(self.params, "adx_size_scale", False):
+            adx_ref  = getattr(self.params, "adx_threshold_ref",  25.0)
+            max_mult = getattr(self.params, "adx_size_scale_max",  1.5)
+            if adx_ref > 0 and adx_value > adx_ref:
+                scale = min(max_mult, adx_value / adx_ref)
+                risk_amount *= scale
+                log.debug(f"ADX scaling {scale:.2f}× (ADX={adx_value:.1f}, ref={adx_ref})")
 
         size = risk_amount / stop_dist
         return math.floor(size * 10_000) / 10_000
