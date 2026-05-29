@@ -44,11 +44,20 @@ def _sharpe(result) -> float:
         return -999.0
 
 
-def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> tuple:
+def grid_search(
+    df: pd.DataFrame,
+    symbol: str,
+    score_fn: Callable = _sharpe,
+    base_params: StrategyParams | None = None,
+) -> tuple:
     """
-    Exhaustive grid search over PARAM_GRID.
+    Exhaustive grid search over PARAM_GRID, starting from base_params.
+    Pass base_params to fix feature flags (e.g. adx_filter=False for
+    synthetic-data WFO where ADX > 25 is rarely satisfied).
     Returns (best_params, best_score, results_df).
     """
+    from dataclasses import replace as dc_replace
+    base   = base_params or StrategyParams()
     keys   = list(PARAM_GRID.keys())
     values = list(PARAM_GRID.values())
     combos = list(itertools.product(*values))
@@ -62,7 +71,7 @@ def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> 
         # Guard: ema_fast must be < ema_slow
         if kw["ema_fast"] >= kw["ema_slow"]:
             continue
-        params = StrategyParams(**{**vars(StrategyParams()), **kw})
+        params = dc_replace(base, **kw)
         try:
             result = run_backtest(df, symbol, params=params)
             score  = score_fn(result)
@@ -124,6 +133,7 @@ def walk_forward(
     symbol: str,
     n_splits: int = 5,
     train_frac: float = 0.7,
+    base_params: StrategyParams | None = None,
 ) -> list[dict]:
     """
     Split df into n_splits rolling windows, optimise in-sample,
@@ -148,7 +158,7 @@ def walk_forward(
                  f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
                  f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}")
 
-        best_p, best_s, _ = grid_search(train_df, symbol)
+        best_p, best_s, _ = grid_search(train_df, symbol, base_params=base_params)
         if best_p is None:
             log.warning(f"No valid params found for fold {i+1}")
             continue
