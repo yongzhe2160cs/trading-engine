@@ -61,11 +61,13 @@ class TestRunBacktest:
             assert t.pnl == pytest.approx(expected, rel=1e-6)
 
     def test_equity_reflects_pnl(self, bull_ohlcv):
-        """Sum of all trade PnLs should equal final_equity - initial_equity."""
+        """final_equity - initial == sum(gross PnL) - sum(fees)."""
         initial = 10_000.0
         result = run_backtest(bull_ohlcv, "BULL", initial_equity=initial)
         total_pnl = sum(t.pnl for t in result.trades)
-        assert result.equity_curve.iloc[-1] == pytest.approx(initial + total_pnl, rel=1e-6)
+        total_fee = sum(t.fee for t in result.trades)
+        assert result.equity_curve.iloc[-1] == pytest.approx(
+            initial + total_pnl - total_fee, rel=1e-6)
 
     def test_exit_reasons_are_valid(self, bull_ohlcv):
         valid_reasons = {"sl", "tp", "tp1", "tp2", "signal_exit", "eod"}

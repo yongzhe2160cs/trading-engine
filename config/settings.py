@@ -117,6 +117,11 @@ RISK = RiskParams()
 POLL_INTERVAL_SEC  = 60            # seconds between candle checks (live mode)
 ORDER_TYPE         = "limit"       # "market" or "limit"
 SLIPPAGE_BPS       = 5            # assumed slippage in basis points for backtest
+# Trading fees (Bybit USDT-perp linear contracts, standard non-VIP tier).
+# Taker = 0.055%, maker = 0.02%. Backtest exits (SL/TP/signal/eod) execute at
+# market → taker; entries also assumed taker for a conservative cost estimate.
+TAKER_FEE_BPS      = 5.5           # 0.055 % per fill
+MAKER_FEE_BPS      = 2.0           # 0.02 % per fill (limit maker orders)
 
 # ---------------------------------------------------------------------------
 # Paths
