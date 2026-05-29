@@ -15,7 +15,9 @@ from backtest.optimizer import (
 )
 
 # ADX off so synthetic data actually trades during optimisation
-BASE = StrategyParams(adx_filter=False)
+# long_only=False so the synthetic GBM folds have enough trades in both
+# directions to exercise the optimiser machinery (policy is tested elsewhere).
+BASE = StrategyParams(adx_filter=False, long_only=False)
 
 
 @pytest.fixture(scope="module")

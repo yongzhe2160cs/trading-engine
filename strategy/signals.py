@@ -109,6 +109,12 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         & short_regime
     )
 
+    # ── Directional bias ──────────────────────────────────────────────────
+    if getattr(p, "long_only", False):
+        short_cond = short_cond & False
+    if getattr(p, "short_only", False):
+        long_cond = long_cond & False
+
     df["signal"] = 0
     df.loc[long_cond, "signal"]  =  1
     df.loc[short_cond, "signal"] = -1

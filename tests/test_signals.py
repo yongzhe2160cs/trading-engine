@@ -87,9 +87,17 @@ class TestGenerateSignals:
         assert (sig["signal"] == 1).any()
 
     def test_bear_ohlcv_produces_short_signals(self, bear_ohlcv):
-        """Strong downtrend should generate at least some short signals."""
-        sig, _ = _enriched(bear_ohlcv, adx_filter=False)
+        """Strong downtrend should generate at least some short signals.
+
+        long_only is the shipped default (crypto long-drift), so shorts must be
+        explicitly re-enabled to exercise the short-signal path."""
+        sig, _ = _enriched(bear_ohlcv, adx_filter=False, long_only=False)
         assert (sig["signal"] == -1).any()
+
+    def test_long_only_suppresses_shorts(self, bear_ohlcv):
+        """Default long_only must zero out short signals on a downtrend."""
+        sig, _ = _enriched(bear_ohlcv, adx_filter=False)  # long_only default True
+        assert not (sig["signal"] == -1).any()
 
     def test_signal_is_zero_when_rsi_overbought(self, bull_ohlcv):
         """With extremely low RSI OB threshold, no longs should be allowed."""

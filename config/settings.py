@@ -87,6 +87,12 @@ class StrategyParams:
     max_hold_bars:     int   = 0
     # Re-entry cooldown: bars to wait after a trade closes before entering again
     cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
+    # Directional bias: crypto carries a structural long drift and shorts pay
+    # funding while fighting it. Real-data breakdown (5.4y BTC/ETH/SOL) shows
+    # shorts net-negative on BTC (-635) and catastrophic on SOL (-953); long-only
+    # is far more robust in aggregate (+999 vs -276). Default long-only.
+    long_only:  bool = True    # ignore short signals
+    short_only: bool = False   # ignore long signals (for completeness/testing)
     # Partial take-profit
     partial_tp_enable: bool  = True
     partial_tp1_r:     float = 1.5  # first exit at 1.5R (locks in 50% position)
