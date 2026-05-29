@@ -242,6 +242,7 @@ def run_backtest(
     n_positions:           int = 0    # distinct positions opened
 
     cooldown_bars      = getattr(p,  "cooldown_bars",         0)
+    max_hold_bars      = getattr(p,  "max_hold_bars",         0)
     max_consec_losses  = getattr(rp, "max_consec_losses",     0)
     consec_cooldown_b  = getattr(rp, "consec_loss_cooldown",  48)
 
@@ -375,6 +376,12 @@ def run_backtest(
                     exit_price  = row["open"] * (1 + slippage)
                     exit_reason = "signal_exit"
 
+            # Max-hold time stop (lowest priority — only if nothing else exited)
+            if (exit_price is None and max_hold_bars > 0
+                    and (i - position["entry_bar"]) >= max_hold_bars):
+                exit_price  = row["close"] * (1 - slippage if side == "long" else 1 + slippage)
+                exit_reason = "time_exit"
+
             if exit_price is not None:
                 direction = 1 if side == "long" else -1
                 pnl = direction * (exit_price - position["entry"]) * position["size"]
@@ -488,6 +495,7 @@ def run_backtest(
                     "entry_fee_unallocated": entry_fee,  # remaining to attribute
                     "funding_unallocated": 0.0,  # funding paid but not yet attributed to a leg
                     "entry_time":   ts,
+                    "entry_bar":    i,
                     "sl_dist":      stop_dist,
                     "best_price":   entry,
                     "be_triggered": False,

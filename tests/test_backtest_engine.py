@@ -71,7 +71,7 @@ class TestRunBacktest:
             initial + total_pnl - total_fee - total_funding, rel=1e-6)
 
     def test_exit_reasons_are_valid(self, bull_ohlcv):
-        valid_reasons = {"sl", "tp", "tp1", "tp2", "signal_exit", "eod"}
+        valid_reasons = {"sl", "tp", "tp1", "tp2", "signal_exit", "eod", "time_exit"}
         result = run_backtest(bull_ohlcv, "BULL")
         for t in result.trades:
             assert t.exit_reason in valid_reasons, f"Unknown exit_reason: {t.exit_reason}"
@@ -231,6 +231,36 @@ class TestEnrichedMetrics:
         p = StrategyParams(adx_filter=False)
         m = run_backtest(bull_ohlcv, "BULL", params=p).metrics()
         assert float(m["avg_hold_bars"]) > 0
+
+
+class TestMaxHoldStop:
+    """Time-based stop: positions open longer than max_hold_bars are closed."""
+
+    def test_disabled_by_default(self, bull_ohlcv):
+        p = StrategyParams(adx_filter=False)  # max_hold_bars defaults to 0
+        r = run_backtest(bull_ohlcv, "BULL", params=p)
+        assert all(t.exit_reason != "time_exit" for t in r.trades)
+
+    def test_creates_time_exits_when_short(self, bull_ohlcv):
+        """A tight max-hold should force some time_exit closes."""
+        p = StrategyParams(adx_filter=False, max_hold_bars=3,
+                           trail_enable=False, partial_tp_enable=False)
+        r = run_backtest(bull_ohlcv, "BULL", params=p)
+        assert any(t.exit_reason == "time_exit" for t in r.trades)
+
+    def test_no_trade_held_longer_than_max_hold(self, bull_ohlcv):
+        """No position should remain open past max_hold_bars (allowing the
+        bar on which the limit is reached). Measured in bars between entry
+        and exit timestamps on 1h data."""
+        max_hold = 5
+        p = StrategyParams(adx_filter=False, max_hold_bars=max_hold,
+                           partial_tp_enable=False)
+        r = run_backtest(bull_ohlcv, "BULL", params=p)
+        for t in r.trades:
+            if t.exit_reason == "eod":
+                continue
+            bars = (t.exit_time - t.entry_time).total_seconds() / 3600
+            assert bars <= max_hold + 0.01, f"held {bars}h > {max_hold}"
 
 
 class TestTrailingStop:

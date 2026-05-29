@@ -81,6 +81,10 @@ class StrategyParams:
     min_edge_filter:        bool  = True
     min_edge_cost_mult:     float = 6.0    # TP move must be ≥ this × round-trip cost
     est_round_trip_cost_bps: float = 12.0  # estimate: 2×5.5 taker + 2×0.5 slippage
+    # Max-hold time stop: force-close a position open longer than this many
+    # bars (0 = disabled). Frees idle capital and caps exposure to tail moves
+    # while sitting in a stale trade.
+    max_hold_bars:     int   = 0
     # Re-entry cooldown: bars to wait after a trade closes before entering again
     cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Partial take-profit
