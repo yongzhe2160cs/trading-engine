@@ -1,0 +1,127 @@
+"""
+Tests for config/validate.py — parameter sanity checks that catch
+misconfiguration before a position is opened.
+"""
+import pytest
+from config.settings import StrategyParams, RiskParams
+from config.validate import validate_config, ConfigError
+
+
+class TestValidateConfig:
+    def test_valid_defaults_produce_no_errors(self):
+        issues = validate_config(StrategyParams(), RiskParams())
+        errors = [i for i in issues if i.startswith("ERROR")]
+        assert errors == [], f"Default config raised errors: {errors}"
+
+    # ── EMA consistency ────────────────────────────────────────────────
+    def test_ema_fast_ge_slow_is_error(self):
+        p = StrategyParams(ema_fast=50, ema_slow=20)
+        issues = validate_config(p, RiskParams())
+        assert any("ema_fast" in i and "ERROR" in i for i in issues)
+
+    def test_ema_fast_equal_slow_is_error(self):
+        p = StrategyParams(ema_fast=20, ema_slow=20)
+        issues = validate_config(p, RiskParams())
+        assert any("ema_fast" in i and "ERROR" in i for i in issues)
+
+    # ── RSI bounds ─────────────────────────────────────────────────────
+    def test_rsi_os_ge_rsi_ob_is_error(self):
+        p = StrategyParams(rsi_os=70, rsi_ob=35)
+        issues = validate_config(p, RiskParams())
+        assert any("rsi" in i.lower() and "ERROR" in i for i in issues)
+
+    def test_rsi_ob_trending_le_rsi_ob_is_warning(self):
+        p = StrategyParams(rsi_ob=65, rsi_ob_trending=60)   # backwards
+        issues = validate_config(p, RiskParams())
+        assert any("rsi_ob_trending" in i for i in issues)
+
+    # ── ATR multipliers ────────────────────────────────────────────────
+    def test_atr_sl_mult_zero_is_error(self):
+        p = StrategyParams(atr_sl_mult=0.0)
+        issues = validate_config(p, RiskParams())
+        assert any("atr_sl_mult" in i and "ERROR" in i for i in issues)
+
+    def test_atr_tp_lt_sl_is_warning(self):
+        p = StrategyParams(atr_sl_mult=3.0, atr_tp_mult=1.0)
+        issues = validate_config(p, RiskParams())
+        assert any("atr_tp" in i.lower() for i in issues)
+
+    # ── Adaptive ATR ───────────────────────────────────────────────────
+    def test_adaptive_atr_lo_ge_hi_pct_is_error(self):
+        p = StrategyParams(atr_sl_adaptive=True, atr_sl_lo_pct=0.8, atr_sl_hi_pct=0.3)
+        issues = validate_config(p, RiskParams())
+        assert any("atr_sl_lo_pct" in i and "ERROR" in i for i in issues)
+
+    def test_adaptive_atr_lo_mult_ge_default_is_warning(self):
+        p = StrategyParams(atr_sl_adaptive=True, atr_sl_lo_mult=3.0, atr_sl_mult=2.0)
+        issues = validate_config(p, RiskParams())
+        assert any("lo_mult" in i.lower() for i in issues)
+
+    # ── Partial TP ─────────────────────────────────────────────────────
+    def test_partial_tp1_ge_tp2_is_error(self):
+        p = StrategyParams(partial_tp_enable=True, partial_tp1_r=3.0, partial_tp2_r=2.0)
+        issues = validate_config(p, RiskParams())
+        assert any("partial_tp" in i.lower() and "ERROR" in i for i in issues)
+
+    def test_partial_tp1_pct_zero_is_error(self):
+        p = StrategyParams(partial_tp_enable=True, partial_tp1_pct=0.0)
+        issues = validate_config(p, RiskParams())
+        assert any("partial_tp1_pct" in i and "ERROR" in i for i in issues)
+
+    def test_partial_tp1_pct_one_is_error(self):
+        p = StrategyParams(partial_tp_enable=True, partial_tp1_pct=1.0)
+        issues = validate_config(p, RiskParams())
+        assert any("partial_tp1_pct" in i and "ERROR" in i for i in issues)
+
+    # ── Risk params ────────────────────────────────────────────────────
+    def test_risk_per_trade_above_10pct_is_warning(self):
+        rp = RiskParams(risk_per_trade=0.25)
+        issues = validate_config(StrategyParams(), rp)
+        assert any("risk_per_trade" in i for i in issues)
+
+    def test_max_daily_loss_above_20pct_is_warning(self):
+        rp = RiskParams(max_daily_loss=0.50)
+        issues = validate_config(StrategyParams(), rp)
+        assert any("max_daily_loss" in i for i in issues)
+
+    def test_max_portfolio_heat_above_10pct_is_warning(self):
+        rp = RiskParams(max_portfolio_heat=0.25)
+        issues = validate_config(StrategyParams(), rp)
+        assert any("max_portfolio_heat" in i for i in issues)
+
+    # ── Raise on error ─────────────────────────────────────────────────
+    def test_raises_on_error_level(self):
+        p = StrategyParams(ema_fast=50, ema_slow=20)  # ERROR
+        with pytest.raises(ConfigError):
+            validate_config(p, RiskParams(), raise_on_error=True)
+
+    def test_no_raise_on_warning_only(self):
+        p = StrategyParams(rsi_ob_trending=60, rsi_ob=65)  # WARNING only
+        # Should not raise
+        validate_config(p, RiskParams(), raise_on_error=True)
+
+
+class TestHTFAdx:
+    def test_htf_adx_column_present_when_enabled(self):
+        """With htf_adx=True, add_indicators should produce a 4h-smoothed adx column."""
+        from tests.conftest import _make_ohlcv
+        from strategy.indicators import add_indicators
+        p = StrategyParams(htf_adx=True)
+        df = add_indicators(_make_ohlcv(500, seed=1), p)
+        # adx column should be present and have lower variance than 1h ADX
+        assert "adx" in df.columns
+        assert df["adx"].dropna().std() >= 0   # just verify it runs
+
+    def test_htf_adx_smoother_than_1h_adx(self):
+        """HTF ADX should change less frequently (forward-fill creates constant runs)."""
+        from tests.conftest import _make_ohlcv
+        from strategy.indicators import add_indicators
+        df_raw = _make_ohlcv(1000, trend=0.001, vol=0.005, seed=3)
+        df_htf = add_indicators(df_raw, StrategyParams(htf_adx=True))
+        df_1h  = add_indicators(df_raw, StrategyParams(htf_adx=False))
+        # 4h ADX is constant within each 4h block (forward-filled) → more unchanged bars
+        unchanged_htf = (df_htf["adx"].diff().abs() < 1e-10).mean()
+        unchanged_1h  = (df_1h["adx"].diff().abs() < 1e-10).mean()
+        assert unchanged_htf > unchanged_1h, (
+            "HTF ADX should have more unchanged bars (forward-fill) than 1h ADX"
+        )

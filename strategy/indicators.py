@@ -112,7 +112,17 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     df["rsi"]       = rsi(c, p.rsi_period)
     df["atr"]       = atr(df["high"], df["low"], c, p.atr_period)
     df["vol_ratio"] = volume_ratio(df["volume"], p.volume_ma)
-    df["adx"]       = adx(df["high"], df["low"], c, getattr(p, "adx_period", 14))
+    adx_period = getattr(p, "adx_period", 14)
+    if getattr(p, "htf_adx", False):
+        # Compute ADX on the resampled higher timeframe (smoother than 1h ADX)
+        resample_tf = getattr(p, "htf_resample", "4h") or "4h"
+        htf_h = df["high"].resample(resample_tf, label="right", closed="right").max()
+        htf_l = df["low"].resample(resample_tf, label="right", closed="right").min()
+        htf_c = df["close"].resample(resample_tf, label="right", closed="right").last()
+        htf_adx_series = adx(htf_h, htf_l, htf_c, adx_period)
+        df["adx"] = htf_adx_series.reindex(df.index, method="ffill")
+    else:
+        df["adx"] = adx(df["high"], df["low"], c, adx_period)
 
     # Volatility percentile rank (ATR as % of price, rolling percentile)
     # Computed whenever vol_filter OR atr_sl_adaptive is enabled

@@ -43,6 +43,7 @@ class StrategyParams:
     atr_tp_mult: float = 3.0       # take-profit = entry ± atr_tp_mult * ATR (R:R = 1.5)
     volume_ma:  int   = 20         # volume confirmation period
     # ADX trend-strength filter
+    htf_adx:          bool  = False   # compute ADX on resampled HTF (smoother, less noise)
     adx_period:       int   = 14
     adx_threshold:    float = 25.0    # only trade when ADX > this (trending market)
     adx_filter:       bool  = True    # set False to disable

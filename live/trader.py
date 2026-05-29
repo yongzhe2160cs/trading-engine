@@ -14,8 +14,9 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from config.settings import (
-    SYMBOLS, TIMEFRAME, STRATEGY, POLL_INTERVAL_SEC
+    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC
 )
+from config.validate import print_validation_report, ConfigError
 from data.fetcher import fetch_ohlcv
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
@@ -57,8 +58,45 @@ class LiveTrader:
                 log.info(f"  Restored: {sym} {pos.side} @ {pos.entry:.4f} "
                          f"SL={pos.sl:.4f} BE={pos.be_triggered}")
 
+        # Validate configuration before any trading
+        if not print_validation_report(STRATEGY, RISK):
+            raise ConfigError("Config validation failed — fix errors before going live")
+
         log.info(f"LiveTrader started | equity={equity:.2f} USDT | testnet={testnet}")
         log.info(f"Symbols: {symbols} | TF: {timeframe}")
+
+        # Reconcile restored state with live exchange data
+        self._sync_with_exchange()
+
+    def _sync_with_exchange(self) -> None:
+        """
+        Reconcile our in-memory position state with what Bybit actually reports.
+        Clears stale state entries (exchange closed while bot was offline) and
+        warns about orphan positions (exchange open but bot has no record).
+        """
+        for sym in list(self.symbols):
+            live_pos = self.broker.get_position(sym)
+            stored   = self.risk.open_positions.get(sym)
+
+            if live_pos is None and stored is not None:
+                # Exchange has no position but we think we do — closed while offline
+                log.warning(f"[yellow]{sym}: state had open position but exchange shows none "
+                            f"— clearing stale state[/yellow]")
+                self.risk.close_position(sym)
+                save_state(self.risk)
+
+            elif live_pos is not None and stored is None:
+                # Exchange has a position but we have no record — orphan
+                live_size = float(live_pos.get("contracts", 0) or 0)
+                live_side = live_pos.get("side", "?")
+                log.warning(f"[red]{sym}: orphan position on exchange "
+                            f"({live_side} {live_size}) — no entry/SL/trail data. "
+                            f"Manual review required.[/red]")
+                notify(
+                    f"⚠️ Orphan position detected: {sym} {live_side} {live_size}\n"
+                    f"Bot has no entry/SL data. Close manually or accept unknown risk.",
+                    level="critical",
+                )
 
     def run(self):
         global _running
