@@ -61,6 +61,13 @@ def fetch_ohlcv(
         try:
             candles = exchange.fetch_ohlcv(symbol, timeframe, since=since_ms, limit=1000)
         except Exception as e:
+            err_str = str(e)
+            if exchange.id == 'bybit' and ("403" in err_str or "Forbidden" in err_str or "restricted" in err_str or "CloudFront" in err_str or "Service unavailable" in err_str):
+                log.warning("⚠️ Bybit public endpoints are geographically blocked from your U.S./restricted location.")
+                log.warning("🔄 Automatically falling back to Kraken public endpoints for public data fetching...")
+                exchange = ccxt.kraken({'enableRateLimit': True})
+                symbol = symbol.split(":")[0] # BTC/USDT:USDT -> BTC/USDT
+                continue
             log.warning(f"Fetch error {symbol}: {e}. Retrying in 5s…")
             time.sleep(5)
             continue
