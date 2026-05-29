@@ -21,12 +21,22 @@ python -m analysis.benchmark --seeds 10 --generator realistic   # multi-seed har
 
 ### Backtest on real data (CSV/Parquet, no ccxt needed)
 ```bash
-# Drop OHLCV files (any source) then:
-python run_backtest_csv.py --files data/BTCUSDT_1h.csv --mc 2000
-python run_backtest_csv.py --dir data/cache --symbols BTC/USDT:USDT ETH/USDT:USDT
+# Download 5.4y of real BTC/ETH/SOL 1h (keyless public mirror, no API key):
+python -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT --start 2021-01-01
+# Then backtest / diagnose:
+python run_backtest_csv.py --dir data/cache --symbols BTC/USDT:USDT ETH/USDT:USDT SOL/USDT:USDT
+python run_real_compare.py --dir data/cache          # chronological IS/OOS across configs
+python -m analysis.signal_funnel data/cache/BTC_USDT_USDT_1h.csv   # why so few trades?
+python -m analysis.regime_breakdown --dir data/cache              # per-year vs buy&hold
 ```
 CSV columns are auto-detected (timestamp aliases, epoch ms/s or ISO, OHLCV casing).
 `--mc N` adds a Monte-Carlo bootstrap; multiple symbols print a portfolio summary.
+
+#### What real data actually says (5.4y BTC/ETH/SOL 1h, net of costs) — read this
+- **The edge is thin and regime-dependent.** Full-period portfolio (long-only default): **+1.0% / sharpe_daily +0.11**. Switching long-only→long+short *worsens* it to −2.15% / −0.21 (shorts are net-negative on BTC and SOL).
+- **The strategy massively under-participates.** It only enters on a fresh EMA crossover (~16–60 trades/symbol over 5.4y, ~1% time in market). In 2021 SOL rose +10,908% and the strategy captured ~0.3% of it; in 2023 BTC rose +156% and the strategy *lost* money. Most symbol-year buckets have <10 trades — no statistical significance.
+- **Over-participating does not fix it.** `entry_mode="state"` (hold the trend, not just the crossover) raised exposure but *hurt* risk-adjusted returns everywhere — mid-trend entries buy worse prices and get chopped. Kept as a measured-worse option; default is `"cross"`.
+- **Selectivity generalises.** ADX-on configs do better out-of-sample than loose ones, which overfit in-sample and die OOS. **Do not config-fish on these tiny per-symbol samples.**
 
 ### Forward test on Bybit testnet, then go live
 ```bash
