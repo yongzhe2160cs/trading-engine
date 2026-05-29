@@ -251,7 +251,7 @@ def run_multi(days: int = 60, initial_equity: float = 10_000):
             sl_dist = STRATEGY.atr_sl_mult * atr_v
             sl      = entry - sl_dist if side == "long" else entry + sl_dist
             tp      = entry + STRATEGY.atr_tp_mult * atr_v if side == "long" else entry - STRATEGY.atr_tp_mult * atr_v
-            sz      = risk.size_position(entry, sl)
+            sz      = risk.size_position(entry, sl, symbol=sym)
             if sz <= 0:
                 continue
 

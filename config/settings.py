@@ -71,6 +71,13 @@ class RiskParams:
     max_total_dd:           float = 0.10   # portfolio circuit-breaker: halt if drawdown > 10 %
     min_rrr:                float = 1.5    # minimum risk-reward ratio to enter
     max_symbol_daily_loss:  float = 0.02   # per-symbol: block new entries if symbol lost > 2 % today
+    corr_discount:          float = 0.50   # reduce size by this fraction when a correlated asset is open
+
+# Symbols treated as a single correlation cluster (all highly correlated to BTC)
+CORR_GROUP: frozenset = frozenset({
+    "BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT",
+    "BTC/USDT",       "ETH/USDT",       "SOL/USDT",
+})
 
 RISK = RiskParams()
 

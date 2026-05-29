@@ -179,7 +179,7 @@ class LiveTrader:
         if not self.risk.check_rrr(entry_est, sl, tp, side):
             return
 
-        size = self.risk.size_position(entry_est, sl)
+        size = self.risk.size_position(entry_est, sl, symbol=symbol)
         if size <= 0:
             return
 
