@@ -38,9 +38,19 @@ Check off each box only after you have **verified** it — not just read it.
 
 ## 3. Strategy Validation
 
-- [ ] Walk-forward optimization completed on **real** OHLCV data (`python3 run_backtest.py`)
+> **HARD GATE — run this first.** `python3 -m analysis.edge_gate --dir data/cache`
+> must print **PASS** for the symbol(s) you intend to trade. As of the 5.4y
+> BTC/ETH/SOL real-data study (2026-05-29) it returns **INSUFFICIENT / NO
+> significant edge** for all three: per-symbol trade counts are too low (only
+> ~1 fold clears 8 trades) and fold-to-fold Sharpe variance is 3-7× the mean.
+> **Do not deploy real capital while the gate fails.** See README "What real
+> data actually says" and `run_real_compare.py --rolling`.
+
+- [ ] `analysis.edge_gate` returns **PASS** on the traded symbol (currently FAILS)
+- [ ] Walk-forward completed on **real** OHLCV data (`run_real_compare.py --rolling 6`)
 - [ ] OOS Sharpe > 0.5 on at least 3 of 5 WFO folds
 - [ ] Max drawdown < 15 % in all OOS folds
+- [ ] Confirm `long_only=True` (real-data default; shorts are net-negative on BTC/SOL)
 - [ ] ADX filter verified active (`adx_filter=True`, `adx_threshold=25.0`)
 - [ ] Trailing stop verified active (`trail_enable=True`)
 - [ ] Partial TP verified: `partial_tp_enable=True`, `partial_tp1_r=1.5`, `partial_tp2_r=2.0`
@@ -157,8 +167,9 @@ All of the following must be true before switching to live:
 
 | Criterion | Target | Status |
 |---|---|---|
+| **Edge gate** (`analysis.edge_gate`) | **PASS** (currently FAILS — blocks deploy) | [ ] |
 | Testnet run duration | ≥ 7 days without crash | [ ] |
-| OOS Sharpe (real data WFO) | ≥ 0.5 mean | [ ] |
+| OOS Sharpe (real data WFO) | ≥ 0.5 mean, t-ratio ≥ 2 | [ ] |
 | OOS max drawdown | < 15 % in all folds | [ ] |
 | API key permissions | Trade-only, IP-whitelisted | [ ] |
 | Circuit breakers tested | Daily loss, DD, consec-loss, portfolio heat | [ ] |
