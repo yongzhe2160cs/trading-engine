@@ -40,6 +40,22 @@ class TestRunBacktest:
         result = run_backtest(known_ohlcv, "TEST", initial_equity=10_000)
         assert (result.equity_curve >= 0).all()
 
+    def test_short_data_below_warmup_no_crash(self):
+        """Data shorter than indicator warmup must return an empty result, not crash."""
+        from tests.conftest import _make_ohlcv
+        r = run_backtest(_make_ohlcv(30, seed=1), "X",
+                         params=StrategyParams(adx_filter=False))
+        assert r.trades == []
+        assert "error" in r.metrics()
+        assert r.total_bars == 0
+
+    def test_single_row_after_warmup_no_crash(self):
+        from tests.conftest import _make_ohlcv
+        # 201 bars → ~1 row survives the 200-bar warmup
+        r = run_backtest(_make_ohlcv(201, seed=1),
+                         "X", params=StrategyParams(adx_filter=False))
+        assert isinstance(r.trades, list)  # no crash
+
     def test_no_trades_on_flat_market(self, flat_ohlcv):
         """Zero-drift, low-vol market should produce no trades (or very few)."""
         p = StrategyParams(adx_filter=True, adx_threshold=30.0)

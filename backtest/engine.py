@@ -230,6 +230,16 @@ def run_backtest(
     sig = generate_signals(df, p)
     df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
 
+    # Guard: data shorter than the indicator warmup leaves nothing after dropna.
+    # Return an empty result rather than indexing into an empty frame.
+    if len(df) == 0:
+        log.warning(f"{symbol}: no usable bars after indicator warmup "
+                    f"({len(df_raw)} raw bars) — returning empty result")
+        return BacktestResult(
+            trades=[], equity_curve=pd.Series(dtype=float),
+            params=p, symbol=symbol, bars_in_market=0, total_bars=0, n_positions=0,
+        )
+
     slippage     = slippage_bps / 10_000
     fee_rate     = fee_bps / 10_000      # taker: entries + market exits
     maker_rate   = maker_bps / 10_000    # maker: resting TP limit exits
