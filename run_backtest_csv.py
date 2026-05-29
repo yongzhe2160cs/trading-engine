@@ -33,6 +33,8 @@ def main():
     ap.add_argument("--timeframe", default=TIMEFRAME)
     ap.add_argument("--equity", type=float, default=10_000.0)
     ap.add_argument("--report", action="store_true", help="write HTML report per symbol")
+    ap.add_argument("--export-trades", action="store_true",
+                    help="write per-symbol trade journal CSV to results/")
     ap.add_argument("--mc", type=int, default=0,
                     help="Monte-Carlo bootstrap sims per symbol (0 = off)")
     # Strategy overrides (default = shipped config)
@@ -98,6 +100,12 @@ def main():
         if args.mc > 0:
             from analysis.montecarlo import bootstrap, format_report
             log.info("\n" + format_report(bootstrap(result, n_sims=args.mc, seed=1)))
+
+        if args.export_trades:
+            from analysis.export import save_trades_csv
+            safe = label.replace("/", "_").replace(":", "_")
+            tp = save_trades_csv(result, RESULTS_DIR / f"{safe}_trades.csv")
+            log.info(f"  trades → {tp}")
 
         if args.report:
             try:
