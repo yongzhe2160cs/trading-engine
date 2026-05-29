@@ -21,13 +21,16 @@ log = get_logger("risk")
 
 @dataclass
 class Position:
-    symbol:     str
-    side:       str          # "long" | "short"
-    entry:      float
-    sl:         float
-    tp:         float
-    size:       float        # in base currency
-    entry_time: object = None
+    symbol:       str
+    side:         str          # "long" | "short"
+    entry:        float
+    sl:           float
+    tp:           float
+    size:         float        # in base currency
+    entry_time:   object = None
+    sl_dist:      float = 0.0  # original stop distance (1R)
+    best_price:   float = 0.0  # best price since entry (max for long, min for short)
+    be_triggered: bool = False # True once SL has been moved to breakeven
 
 
 @dataclass

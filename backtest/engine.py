@@ -152,8 +152,33 @@ def run_backtest(
 
         # ── Manage open position ──────────────────────────────────────
         if position is not None:
-            hi, lo = row["high"], row["low"]
-            side   = position["side"]
+            hi, lo  = row["high"], row["low"]
+            side    = position["side"]
+            atr_now = row["atr"]
+
+            # Update trailing stop before checking exits
+            if p.trail_enable and not pd.isna(atr_now) and atr_now > 0:
+                sl_dist = position["sl_dist"]
+                if side == "long":
+                    position["best_price"] = max(position["best_price"], hi)
+                    if not position["be_triggered"]:
+                        if position["best_price"] >= position["entry"] + p.trail_be_r * sl_dist:
+                            position["sl"] = max(position["sl"], position["entry"])
+                            position["be_triggered"] = True
+                    if position["be_triggered"]:
+                        trail_sl = position["best_price"] - p.trail_atr_mult * atr_now
+                        if trail_sl > position["sl"]:
+                            position["sl"] = trail_sl
+                else:  # short
+                    position["best_price"] = min(position["best_price"], lo)
+                    if not position["be_triggered"]:
+                        if position["best_price"] <= position["entry"] - p.trail_be_r * sl_dist:
+                            position["sl"] = min(position["sl"], position["entry"])
+                            position["be_triggered"] = True
+                    if position["be_triggered"]:
+                        trail_sl = position["best_price"] + p.trail_atr_mult * atr_now
+                        if trail_sl < position["sl"]:
+                            position["sl"] = trail_sl
 
             # Check SL / TP hit within the candle (pessimistic: SL first)
             exit_price  = None
@@ -235,12 +260,15 @@ def run_backtest(
                 size = risk_amount / stop_dist
 
                 position = {
-                    "side":       side,
-                    "entry":      entry,
-                    "sl":         sl,
-                    "tp":         tp,
-                    "size":       size,
-                    "entry_time": ts,
+                    "side":         side,
+                    "entry":        entry,
+                    "sl":           sl,
+                    "tp":           tp,
+                    "size":         size,
+                    "entry_time":   ts,
+                    "sl_dist":      stop_dist,
+                    "best_price":   entry,
+                    "be_triggered": False,
                 }
 
     # Force-close any open position at last bar

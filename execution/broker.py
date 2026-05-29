@@ -117,5 +117,23 @@ class Broker:
             log.error(f"close_position {symbol}: {e}")
             return None
 
+    def update_stop_loss(self, symbol: str, sl_price: float) -> bool:
+        """
+        Move the stop-loss on an open Bybit position (trading stop).
+        Uses Bybit's /v5/position/trading-stop endpoint via CCXT private call.
+        """
+        raw_symbol = symbol.replace("/", "").replace(":USDT", "")
+        try:
+            self.ex.private_post_v5_position_trading_stop({
+                "category": "linear",
+                "symbol":   raw_symbol,
+                "stopLoss": str(round(sl_price, 4)),
+            })
+            log.debug(f"SL updated {symbol} → {sl_price:.4f}")
+            return True
+        except Exception as e:
+            log.warning(f"update_stop_loss {symbol}: {e}")
+            return False
+
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 300) -> list:
         return self.ex.fetch_ohlcv(symbol, timeframe, limit=limit)

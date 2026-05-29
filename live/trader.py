@@ -106,6 +106,37 @@ class LiveTrader:
                 self.broker.close_position(symbol, pos.side, pos.size)
                 self.risk.close_position(symbol)
                 log.info(f"[cyan]{symbol} signal-flip exit[/cyan]")
+                return
+
+            # Trailing stop update
+            atr_now = last["atr"]
+            if STRATEGY.trail_enable and not pd.isna(atr_now) and atr_now > 0 and pos.sl_dist > 0:
+                price = current["close"]
+                new_sl = pos.sl
+                if pos.side == "long":
+                    pos.best_price = max(pos.best_price or pos.entry, price)
+                    if not pos.be_triggered:
+                        if pos.best_price >= pos.entry + STRATEGY.trail_be_r * pos.sl_dist:
+                            new_sl = max(pos.sl, pos.entry)
+                            pos.be_triggered = True
+                    if pos.be_triggered:
+                        trail_sl = pos.best_price - STRATEGY.trail_atr_mult * atr_now
+                        new_sl = max(new_sl, trail_sl)
+                else:  # short
+                    pos.best_price = min(pos.best_price or pos.entry, price)
+                    if not pos.be_triggered:
+                        if pos.best_price <= pos.entry - STRATEGY.trail_be_r * pos.sl_dist:
+                            new_sl = min(pos.sl, pos.entry)
+                            pos.be_triggered = True
+                    if pos.be_triggered:
+                        trail_sl = pos.best_price + STRATEGY.trail_atr_mult * atr_now
+                        new_sl = min(new_sl, trail_sl)
+
+                if abs(new_sl - pos.sl) > 0.0001:
+                    if self.broker.update_stop_loss(symbol, new_sl):
+                        log.info(f"[yellow]{symbol} trailing SL: {pos.sl:.4f} → {new_sl:.4f} "
+                                 f"(BE={pos.be_triggered})[/yellow]")
+                        pos.sl = new_sl
             return
 
         # ── Check for new entry ────────────────────────────────────────
@@ -144,13 +175,16 @@ class LiveTrader:
         )
         if order:
             self.risk.register_position(Position(
-                symbol     = symbol,
-                side       = side,
-                entry      = entry_est,
-                sl         = sl,
-                tp         = tp,
-                size       = size,
-                entry_time = datetime.now(timezone.utc),
+                symbol       = symbol,
+                side         = side,
+                entry        = entry_est,
+                sl           = sl,
+                tp           = tp,
+                size         = size,
+                entry_time   = datetime.now(timezone.utc),
+                sl_dist      = abs(entry_est - sl),
+                best_price   = entry_est,
+                be_triggered = False,
             ))
 
 

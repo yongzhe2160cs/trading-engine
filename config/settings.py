@@ -42,6 +42,12 @@ class StrategyParams:
     atr_sl_mult: float = 2.0       # stop-loss = entry ± atr_sl_mult * ATR
     atr_tp_mult: float = 3.0       # take-profit = entry ± atr_tp_mult * ATR (R:R = 1.5)
     volume_ma:  int   = 20         # volume confirmation period
+    # Multi-timeframe trend filter
+    htf_resample: str = "4h"       # resample timeframe for ema_trend ("" = use 1h)
+    # Trailing stop
+    trail_enable:   bool  = True
+    trail_be_r:     float = 1.0    # move SL to breakeven after 1R of unrealised profit
+    trail_atr_mult: float = 2.0    # once BE triggered, trail SL at N*ATR from best price
 
 STRATEGY = StrategyParams()
 

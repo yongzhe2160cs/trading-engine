@@ -33,6 +33,16 @@ def volume_ratio(volume: pd.Series, period: int = 20) -> pd.Series:
     return volume / volume.rolling(period).mean()
 
 
+def htf_trend_ema(df: pd.DataFrame, resample: str = "4h", period: int = 200) -> pd.Series:
+    """
+    Compute EMA on a resampled (higher) timeframe and forward-fill to the original index.
+    Uses the last 1h close within each HTF bar as the HTF close price.
+    """
+    htf_close = df["close"].resample(resample, label="right", closed="right").last()
+    htf_ema = ema(htf_close, period)
+    return htf_ema.reindex(df.index, method="ffill")
+
+
 def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     """
     Enrich an OHLCV DataFrame with all strategy indicators.
@@ -40,15 +50,22 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     """
     df = df.copy()
     c = df["close"]
-    df["ema_fast"]   = ema(c, p.ema_fast)
-    df["ema_slow"]   = ema(c, p.ema_slow)
-    df["ema_trend"]  = ema(c, p.ema_trend)
-    df["rsi"]        = rsi(c, p.rsi_period)
-    df["atr"]        = atr(df["high"], df["low"], c, p.atr_period)
-    df["vol_ratio"]  = volume_ratio(df["volume"], p.volume_ma)
+    df["ema_fast"]  = ema(c, p.ema_fast)
+    df["ema_slow"]  = ema(c, p.ema_slow)
+
+    # Trend EMA: use real higher-TF if htf_resample is set, otherwise same-TF
+    resample = getattr(p, "htf_resample", "")
+    if resample:
+        df["ema_trend"] = htf_trend_ema(df, resample, p.ema_trend)
+    else:
+        df["ema_trend"] = ema(c, p.ema_trend)
+
+    df["rsi"]       = rsi(c, p.rsi_period)
+    df["atr"]       = atr(df["high"], df["low"], c, p.atr_period)
+    df["vol_ratio"] = volume_ratio(df["volume"], p.volume_ma)
     # Derived
-    df["ema_bull"]   = df["ema_fast"] > df["ema_slow"]          # fast > slow → bullish
-    df["trend_bull"] = c > df["ema_trend"]                       # price above 200 EMA
+    df["ema_bull"]       = df["ema_fast"] > df["ema_slow"]
+    df["trend_bull"]     = c > df["ema_trend"]
     df["ema_cross_up"]   = df["ema_bull"] & ~df["ema_bull"].shift(1).fillna(False)
     df["ema_cross_down"] = ~df["ema_bull"] & df["ema_bull"].shift(1).fillna(True)
     return df.dropna()
