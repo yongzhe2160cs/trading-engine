@@ -54,6 +54,7 @@ def main():
         return
 
     summary = []
+    results = {}
     for label, df in data.items():
         log.info(f"\n{'─'*60}\nBacktesting {label} | {len(df)} candles "
                  f"({df.index[0]} → {df.index[-1]})")
@@ -65,6 +66,7 @@ def main():
         for k, v in m.items():
             log.info(f"  {k:<16}: {v}")
         summary.append((label, m))
+        results[label] = result
 
         if args.report:
             try:
@@ -80,6 +82,16 @@ def main():
             log.info(f"{label:24s} | ret={m['total_return']:>8} | "
                      f"sharpeD={m['sharpe_daily']:>6} | maxDD={m['max_drawdown']:>8} | "
                      f"trades={m['n_trades']:>4} | expo={m['exposure']:>6}")
+
+    # ── Portfolio aggregation (equal-capital sleeves) ──────────────────
+    if len(results) > 1:
+        from analysis.portfolio import portfolio_metrics, return_correlation
+        pm = portfolio_metrics(results)
+        log.info("\n" + "=" * 60 + "\nPORTFOLIO (equal-capital sleeves)\n" + "=" * 60)
+        for k, v in pm.items():
+            log.info(f"  {k:<16}: {v}")
+        log.info("\n  Daily-return correlation:")
+        log.info("\n" + return_correlation(results).round(2).to_string())
 
 
 if __name__ == "__main__":
