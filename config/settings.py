@@ -60,11 +60,12 @@ STRATEGY = StrategyParams()
 # ---------------------------------------------------------------------------
 @dataclass
 class RiskParams:
-    risk_per_trade:    float = 0.01   # 1 % of equity per trade
-    max_open_trades:   int   = 3      # concurrent positions
-    max_daily_loss:    float = 0.03   # circuit-breaker: halt if daily PnL < -3 %
-    max_total_dd:      float = 0.10   # circuit-breaker: halt if drawdown > 10 %
-    min_rrr:           float = 1.5    # minimum risk-reward ratio to enter
+    risk_per_trade:         float = 0.01   # 1 % of equity per trade
+    max_open_trades:        int   = 3      # concurrent positions across all symbols
+    max_daily_loss:         float = 0.03   # portfolio circuit-breaker: halt if daily PnL < -3 %
+    max_total_dd:           float = 0.10   # portfolio circuit-breaker: halt if drawdown > 10 %
+    min_rrr:                float = 1.5    # minimum risk-reward ratio to enter
+    max_symbol_daily_loss:  float = 0.02   # per-symbol: block new entries if symbol lost > 2 % today
 
 RISK = RiskParams()
 

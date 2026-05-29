@@ -42,6 +42,8 @@ class RiskManager:
     _day:            date   = field(init=False, default=None)
     _halted:         bool   = field(init=False, default=False)
     open_positions:  dict   = field(default_factory=dict)   # symbol → Position
+    # Per-symbol daily P&L tracking (dollar amounts)
+    _symbol_daily_pnl: dict = field(default_factory=dict)   # symbol → cumulative daily $ P&L
 
     def __post_init__(self):
         self._peak_equity  = self.equity
@@ -55,11 +57,16 @@ class RiskManager:
         today = date.today()
         if self._day != today:
             self._daily_start = new_equity
+            self._symbol_daily_pnl.clear()   # reset per-symbol P&L at day start
             self._day = today
         self.equity = new_equity
         self._peak_equity = max(self._peak_equity, new_equity)
 
-    def can_trade(self) -> tuple[bool, str]:
+    def record_trade_pnl(self, symbol: str, pnl: float) -> None:
+        """Call after each closed trade to track per-symbol daily P&L."""
+        self._symbol_daily_pnl[symbol] = self._symbol_daily_pnl.get(symbol, 0.0) + pnl
+
+    def can_trade(self, symbol: str | None = None) -> tuple[bool, str]:
         """Return (True, '') if trading is allowed, or (False, reason) otherwise."""
         if self._halted:
             return False, "manual halt"
@@ -78,9 +85,17 @@ class RiskManager:
             log.warning(f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]")
             return False, "max drawdown"
 
-        # Concurrent positions
+        # Concurrent positions (portfolio-wide)
         if len(self.open_positions) >= self.params.max_open_trades:
             return False, "max open trades"
+
+        # Per-symbol daily loss limit
+        if symbol is not None:
+            max_sym = getattr(self.params, "max_symbol_daily_loss", None)
+            if max_sym is not None and self.equity > 0:
+                sym_loss = self._symbol_daily_pnl.get(symbol, 0.0)
+                if sym_loss < -self.equity * max_sym:
+                    return False, f"{symbol} daily loss limit"
 
         return True, ""
 
