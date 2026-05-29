@@ -54,7 +54,8 @@ def _run_one(params: StrategyParams, df: pd.DataFrame, symbol: str) -> dict:
         result = run_backtest(df, symbol, params=params)
         m = result.metrics()
         return {
-            "sharpe":       _parse_metric(m, "sharpe"),
+            # honest calendar Sharpe (per-trade "sharpe" overstates at low exposure)
+            "sharpe":       _parse_metric(m, "sharpe_daily"),
             "total_return": _parse_metric(m, "total_return"),
             "max_drawdown": _parse_metric(m, "max_drawdown"),
             "win_rate":     _parse_metric(m, "win_rate"),
