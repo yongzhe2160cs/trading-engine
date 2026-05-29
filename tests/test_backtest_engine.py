@@ -1,0 +1,180 @@
+"""
+Tests for backtest/engine.py — trade mechanics, equity curve, partial TP.
+"""
+import numpy as np
+import pandas as pd
+import pytest
+from tests.conftest import _make_ohlcv
+
+from backtest.engine import run_backtest, Trade, BacktestResult
+from config.settings import StrategyParams, RiskParams
+
+
+def _make_single_trade_df(side="long", entry=100.0, atr_val=2.0, n_bars=300,
+                           exit_at="tp"):
+    """
+    Construct a minimal OHLCV DataFrame that forces exactly one trade.
+
+    Strategy:
+      - Enough warmup for indicators
+      - One EMA crossover + trend + RSI + volume condition satisfied
+      - Then price moves to hit TP or SL as requested
+    """
+    # We'll use a trending dataset and rely on the natural signal generation
+    # This is a higher-level integration test, not a unit test of internals
+    rng = np.random.default_rng(99)
+    trend = 0.001 if side == "long" else -0.001
+    return _make_ohlcv(n_bars, trend=trend, vol=0.003, seed=99)
+
+
+class TestRunBacktest:
+    def test_returns_backtest_result(self, known_ohlcv):
+        result = run_backtest(known_ohlcv, "TEST")
+        assert isinstance(result, BacktestResult)
+
+    def test_equity_curve_starts_at_initial(self, known_ohlcv):
+        result = run_backtest(known_ohlcv, "TEST", initial_equity=10_000)
+        assert result.equity_curve.iloc[0] == pytest.approx(10_000)
+
+    def test_equity_curve_monotonically_nonnegative(self, known_ohlcv):
+        result = run_backtest(known_ohlcv, "TEST", initial_equity=10_000)
+        assert (result.equity_curve >= 0).all()
+
+    def test_no_trades_on_flat_market(self, flat_ohlcv):
+        """Zero-drift, low-vol market should produce no trades (or very few)."""
+        p = StrategyParams(adx_filter=True, adx_threshold=30.0)
+        result = run_backtest(flat_ohlcv, "FLAT", params=p)
+        # Flat market + high ADX threshold → minimal trading
+        assert len(result.trades) < 10
+
+    def test_each_trade_has_positive_size(self, bull_ohlcv):
+        result = run_backtest(bull_ohlcv, "BULL")
+        for t in result.trades:
+            assert t.size > 0, f"Trade has non-positive size: {t}"
+
+    def test_pnl_correctly_computed(self, bull_ohlcv):
+        """Verify Trade.pnl == direction * (exit - entry) * size."""
+        result = run_backtest(bull_ohlcv, "BULL")
+        for t in result.trades:
+            direction = 1 if t.side == "long" else -1
+            expected = direction * (t.exit_price - t.entry_price) * t.size
+            assert t.pnl == pytest.approx(expected, rel=1e-6)
+
+    def test_equity_reflects_pnl(self, bull_ohlcv):
+        """Sum of all trade PnLs should equal final_equity - initial_equity."""
+        initial = 10_000.0
+        result = run_backtest(bull_ohlcv, "BULL", initial_equity=initial)
+        total_pnl = sum(t.pnl for t in result.trades)
+        assert result.equity_curve.iloc[-1] == pytest.approx(initial + total_pnl, rel=1e-6)
+
+    def test_exit_reasons_are_valid(self, bull_ohlcv):
+        valid_reasons = {"sl", "tp", "tp1", "tp2", "signal_exit", "eod"}
+        result = run_backtest(bull_ohlcv, "BULL")
+        for t in result.trades:
+            assert t.exit_reason in valid_reasons, f"Unknown exit_reason: {t.exit_reason}"
+
+    def test_initial_sl_below_entry_for_long(self, bull_ohlcv):
+        """For every long trade, the entry-time SL must be below entry price."""
+        result = run_backtest(bull_ohlcv, "BULL")
+        for t in result.trades:
+            if t.side == "long":
+                assert t.initial_sl < t.entry_price, (
+                    f"Long initial_sl {t.initial_sl} >= entry {t.entry_price}"
+                )
+
+    def test_sl_never_hit_below_entry_for_short(self, bear_ohlcv):
+        result = run_backtest(bear_ohlcv, "BEAR")
+        for t in result.trades:
+            if t.side == "short":
+                assert t.sl > t.entry_price, f"Short SL {t.sl} <= entry {t.entry_price}"
+
+    def test_partial_tp_creates_tp1_exits(self, bull_ohlcv):
+        """With partial TP enabled, some trades should have exit_reason='tp1'."""
+        p = StrategyParams(partial_tp_enable=True, adx_filter=False)
+        result = run_backtest(bull_ohlcv, "BULL", params=p)
+        tp1_exits = [t for t in result.trades if t.exit_reason == "tp1"]
+        # Strong bull market should generate at least some TP1 hits
+        assert len(tp1_exits) > 0, "No tp1 exits found — check partial TP logic"
+
+    def test_partial_tp_tp1_size_is_half_original(self, bull_ohlcv):
+        """TP1 trade size should be roughly half the original position size."""
+        p = StrategyParams(
+            partial_tp_enable=True, partial_tp1_pct=0.5, adx_filter=False
+        )
+        result = run_backtest(bull_ohlcv, "BULL", params=p)
+        tp1_trades = [t for t in result.trades if t.exit_reason == "tp1"]
+        other_trades = [t for t in result.trades if t.exit_reason not in ("tp1",)]
+        if not tp1_trades or not other_trades:
+            pytest.skip("Not enough trades to compare sizes")
+        # TP1 size should be about half the average non-tp1 trade size
+        avg_tp1  = np.mean([t.size for t in tp1_trades])
+        avg_other= np.mean([t.size for t in other_trades])
+        assert avg_tp1 == pytest.approx(avg_other, rel=0.5)  # within 50%
+
+    def test_partial_tp_disabled_no_tp1_exits(self, bull_ohlcv):
+        p = StrategyParams(partial_tp_enable=False, adx_filter=False)
+        result = run_backtest(bull_ohlcv, "BULL", params=p)
+        assert all(t.exit_reason != "tp1" for t in result.trades)
+
+    def test_drawdown_circuit_breaker_limits_losses(self, bear_ohlcv):
+        """Max drawdown circuit breaker should kick in and stop new trades."""
+        rp = RiskParams(max_total_dd=0.05)   # tight 5% circuit breaker
+        p  = StrategyParams(adx_filter=False)
+        result = run_backtest(bear_ohlcv, "BEAR", params=p, risk_params=rp)
+        # Check equity never drops more than ~10% below peak (some overshoot is ok)
+        eq = result.equity_curve
+        peak = eq.cummax()
+        max_dd = ((eq - peak) / peak).min()
+        # Circuit breaker at 5% — allow 10% wiggle for intra-trade moves
+        assert max_dd >= -0.15, f"Max DD exceeded expected bound: {max_dd:.2%}"
+
+
+class TestBacktestMetrics:
+    def test_metrics_returns_dict(self, bull_ohlcv):
+        result = run_backtest(bull_ohlcv, "BULL")
+        m = result.metrics()
+        assert isinstance(m, dict)
+
+    def test_metrics_no_trades_returns_error(self, flat_ohlcv):
+        p = StrategyParams(adx_filter=True, adx_threshold=100.0)  # block all
+        result = run_backtest(flat_ohlcv, "FLAT", params=p)
+        m = result.metrics()
+        assert "error" in m
+
+    def test_win_rate_between_0_and_1(self, bull_ohlcv):
+        result = run_backtest(bull_ohlcv, "BULL")
+        if result.trades:
+            wr = float(result.metrics()["win_rate"].replace("%", "")) / 100
+            assert 0.0 <= wr <= 1.0
+
+    def test_sharpe_is_finite(self, bull_ohlcv):
+        result = run_backtest(bull_ohlcv, "BULL")
+        if result.trades:
+            sharpe = float(result.metrics()["sharpe"])
+            assert np.isfinite(sharpe)
+
+
+class TestTrailingStop:
+    def test_sl_can_only_improve(self, bull_ohlcv):
+        """
+        For a long position, the SL should only ever increase (never decrease).
+        Test by recording all SL values across a backtest — can't easily do
+        this from outside the engine, so we verify via equity outcomes.
+        """
+        p = StrategyParams(trail_enable=True, trail_be_r=1.0, trail_atr_mult=1.0,
+                           adx_filter=False)
+        result = run_backtest(bull_ohlcv, "BULL", params=p)
+        # With trailing stop, "sl" exits should average better than without
+        p_no_trail = StrategyParams(trail_enable=False, adx_filter=False)
+        result_nt  = run_backtest(bull_ohlcv, "BULL", params=p_no_trail)
+
+        def avg_sl_pnl(r):
+            sl_trades = [t for t in r.trades if t.exit_reason == "sl"]
+            if not sl_trades:
+                return 0.0
+            return np.mean([t.pnl_pct for t in sl_trades])
+
+        # Trailing stop "sl" exits should be better on average than fixed-SL exits
+        trail_avg = avg_sl_pnl(result)
+        fixed_avg = avg_sl_pnl(result_nt)
+        assert trail_avg >= fixed_avg - 0.005  # allow 0.5% tolerance

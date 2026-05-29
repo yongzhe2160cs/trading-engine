@@ -34,9 +34,11 @@ class Trade:
     exit_time:   object
     exit_price:  float
     size:        float
-    sl:          float
-    tp:          float
-    exit_reason: str       # "tp" | "sl" | "signal_exit" | "eod"
+    sl:          float     # stop-loss level at time of exit (may be trailed above entry)
+    tp:          float     # take-profit level at time of exit
+    exit_reason: str       # "tp" | "sl" | "tp1" | "tp2" | "signal_exit" | "eod"
+    initial_sl:  float = 0.0   # stop-loss set at entry (before any trailing)
+    initial_tp:  float = 0.0   # take-profit set at entry
     pnl:         float = 0.0
     pnl_pct:     float = 0.0
 
@@ -44,6 +46,11 @@ class Trade:
         direction = 1 if self.side == "long" else -1
         self.pnl = direction * (self.exit_price - self.entry_price) * self.size
         self.pnl_pct = direction * (self.exit_price - self.entry_price) / self.entry_price
+        # Backfill initial_sl/tp if not provided (e.g. legacy callers)
+        if self.initial_sl == 0.0:
+            self.initial_sl = self.sl
+        if self.initial_tp == 0.0:
+            self.initial_tp = self.tp
 
 
 # ── Backtest result ───────────────────────────────────────────────────────────
@@ -204,6 +211,8 @@ def run_backtest(
                         sl          = position["sl"],
                         tp          = tp1_p,
                         exit_reason = "tp1",
+                        initial_sl  = position["initial_sl"],
+                        initial_tp  = position["initial_tp"],
                     ))
                     # Reduce size, move SL to breakeven, target TP2
                     position["size"]    -= tp1_size
@@ -255,6 +264,8 @@ def run_backtest(
                     sl          = position["sl"],
                     tp          = position["tp"],
                     exit_reason = exit_reason,
+                    initial_sl  = position["initial_sl"],
+                    initial_tp  = position["initial_tp"],
                 ))
                 position = None
                 equity_curve.append((ts, equity))
@@ -306,9 +317,11 @@ def run_backtest(
                     "entry":        entry,
                     "sl":           sl,
                     "tp":           tp,
-                    "tp1":          tp1,    # partial TP1 (or None)
-                    "tp2":          tp2,    # partial TP2 (or None)
-                    "tp1_hit":      False,  # True after first partial exit
+                    "initial_sl":   sl,    # entry-time SL — never changes
+                    "initial_tp":   tp,    # entry-time TP — never changes
+                    "tp1":          tp1,
+                    "tp2":          tp2,
+                    "tp1_hit":      False,
                     "size":         size,
                     "entry_time":   ts,
                     "sl_dist":      stop_dist,
@@ -335,6 +348,8 @@ def run_backtest(
             sl          = position["sl"],
             tp          = position["tp"],
             exit_reason = "eod",
+            initial_sl  = position.get("initial_sl", position["sl"]),
+            initial_tp  = position.get("initial_tp", position["tp"]),
         ))
         equity_curve.append((last_ts, equity))
 

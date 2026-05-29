@@ -92,8 +92,9 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     df["vol_ratio"] = volume_ratio(df["volume"], p.volume_ma)
     df["adx"]       = adx(df["high"], df["low"], c, getattr(p, "adx_period", 14))
     # Derived
-    df["ema_bull"]       = df["ema_fast"] > df["ema_slow"]
-    df["trend_bull"]     = c > df["ema_trend"]
-    df["ema_cross_up"]   = df["ema_bull"] & ~df["ema_bull"].shift(1).fillna(False)
-    df["ema_cross_down"] = ~df["ema_bull"] & df["ema_bull"].shift(1).fillna(True)
+    df["ema_bull"]       = (df["ema_fast"] > df["ema_slow"]).astype(bool)
+    df["trend_bull"]     = (c > df["ema_trend"]).astype(bool)
+    prev_bull            = df["ema_bull"].shift(1).fillna(False).astype(bool)
+    df["ema_cross_up"]   = df["ema_bull"] & (~prev_bull)
+    df["ema_cross_down"] = (~df["ema_bull"]) & prev_bull
     return df.dropna()
