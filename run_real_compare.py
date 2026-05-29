@@ -22,12 +22,19 @@ from data.csv_loader import load_multiple_csv
 from backtest.engine import run_backtest
 
 CONFIGS = {
-    "LS adx@25":       {"long_only": False},
-    "LS no_adx":       {"long_only": False, "adx_filter": False},
-    "LONG adx@25":     {"long_only": True},
-    "LONG no_adx":     {"long_only": True, "adx_filter": False},
-    "LONG adx@20+novol": {"long_only": True, "adx_threshold": 20.0, "vol_filter": False},
-    "LONG no_adx+novol": {"long_only": True, "adx_filter": False, "vol_filter": False},
+    # Baseline long-only with the shipped exit stack (partial TP @1.5/2R).
+    "LONG adx@25 (shipped exit)": {},
+    # Trend-ride: let winners run — drop partial TP, push the hard TP far out so
+    # the trailing stop is the real exit. Tests whether early TP caps upside on
+    # structurally trending crypto.
+    "LONG trail-ride":   {"partial_tp_enable": False, "atr_tp_mult": 20.0, "trail_be_r": 1.0},
+    "LONG trail-ride be2": {"partial_tp_enable": False, "atr_tp_mult": 20.0, "trail_be_r": 2.0},
+    # Wider trail to give trends room.
+    "LONG trail-ride wide": {"partial_tp_enable": False, "atr_tp_mult": 20.0,
+                             "trail_be_r": 1.0, "trail_atr_mult": 3.0},
+    # No-adx trend-ride (more entries).
+    "LONG no_adx trail-ride": {"adx_filter": False, "partial_tp_enable": False,
+                               "atr_tp_mult": 20.0, "trail_be_r": 1.0},
 }
 
 
