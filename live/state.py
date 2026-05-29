@@ -1,0 +1,92 @@
+"""
+Position state persistence — save/restore RiskManager open positions to JSON.
+
+Protects against data loss on crash/restart. Called after every state change
+in LiveTrader so the file always reflects current in-memory position state.
+
+File location: data/live_state.json (configurable via STATE_FILE env var).
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from config.settings import DATA_DIR
+from utils.logger import get_logger
+
+if TYPE_CHECKING:
+    from risk.manager import RiskManager, Position
+
+log = get_logger("state")
+
+STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "live_state.json")))
+
+
+def save_state(risk: "RiskManager") -> None:
+    """Serialise all open positions + equity snapshot to JSON."""
+    try:
+        STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        positions_raw = {}
+        for sym, pos in risk.open_positions.items():
+            d = asdict(pos)
+            # entry_time may be a datetime — convert to ISO string
+            if hasattr(d.get("entry_time"), "isoformat"):
+                d["entry_time"] = d["entry_time"].isoformat()
+            positions_raw[sym] = d
+
+        payload = {
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "equity":   risk.equity,
+            "positions": positions_raw,
+        }
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.replace(STATE_FILE)   # atomic rename
+        log.debug(f"State saved: {len(positions_raw)} positions → {STATE_FILE}")
+    except Exception as e:
+        log.error(f"save_state failed: {e}")
+
+
+def load_state(path: Path | None = None) -> dict[str, "Position"]:
+    """
+    Load persisted positions from JSON.
+    Returns dict of symbol → Position, or empty dict if no state file.
+    """
+    from risk.manager import Position
+
+    p = path or STATE_FILE
+    if not p.exists():
+        log.info("No state file found — starting fresh")
+        return {}
+
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        positions = {}
+        for sym, d in raw.get("positions", {}).items():
+            # Parse ISO entry_time back to datetime if present
+            et = d.get("entry_time")
+            if isinstance(et, str):
+                try:
+                    d["entry_time"] = datetime.fromisoformat(et)
+                except ValueError:
+                    d["entry_time"] = None
+            positions[sym] = Position(**d)
+
+        saved_at = raw.get("saved_at", "unknown")
+        log.info(f"Restored {len(positions)} position(s) from state "
+                 f"(saved {saved_at})")
+        return positions
+    except Exception as e:
+        log.error(f"load_state failed: {e} — starting fresh")
+        return {}
+
+
+def clear_state() -> None:
+    """Delete the state file (call after clean shutdown with no open positions)."""
+    if STATE_FILE.exists():
+        STATE_FILE.unlink()
+        log.info("State file cleared")

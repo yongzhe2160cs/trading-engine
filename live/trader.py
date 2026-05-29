@@ -21,6 +21,8 @@ from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
 from execution.broker import Broker
+from live.state import save_state, load_state, clear_state
+from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
 from utils.logger import get_logger
 
 log = get_logger("live_trader")
@@ -46,6 +48,15 @@ class LiveTrader:
         self.broker    = Broker(testnet=testnet)
         equity         = self.broker.get_equity() or 10_000.0
         self.risk      = RiskManager(equity=equity)
+
+        # Restore position state from previous run
+        saved_positions = load_state()
+        for sym, pos in saved_positions.items():
+            if sym in self.symbols:
+                self.risk.open_positions[sym] = pos
+                log.info(f"  Restored: {sym} {pos.side} @ {pos.entry:.4f} "
+                         f"SL={pos.sl:.4f} BE={pos.be_triggered}")
+
         log.info(f"LiveTrader started | equity={equity:.2f} USDT | testnet={testnet}")
         log.info(f"Symbols: {symbols} | TF: {timeframe}")
 
@@ -56,12 +67,15 @@ class LiveTrader:
                 self._tick()
             except Exception as e:
                 log.error(f"Tick error: {e}", exc_info=True)
+                alert_error("tick", str(e))
             log.info(f"Sleeping {POLL_INTERVAL_SEC}s until next tick…")
             for _ in range(POLL_INTERVAL_SEC):
                 if not _running:
                     break
                 time.sleep(1)
         log.info("[bold]LiveTrader stopped cleanly[/bold]")
+        if not self.risk.open_positions:
+            clear_state()
 
     def _tick(self):
         # Update equity
@@ -97,6 +111,7 @@ class LiveTrader:
             live_pos = self.broker.get_position(symbol)
             if live_pos is None:
                 self.risk.close_position(symbol)
+                save_state(self.risk)
                 log.info(f"[cyan]{symbol} position closed by exchange[/cyan]")
                 return
 
@@ -105,6 +120,7 @@ class LiveTrader:
                (pos.side == "short" and last["signal"] == 1):
                 self.broker.close_position(symbol, pos.side, pos.size)
                 self.risk.close_position(symbol)
+                save_state(self.risk)
                 log.info(f"[cyan]{symbol} signal-flip exit[/cyan]")
                 return
 
@@ -137,12 +153,15 @@ class LiveTrader:
                         log.info(f"[yellow]{symbol} trailing SL: {pos.sl:.4f} → {new_sl:.4f} "
                                  f"(BE={pos.be_triggered})[/yellow]")
                         pos.sl = new_sl
+                        save_state(self.risk)   # persist updated SL
             return
 
         # ── Check for new entry ────────────────────────────────────────
-        ok, reason = self.risk.can_trade()
+        ok, reason = self.risk.can_trade(symbol=symbol)
         if not ok:
             log.info(f"Trade blocked ({reason}) for {symbol}")
+            if "limit" in reason or "drawdown" in reason or "daily" in reason:
+                alert_circuit_breaker(reason, self.risk.daily_pnl_pct)
             return
 
         sig_val = last["signal"]
@@ -186,6 +205,8 @@ class LiveTrader:
                 best_price   = entry_est,
                 be_triggered = False,
             ))
+            save_state(self.risk)   # persist new position immediately
+            alert_order_placed(symbol, side, size, entry_est, sl, tp)
 
 
 def run_live(testnet: bool = True):
