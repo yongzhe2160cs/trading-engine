@@ -165,6 +165,49 @@ def test_costs_reduce_returns():
     assert costed < free
 
 
+# ── funding cost ─────────────────────────────────────────────────────────────
+
+def test_funding_zero_is_noop():
+    close = np.linspace(100, 300, 1000)
+    df = _series_df(close)
+    p = TsmomParams(lookback=48, vol_window=48)
+    a = backtest_tsmom(df, p, fee_bps=5.5, slippage_bps=5.0, funding_bps=0.0)
+    b = backtest_tsmom(df, p, fee_bps=5.5, slippage_bps=5.0)  # default 0
+    assert a["total_return"] == pytest.approx(b["total_return"])
+    assert a["total_funding_drag"] == 0.0
+
+
+def test_funding_reduces_returns_for_held_book():
+    # A near-always-in book pays funding through every settlement → lower return.
+    close = np.linspace(100, 300, 2000)
+    df = _series_df(close)
+    p = TsmomParams(lookback=48, vol_window=48)
+    free = backtest_tsmom(df, p, fee_bps=0.0, slippage_bps=0.0, funding_bps=0.0)
+    fund = backtest_tsmom(df, p, fee_bps=0.0, slippage_bps=0.0, funding_bps=1.0)
+    assert fund["total_return"] < free["total_return"]
+    assert fund["total_funding_drag"] > 0.0
+
+
+def test_funding_only_charged_at_settlement_hours():
+    from strategy.tsmom import funding_drag
+    idx = pd.date_range("2024-01-01", periods=48, freq="1h", tz="UTC")
+    pos = pd.Series(1.0, index=idx)
+    drag = funding_drag(idx, pos, funding_bps=10.0)
+    charged = drag[drag > 0]
+    # 48 hours → settlements at 00,08,16 each day → 6 charges; all at those hours.
+    assert len(charged) == 6
+    assert set(charged.index.hour.tolist()) == {0, 8, 16}
+    assert np.allclose(charged.to_numpy(), 10.0 / 10_000.0)
+
+
+def test_funding_scales_with_position_size():
+    from strategy.tsmom import funding_drag
+    idx = pd.date_range("2024-01-01", periods=24, freq="1h", tz="UTC")
+    small = funding_drag(idx, pd.Series(0.5, index=idx), 10.0).sum()
+    big = funding_drag(idx, pd.Series(2.0, index=idx), 10.0).sum()
+    assert big == pytest.approx(4.0 * small)
+
+
 def test_metrics_keys_present():
     close = 100 * np.exp(np.cumsum(np.random.default_rng(3).normal(0, 0.01, 500)))
     m = backtest_tsmom(_series_df(close))

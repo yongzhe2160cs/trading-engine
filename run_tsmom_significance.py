@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
+from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from analysis.significance import significance_report, format_report
@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--timeframe", default=TIMEFRAME)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
+    ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS),
+                    help="per-8h funding drag on |position| (0 to disable)")
     ap.add_argument("--n-boot", type=int, default=5000)
     args = ap.parse_args()
 
@@ -64,6 +66,8 @@ def main():
 
     print(f"\nTSMOM RETURN-LEVEL SIGNIFICANCE (daily returns, HAC t-stat + "
           f"stationary bootstrap, {args.n_boot} resamples)\n" + "=" * 120)
+    print(f"costs: {args.fee_bps}+{args.slippage_bps} bps/turnover, "
+          f"funding {args.funding_bps} bps/8h on |position|")
     print("PASS = HAC two-sided p < 0.05 AND bootstrap 95% Sharpe CI excludes 0.\n")
 
     for cfg_name, p in CONFIGS.items():
@@ -72,7 +76,8 @@ def main():
         # per-asset
         daily_by_sym = {}
         for sym, df in data.items():
-            net = tsmom_net_returns(df, p, args.fee_bps, args.slippage_bps)
+            net = tsmom_net_returns(df, p, args.fee_bps, args.slippage_bps,
+                                    args.funding_bps)
             daily = to_daily(net)
             daily_by_sym[sym] = daily
             rep = significance_report(daily.to_numpy(), PERIODS_PER_YEAR,

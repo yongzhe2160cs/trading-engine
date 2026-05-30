@@ -45,6 +45,23 @@ def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series
     return log_ret.rolling(window).std(ddof=0) * np.sqrt(bars_per_year)
 
 
+def funding_drag(index, position: pd.Series, funding_bps: float,
+                 funding_hours: tuple[int, ...] = (0, 8, 16)) -> pd.Series:
+    """Conservative two-sided funding cost charged on |position| (notional
+    fraction) at each 8h settlement bar (00:00/08:00/16:00 UTC by default).
+
+    Turnover-only costs miss this entirely, which is fine for a strategy that is
+    ~1% in market (EMA-cross) but NOT for a near-always-in vol-targeted book like
+    TSMOM: it holds through every settlement and pays funding on the held
+    notional. Modelled as a drag both ways (we do not have multi-year real
+    funding history), so it is an upper bound on the true funding cost — a short
+    leg during positive funding would actually *earn* it."""
+    if funding_bps == 0.0 or not isinstance(index, pd.DatetimeIndex):
+        return pd.Series(0.0, index=index)
+    settle = (index.minute == 0) & index.hour.isin(funding_hours)
+    return position.abs() * np.where(settle, funding_bps / 10_000.0, 0.0)
+
+
 def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.DataFrame:
     """
     Return a DataFrame aligned to df.index with columns:
@@ -92,6 +109,7 @@ def backtest_tsmom(
     params: TsmomParams | None = None,
     fee_bps: float = 5.5,
     slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
     initial_equity: float = 10_000.0,
 ) -> dict:
     """
@@ -99,7 +117,9 @@ def backtest_tsmom(
 
     Position decided at close of bar t is applied to the bar t -> t+1 return.
     Transaction costs (fee + slippage) are charged on the *change* in position
-    each bar (turnover * cost). Returns a metrics dict plus the equity curve.
+    each bar (turnover * cost); ``funding_bps`` (per 8h settlement) additionally
+    charges the holding cost on |position| — important for this near-always-in
+    book. Returns a metrics dict plus the equity curve.
     """
     p = params or TsmomParams()
     sig = tsmom_signals(df, p)
@@ -113,7 +133,8 @@ def backtest_tsmom(
 
     cost_rate = (fee_bps + slippage_bps) / 10_000.0
     turnover = pos.diff().abs().fillna(pos.abs())  # first bar = cost to open
-    costs = turnover * cost_rate
+    funding = funding_drag(df.index, pos, funding_bps)
+    costs = turnover * cost_rate + funding
 
     net = (gross - costs).fillna(0.0)
     equity = initial_equity * (1.0 + net).cumprod()
@@ -149,17 +170,20 @@ def backtest_tsmom(
         "exposure": n_bars / len(df) if len(df) else 0.0,
         "avg_turnover": float(turnover.mean()),
         "total_cost_drag": float(costs.sum()),
+        "total_funding_drag": float(funding.sum()),
         "final_equity": float(equity.iloc[-1]) if len(equity) else initial_equity,
         "equity_curve": equity,
     }
 
 
 def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
-                      fee_bps: float = 5.5, slippage_bps: float = 5.0) -> pd.Series:
+                      fee_bps: float = 5.5, slippage_bps: float = 5.0,
+                      funding_bps: float = 0.0) -> pd.Series:
     """
     Per-bar net return series of a single-asset TSMOM book (gross − costs),
     indexed by df.index. This is the building block for a pooled portfolio:
-    position decided at close of t earns over t→t+1, costs charged on turnover.
+    position decided at close of t earns over t→t+1, transaction cost charged on
+    turnover and (optionally) funding charged on |position| each 8h settlement.
     """
     p = params or TsmomParams()
     sig = tsmom_signals(df, p)
@@ -169,11 +193,13 @@ def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
     gross = pos * fwd_ret
     cost_rate = (fee_bps + slippage_bps) / 10_000.0
     turnover = pos.diff().abs().fillna(pos.abs())
-    return (gross - turnover * cost_rate).fillna(0.0)
+    funding = funding_drag(df.index, pos, funding_bps)
+    return (gross - turnover * cost_rate - funding).fillna(0.0)
 
 
 def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
                              fee_bps: float = 5.5, slippage_bps: float = 5.0,
+                             funding_bps: float = 0.0,
                              initial_equity: float = 10_000.0) -> dict:
     """
     Diversified, equal-capital TSMOM portfolio across several assets.
@@ -190,7 +216,7 @@ def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
     portfolio metrics plus the per-asset net-return frame.
     """
     p = params or TsmomParams()
-    rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps)
+    rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
             for sym, df in data.items()}
     frame = pd.DataFrame(rets).dropna(how="all")
     # Common index: average only bars where every leg has a value, so the weight
