@@ -162,3 +162,22 @@ LOG_DIR            = ROOT / "logs"
 
 for d in [DATA_DIR, RESULTS_DIR, LOG_DIR]:
     d.mkdir(parents=True, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# Alerting & notifications (live/alerter.py)
+# ---------------------------------------------------------------------------
+# Generic webhook (POST JSON). Compatible with Slack incoming webhooks,
+# Discord webhooks, and ntfy.sh — the payload carries both `text` and
+# `content` so the same URL works for either. Leave blank to disable.
+ALERT_WEBHOOK_URL  = os.getenv("ALERT_WEBHOOK_URL", "")
+# ntfy.sh push notifications (free, no signup for basic use). Set NTFY_TOPIC
+# to your chosen topic name and subscribe the ntfy app to it.
+NTFY_TOPIC         = os.getenv("NTFY_TOPIC", "")
+NTFY_SERVER        = os.getenv("NTFY_SERVER", "https://ntfy.sh")
+# If neither a webhook nor ntfy is configured, alerts append here instead.
+ALERT_LOG_FILE     = Path(os.getenv("ALERT_LOG_FILE", str(ROOT / "alerts.log")))
+# SQLite store for the last 100 alerts (exposed at GET /api/alerts).
+ALERT_DB_FILE      = Path(os.getenv("ALERT_DB_FILE", str(ROOT / "data" / "alerts.db")))
+# Throttle window: the same alert (by dedup key) is sent at most once per this
+# many seconds (default 1 hour) so a flapping condition can't spam the channel.
+ALERT_THROTTLE_SEC = float(os.getenv("ALERT_THROTTLE_SEC", "3600"))

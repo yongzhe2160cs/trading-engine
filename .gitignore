@@ -34,6 +34,10 @@ results/*.csv
 data/cache/*.csv
 data/cache/*.parquet
 
+# Alerting runtime artifacts
+alerts.log
+data/alerts.db
+
 # OS-specific
 .DS_Store
 .DS_Store?
