@@ -8,6 +8,7 @@ statistical primitives are tested in test_significance.py / test_edge_gate.py.
 """
 import numpy as np
 import pandas as pd
+import pytest
 
 from strategy.tsmom import TsmomParams
 from analysis.tsmom_gate import deploy_gate, book_return_level, sol_fold_verdict
@@ -63,3 +64,9 @@ def test_gate_requires_both_bars():
     book_pass = r["book_return_level"]["passes"]
     fold_pass = r["sol_fold"].get("verdict") == "PASS"
     assert r["passed"] == (book_pass and fold_pass)
+
+
+@pytest.mark.parametrize("kwargs", [{"folds": 0}, {"n_boot": 0}, {"funding_bps": -1}])
+def test_gate_rejects_invalid_workloads(kwargs):
+    with pytest.raises(ValueError):
+        deploy_gate({}, **kwargs)

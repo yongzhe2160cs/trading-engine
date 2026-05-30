@@ -22,6 +22,7 @@ Exit code 0 if PASS, 1 otherwise (CI-friendly).
 """
 from __future__ import annotations
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -97,6 +98,12 @@ def deploy_gate(data, params=DEPLOY, fee_bps=TAKER_FEE_BPS,
     """Combined go/no-go. PASS iff the book is return-level significant AND SOL
     clears the fold bar. Returns both verdicts and the overall decision.
     ``iv_overlay`` optionally folds the DVOL signal into the BTC/ETH legs."""
+    if not isinstance(folds, int) or not 2 <= folds <= 52:
+        raise ValueError("folds must be between 2 and 52")
+    if not isinstance(n_boot, int) or not 100 <= n_boot <= 100_000:
+        raise ValueError("n_boot must be between 100 and 100000")
+    if not math.isfinite(funding_bps) or not 0 <= funding_bps <= 100:
+        raise ValueError("funding_bps must be between 0 and 100")
     book = book_return_level(data, params, fee_bps, slippage_bps, funding_bps,
                              n_boot, iv_overlay=iv_overlay)
     sol = sol_fold_verdict(data[SOL], params, fee_bps, slippage_bps, funding_bps, folds) \

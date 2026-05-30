@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 from execution.broker import Broker, PositionStatus
 from strategy.tsmom import TsmomParams, latest_target_positions
@@ -28,6 +29,8 @@ class TsmomTrader:
         self.execute = execute
 
     def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
+        if not math.isfinite(equity) or equity <= 0:
+            raise ValueError("equity must be finite and positive")
         targets = latest_target_positions(data, DEPLOY)
         capital_per_leg = equity / max(len(targets), 1)
         orders = []
@@ -40,8 +43,14 @@ class TsmomTrader:
             live_size = float(pos.get("contracts", 0) or 0)
             live_side = str(pos.get("side", "")).lower()
             current = -live_size if live_side in {"short", "sell"} else live_size
+            if not math.isfinite(current):
+                raise ValueError(f"{symbol}: live contracts must be finite")
             price = float(data[data_symbol]["close"].iloc[-1])
+            if not math.isfinite(price) or price <= 0:
+                raise ValueError(f"{data_symbol}: latest close must be finite and positive")
             desired = capital_per_leg * float(target["position"]) / price
+            if not math.isfinite(desired):
+                raise ValueError(f"{data_symbol}: target contracts must be finite")
             orders.extend(self._orders_for_target(symbol, current, desired))
         return orders
 
