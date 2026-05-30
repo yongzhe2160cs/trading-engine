@@ -29,6 +29,7 @@ class TsmomParams:
     vol_window: int = 168        # realised-vol estimation window (bars).
     target_vol: float = 0.20     # annualised vol target for the position.
     max_leverage: float = 2.0    # cap on |position weight|.
+    rebalance: int = 1           # bars between position updates (1 = every bar).
     bars_per_year: int = 24 * 365  # 1h bars per year, for annualising vol.
     min_periods: int | None = None  # require this many bars before trading.
 
@@ -92,6 +93,16 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
     weight = weight.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
     position = direction * weight
+
+    # Rebalance throttle: update the position only on every `rebalance`-th bar and
+    # HOLD it in between (forward-fill). Hourly vol-retargeting churns the book for
+    # noise — re-targeting daily is both more realistic (no live desk re-trades a
+    # position every hour) and far cheaper. Forward-filling from past rebalance
+    # bars is causal / leak-free.
+    if p.rebalance > 1:
+        grid = (np.arange(len(position)) % p.rebalance) == 0
+        position = position.where(grid).ffill().fillna(0.0)
+        direction = direction.where(grid).ffill().fillna(0.0)
 
     warmup = (max(max(horizons), p.vol_window)
               if p.min_periods is None else p.min_periods)

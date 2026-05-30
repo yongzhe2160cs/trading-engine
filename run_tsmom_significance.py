@@ -36,10 +36,12 @@ from analysis.significance import significance_report, format_report
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 PERIODS_PER_YEAR = 365  # daily returns
 
-CONFIGS = {
-    "lb=720 vw=336": TsmomParams(lookback=720, vol_window=336),
-    "lb=336 vw=336": TsmomParams(lookback=336, vol_window=336),
-}
+
+def build_configs(rebalance: int) -> dict:
+    return {
+        "lb=720 vw=336": TsmomParams(lookback=720, vol_window=336, rebalance=rebalance),
+        "lb=336 vw=336": TsmomParams(lookback=336, vol_window=336, rebalance=rebalance),
+    }
 
 
 def to_daily(net_hourly: pd.Series) -> pd.Series:
@@ -56,8 +58,11 @@ def main():
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS),
                     help="per-8h funding drag on |position| (0 to disable)")
+    ap.add_argument("--rebalance", type=int, default=24,
+                    help="bars between position updates (24 = daily on 1h data)")
     ap.add_argument("--n-boot", type=int, default=5000)
     args = ap.parse_args()
+    configs = build_configs(args.rebalance)
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
     if not data:
@@ -67,10 +72,11 @@ def main():
     print(f"\nTSMOM RETURN-LEVEL SIGNIFICANCE (daily returns, HAC t-stat + "
           f"stationary bootstrap, {args.n_boot} resamples)\n" + "=" * 120)
     print(f"costs: {args.fee_bps}+{args.slippage_bps} bps/turnover, "
-          f"funding {args.funding_bps} bps/8h on |position|")
+          f"funding {args.funding_bps} bps/8h on |position|, "
+          f"rebalance every {args.rebalance} bars")
     print("PASS = HAC two-sided p < 0.05 AND bootstrap 95% Sharpe CI excludes 0.\n")
 
-    for cfg_name, p in CONFIGS.items():
+    for cfg_name, p in configs.items():
         print(f"config {cfg_name}")
         print("-" * 120)
         # per-asset

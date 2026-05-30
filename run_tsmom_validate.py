@@ -22,6 +22,7 @@ Exit code 0 if ETH passes (CI-friendly), 1 otherwise.
 from __future__ import annotations
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -42,14 +43,15 @@ CONFIGS = {
 }
 
 
-def fold_sharpes(df, params, folds, fee_bps, slippage_bps):
+def fold_sharpes(df, params, folds, fee_bps, slippage_bps, funding_bps=0.0):
     """Per-fold annualised Sharpe for folds with enough in-market bars."""
     n = len(df)
     bounds = [int(n * k / folds) for k in range(folds + 1)]
     out = []
     for i in range(folds):
         sl = df.iloc[bounds[i]:bounds[i + 1]]
-        m = backtest_tsmom(sl, params, fee_bps=fee_bps, slippage_bps=slippage_bps)
+        m = backtest_tsmom(sl, params, fee_bps=fee_bps, slippage_bps=slippage_bps,
+                           funding_bps=funding_bps)
         if m["bars_in_market"] < MIN_BARS_PER_FOLD:
             continue
         out.append((m["sharpe"], m["total_return"], sl.index[0].date(), sl.index[-1].date()))
@@ -64,6 +66,10 @@ def main():
     ap.add_argument("--folds", type=int, default=6)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
+    ap.add_argument("--funding_bps", type=float, default=0.0,
+                    help="per-8h funding drag on |position| (0 to disable)")
+    ap.add_argument("--rebalance", type=int, default=1,
+                    help="bars between position updates (24 = daily on 1h data)")
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
@@ -71,14 +77,18 @@ def main():
         print("No data loaded.")
         return 1
 
+    configs = {name: replace(p, rebalance=args.rebalance)
+               for name, p in CONFIGS.items()}
     print(f"\nTSMOM WALK-FORWARD VALIDATION (rolling {args.folds}-fold, fixed config, "
-          f"|t|>=2 to PASS)\n" + "=" * 88)
+          f"|t|>=2 to PASS)\n  funding={args.funding_bps}bps/8h  "
+          f"rebalance={args.rebalance} bars\n" + "=" * 88)
     eth_passed = False
-    for cfg_name, params in CONFIGS.items():
+    for cfg_name, params in configs.items():
         print(f"\nconfig {cfg_name}")
         print("-" * 88)
         for sym, df in data.items():
-            folds = fold_sharpes(df, params, args.folds, args.fee_bps, args.slippage_bps)
+            folds = fold_sharpes(df, params, args.folds, args.fee_bps,
+                                 args.slippage_bps, args.funding_bps)
             sharpes = [f[0] for f in folds]
             v = verdict_from_sharpes(sharpes, sym)
             if folds:

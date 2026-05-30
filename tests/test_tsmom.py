@@ -165,6 +165,53 @@ def test_costs_reduce_returns():
     assert costed < free
 
 
+# ── rebalance throttle ───────────────────────────────────────────────────────
+
+def test_rebalance_one_is_unchanged():
+    rng = np.random.default_rng(20)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1000)))
+    df = _series_df(close)
+    base = TsmomParams(lookback=100, vol_window=100, rebalance=1)
+    same = TsmomParams(lookback=100, vol_window=100)  # default rebalance=1
+    a = tsmom_signals(df, base)["position"]
+    b = tsmom_signals(df, same)["position"]
+    assert np.allclose(a.to_numpy(), b.to_numpy())
+
+
+def test_rebalance_holds_position_between_grid_bars():
+    rng = np.random.default_rng(21)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1200)))
+    df = _series_df(close)
+    p = TsmomParams(lookback=100, vol_window=100, rebalance=24)
+    pos = tsmom_signals(df, p)["position"].to_numpy()
+    warmup = 100
+    # Within each 24-bar block past warmup, the position must be constant.
+    for start in range(24 * ((warmup // 24) + 2), len(pos) - 24, 24):
+        block = pos[start:start + 24]
+        assert np.allclose(block, block[0])
+
+
+def test_rebalance_reduces_turnover():
+    rng = np.random.default_rng(22)
+    close = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.015, 3000)))
+    df = _series_df(close)
+    fast = backtest_tsmom(df, TsmomParams(lookback=200, vol_window=200, rebalance=1),
+                          fee_bps=5.5, slippage_bps=5.0)
+    slow = backtest_tsmom(df, TsmomParams(lookback=200, vol_window=200, rebalance=24),
+                          fee_bps=5.5, slippage_bps=5.0)
+    assert slow["avg_turnover"] < fast["avg_turnover"]
+
+
+def test_rebalance_is_leak_free():
+    # The last bar still has no next-bar return → no equity jump on the final bar.
+    close = np.linspace(100, 300, 800)
+    m = backtest_tsmom(_series_df(close),
+                       TsmomParams(lookback=48, vol_window=48, rebalance=24),
+                       fee_bps=0.0, slippage_bps=0.0)
+    eq = m["equity_curve"]
+    assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
+
+
 # ── funding cost ─────────────────────────────────────────────────────────────
 
 def test_funding_zero_is_noop():
