@@ -7,9 +7,10 @@ from execution.broker import Broker, PositionStatus
 
 
 class FakeExchange:
-    def __init__(self, positions=None, error=None):
+    def __init__(self, positions=None, error=None, equity=10_000):
         self.positions = positions or []
         self.error = error
+        self.equity = equity
 
     def fetch_positions(self, symbols):
         if self.error:
@@ -24,6 +25,9 @@ class FakeExchange:
 
     def market(self, symbol):
         return {"limits": {"amount": {"min": 0.01}}}
+
+    def fetch_balance(self, params):
+        return {"USDT": {"total": self.equity}}
 
 
 def _broker(ex):
@@ -42,6 +46,21 @@ def test_position_query_returns_open_position():
     result = _broker(FakeExchange([pos])).get_position_state("BTC")
     assert result.status == PositionStatus.OPEN
     assert result.position == pos
+
+
+def test_position_query_treats_malformed_payload_as_unknown():
+    for pos in [
+        {"contracts": float("nan"), "side": "long"},
+        {"contracts": -1, "side": "long"},
+        {"contracts": 1, "side": "sideways"},
+        {"contracts": 1, "side": "long", "entryPrice": float("inf")},
+    ]:
+        assert _broker(FakeExchange([pos])).get_position_state("BTC").status == PositionStatus.UNKNOWN
+
+
+def test_get_equity_rejects_non_finite_or_non_positive_values():
+    for equity in [0, -1, float("inf"), float("nan")]:
+        assert _broker(FakeExchange(equity=equity)).get_equity() == 0.0
 
 
 def test_normalize_amount_uses_exchange_precision_and_rejects_dust():

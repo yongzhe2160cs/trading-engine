@@ -80,7 +80,8 @@ class Broker:
         """Return total USDT balance (wallet + unrealised PnL)."""
         try:
             bal = self.ex.fetch_balance(params={"type": "unified"})
-            return float(bal["USDT"]["total"] or 0)
+            equity = float(bal["USDT"]["total"] or 0)
+            return equity if math.isfinite(equity) and equity > 0 else 0.0
         except Exception as e:
             log.error(f"get_equity failed: {e}")
             return 0.0
@@ -90,8 +91,20 @@ class Broker:
         try:
             positions = self.ex.fetch_positions([symbol])
             for pos in positions:
-                if pos["contracts"] and float(pos["contracts"]) > 0:
-                    return PositionQuery(PositionStatus.OPEN, position=pos)
+                contracts = float(pos.get("contracts", 0) or 0)
+                if not math.isfinite(contracts) or contracts < 0:
+                    raise ValueError(f"invalid contracts {contracts}")
+                if contracts == 0:
+                    continue
+                side = str(pos.get("side", "")).lower()
+                if side not in {"long", "short", "buy", "sell"}:
+                    raise ValueError(f"invalid position side {side!r}")
+                for field in ("entryPrice", "average"):
+                    entry = pos.get(field)
+                    if entry is not None and (
+                            not math.isfinite(float(entry)) or float(entry) <= 0):
+                        raise ValueError(f"invalid {field} {entry}")
+                return PositionQuery(PositionStatus.OPEN, position=pos)
         except Exception as e:
             log.error(f"get_position {symbol}: {e}")
             return PositionQuery(PositionStatus.UNKNOWN, error=str(e))
