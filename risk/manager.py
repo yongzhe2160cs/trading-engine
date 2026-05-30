@@ -56,6 +56,10 @@ class RiskManager:
     # ------------------------------------------------------------------
 
     def update_equity(self, new_equity: float) -> None:
+        if not math.isfinite(new_equity) or new_equity <= 0:
+            self._halted = True
+            log.error(f"Invalid equity update {new_equity}; trading halted")
+            return
         today = date.today()
         if self._day != today:
             self._daily_start = new_equity
@@ -79,6 +83,9 @@ class RiskManager:
         """Return (True, '') if trading is allowed, or (False, reason) otherwise."""
         if self._halted:
             return False, "manual halt"
+        if self.equity <= 0 or self._daily_start <= 0 or self._peak_equity <= 0:
+            self._halted = True
+            return False, "invalid equity state"
 
         # Daily loss circuit-breaker
         daily_loss = (self.equity - self._daily_start) / self._daily_start
@@ -198,18 +205,43 @@ class RiskManager:
             "consec_losses": self._consec_losses,
         }
 
-    def restore_snapshot(self, snapshot: dict) -> None:
+    def restore_snapshot(self, snapshot: dict) -> bool:
         """Restore persisted circuit-breaker state without discarding defaults."""
         if not snapshot:
-            return
-        self.equity = float(snapshot.get("equity", self.equity))
-        self._peak_equity = float(snapshot.get("peak_equity", self._peak_equity))
-        self._daily_start = float(snapshot.get("daily_start", self._daily_start))
-        saved_day = snapshot.get("day")
-        self._day = date.fromisoformat(saved_day) if saved_day else self._day
-        self._halted = bool(snapshot.get("halted", self._halted))
-        self._symbol_daily_pnl = dict(snapshot.get("symbol_daily_pnl", {}))
-        self._consec_losses = int(snapshot.get("consec_losses", 0))
+            return True
+        try:
+            equity = float(snapshot.get("equity", self.equity))
+            peak_equity = float(snapshot.get("peak_equity", self._peak_equity))
+            daily_start = float(snapshot.get("daily_start", self._daily_start))
+            if not all(math.isfinite(value) and value > 0
+                       for value in (equity, peak_equity, daily_start)):
+                raise ValueError("equity values must be finite and positive")
+            peak_equity = max(peak_equity, equity)
+            saved_day = snapshot.get("day")
+            restored_day = date.fromisoformat(saved_day) if saved_day else self._day
+            halted = snapshot.get("halted", self._halted)
+            if not isinstance(halted, bool):
+                raise ValueError("halted must be a boolean")
+            symbol_daily_pnl = {
+                str(symbol): float(pnl)
+                for symbol, pnl in dict(snapshot.get("symbol_daily_pnl", {})).items()
+            }
+            if not all(math.isfinite(pnl) for pnl in symbol_daily_pnl.values()):
+                raise ValueError("symbol PnL values must be finite")
+            consec_losses = int(snapshot.get("consec_losses", 0))
+            if consec_losses < 0:
+                raise ValueError("consec_losses must not be negative")
+        except (TypeError, ValueError, OverflowError) as e:
+            log.error(f"Risk snapshot rejected: {e}")
+            return False
+        self.equity = equity
+        self._peak_equity = peak_equity
+        self._daily_start = daily_start
+        self._day = restored_day
+        self._halted = halted
+        self._symbol_daily_pnl = symbol_daily_pnl
+        self._consec_losses = consec_losses
+        return True
 
     # ------------------------------------------------------------------
     # Convenience properties
@@ -229,8 +261,10 @@ class RiskManager:
 
     @property
     def drawdown(self) -> float:
-        return (self._peak_equity - self.equity) / self._peak_equity
+        return ((self._peak_equity - self.equity) / self._peak_equity
+                if self._peak_equity > 0 else 0.0)
 
     @property
     def daily_pnl_pct(self) -> float:
-        return (self.equity - self._daily_start) / self._daily_start
+        return ((self.equity - self._daily_start) / self._daily_start
+                if self._daily_start > 0 else 0.0)

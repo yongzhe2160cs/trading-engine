@@ -193,6 +193,27 @@ class TestUpdateEquity:
         ok, _ = rm.can_trade(symbol="BTC/USDT:USDT")
         assert ok
 
+    def test_invalid_equity_update_halts_without_overwriting_last_value(self):
+        rm = RiskManager(equity=10_000)
+        rm.update_equity(0)
+        assert rm.equity == 10_000
+        assert rm._halted is True
+
+
+class TestSnapshotRestore:
+    def test_rejects_invalid_equity_values_transactionally(self):
+        rm = RiskManager(equity=10_000)
+        assert rm.restore_snapshot({"equity": 0, "peak_equity": 0, "daily_start": 0}) is False
+        assert rm.equity == 10_000
+        assert rm._peak_equity == 10_000
+
+    def test_peak_cannot_restore_below_equity(self):
+        rm = RiskManager(equity=10_000)
+        assert rm.restore_snapshot({
+            "equity": 12_000, "peak_equity": 9_000, "daily_start": 10_000,
+        }) is True
+        assert rm._peak_equity == 12_000
+
 
 # ── check_rrr ─────────────────────────────────────────────────────────────────
 

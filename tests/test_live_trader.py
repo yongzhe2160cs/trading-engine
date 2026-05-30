@@ -277,3 +277,14 @@ class TestLiveBlocksOnRisk:
         trader = LiveTrader(symbols=["BTC/USDT:USDT"], broker=MockBroker())
         assert trader.risk._halted is True
         assert alerts and alerts[0][1] == "critical"
+
+    def test_invalid_risk_snapshot_starts_halted(self, monkeypatch):
+        alerts = []
+        monkeypatch.setattr(lt, "load_snapshot", lambda: {
+            "positions": {}, "pending_entries": {}, "pending_closes": {},
+            "risk": {"equity": 0, "peak_equity": 0, "daily_start": 0},
+        })
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader = LiveTrader(symbols=["BTC/USDT:USDT"], broker=MockBroker())
+        assert trader.risk._halted is True
+        assert alerts and alerts[0][1] == "critical"
