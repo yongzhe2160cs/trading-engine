@@ -85,6 +85,58 @@ def test_realised_vol_positive_and_annualised():
     assert (rv.dropna() > 0).all()
 
 
+# ── multi-horizon blend ──────────────────────────────────────────────────────
+
+def test_horizons_single_vs_blend():
+    assert TsmomParams(lookback=100).horizons() == (100,)
+    assert TsmomParams(lookbacks=(24, 48, 96)).horizons() == (24, 48, 96)
+    # A non-empty lookbacks tuple overrides the scalar lookback.
+    assert TsmomParams(lookback=100, lookbacks=(24, 48)).horizons() == (24, 48)
+
+
+def test_blend_agreeing_horizons_equals_full_conviction():
+    # All horizons agree (clean uptrend) → blended direction is +1, identical to
+    # a single-lookback signal.
+    close = np.linspace(100, 300, 1000)
+    df = _series_df(close)
+    blend = TsmomParams(lookbacks=(48, 96, 192), vol_window=48)
+    sig = tsmom_signals(df, blend)
+    active = sig["direction"].iloc[200:]
+    assert np.allclose(active.to_numpy(), 1.0)
+
+
+def test_blend_disagreeing_horizons_partial_conviction():
+    # Construct a series where the short horizon is up but the long horizon is
+    # down at the final bars: a recent rally after a longer decline. The blended
+    # signal must be strictly between the two extremes (partial conviction).
+    down = np.linspace(300, 100, 600)
+    up = np.linspace(100, 180, 200)
+    close = np.concatenate([down, up])
+    df = _series_df(close)
+    p = TsmomParams(lookbacks=(24, 480), vol_window=24)
+    sig = tsmom_signals(df, p)
+    last = sig["direction"].iloc[-1]
+    # short horizon (24) sees up = +1, long horizon (480) sees down = -1 → mean 0.
+    assert -1.0 < last < 1.0
+
+
+def test_blend_direction_bounded_and_warmup_uses_longest():
+    rng = np.random.default_rng(7)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1000)))
+    p = TsmomParams(lookbacks=(24, 168, 480), vol_window=48)
+    sig = tsmom_signals(_series_df(close), p)
+    assert sig["direction"].abs().max() <= 1.0 + 1e-9
+    # Warmup must cover the LONGEST horizon, not the first one.
+    assert (sig["position"].iloc[:480] == 0).all()
+
+
+def test_blend_position_respects_leverage_cap():
+    close = 100 + np.arange(1000) * 0.001  # near-zero vol
+    p = TsmomParams(lookbacks=(24, 48), vol_window=24, max_leverage=2.0)
+    sig = tsmom_signals(_series_df(close), p)
+    assert sig["position"].abs().max() <= p.max_leverage + 1e-9
+
+
 # ── backtest ────────────────────────────────────────────────────────────────
 
 def test_backtest_profits_on_clean_uptrend_before_costs():

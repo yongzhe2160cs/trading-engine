@@ -25,11 +25,18 @@ import pandas as pd
 @dataclass
 class TsmomParams:
     lookback: int = 168          # trailing return window (bars). 168h = 7d on 1h.
+    lookbacks: tuple[int, ...] | None = None  # if set, blend these horizons
     vol_window: int = 168        # realised-vol estimation window (bars).
     target_vol: float = 0.20     # annualised vol target for the position.
     max_leverage: float = 2.0    # cap on |position weight|.
     bars_per_year: int = 24 * 365  # 1h bars per year, for annualising vol.
     min_periods: int | None = None  # require this many bars before trading.
+
+    def horizons(self) -> tuple[int, ...]:
+        """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
+        overrides the scalar ``lookback`` (multi-horizon blend); otherwise the
+        single ``lookback`` is used."""
+        return tuple(self.lookbacks) if self.lookbacks else (self.lookback,)
 
 
 def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series:
@@ -41,10 +48,17 @@ def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series
 def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.DataFrame:
     """
     Return a DataFrame aligned to df.index with columns:
-        direction : +1 long / -1 short / 0 flat
+        direction : signed momentum signal in [-1, +1]
         vol       : annualised realised vol estimate
         weight    : vol-targeted, leverage-capped position weight (>= 0)
         position  : direction * weight  (the signed target exposure)
+
+    With a single lookback ``direction`` is the textbook +1/-1/0 sign of the
+    trailing return. With a multi-horizon blend (``lookbacks`` set) it is the
+    *mean* of each horizon's sign — a conviction score in [-1, +1] that scales
+    the position down when horizons disagree (e.g. 2-of-3 long → +1/3). Blending
+    several lookbacks is the standard MOP-2012 robustness device: it removes the
+    single-lookback choice as an overfit lever.
 
     `position` is the exposure decided *at the close of bar t*; a leak-free
     backtest applies it to the return realised from t -> t+1.
@@ -52,8 +66,9 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
     p = params or TsmomParams()
     close = df["close"].astype(float)
 
-    trailing_ret = close / close.shift(p.lookback) - 1.0
-    direction = np.sign(trailing_ret).fillna(0.0)
+    horizons = p.horizons()
+    signs = [np.sign(close / close.shift(lb) - 1.0).fillna(0.0) for lb in horizons]
+    direction = sum(signs) / len(signs)  # mean sign across horizons, in [-1, 1]
 
     vol = realised_vol(close, p.vol_window, p.bars_per_year)
     weight = (p.target_vol / vol).clip(upper=p.max_leverage)
@@ -61,7 +76,8 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
 
     position = direction * weight
 
-    warmup = max(p.lookback, p.vol_window) if p.min_periods is None else p.min_periods
+    warmup = (max(max(horizons), p.vol_window)
+              if p.min_periods is None else p.min_periods)
     position.iloc[:warmup] = 0.0
     direction.iloc[:warmup] = 0.0
 
