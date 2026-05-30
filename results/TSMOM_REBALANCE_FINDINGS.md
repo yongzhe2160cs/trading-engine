@@ -71,6 +71,14 @@ SOL **PASS** (t=2.18), BTC **PASS** (t=2.02), ETH t=1.75 (just under). At hourly
    multiple assets improve together, the hallmark of removing a cost artifact
    rather than overfitting.
 
+4. **Robust to rebalance *phase*.** The obvious overfitting objection — "it only
+   works if you rebalance at the magic hour" — fails. Sweeping all 24 daily
+   rebalance offsets (lb=720, funding 1 bp/8h): SOL Sharpe ranges +0.85…+1.29
+   (mean +1.06), the 3-major book +0.75…+1.21 (mean +0.98), and **21 of 24 phases
+   are HAC-significant (p<0.05) for both** (worst-phase p = 0.068 SOL / 0.088
+   majors). No phase is catastrophic. The edge is about *cutting turnover*, not
+   about *when* you trade.
+
 ## Verdict — upgraded
 
 **TSMOM at lb=720 with daily rebalancing is a genuinely significant edge on the
