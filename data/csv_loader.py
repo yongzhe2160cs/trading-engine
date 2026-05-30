@@ -10,6 +10,7 @@ Produces the same DataFrame shape as data.fetcher.fetch_ohlcv:
 from __future__ import annotations
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 # Accepted source names for each canonical column (lower-cased on lookup).
@@ -87,6 +88,8 @@ def load_ohlcv_csv(path: str | Path) -> pd.DataFrame:
 
     out = df[list(_REQUIRED)].copy()
     out.index = pd.DatetimeIndex(idx, name="timestamp")
+    if out.index.isna().any():
+        raise ValueError(f"{path.name} contained invalid timestamps")
     out = out.apply(pd.to_numeric, errors="coerce")
 
     # Clean: sort, dedupe (last wins), drop rows with any NaN OHLCV
@@ -96,6 +99,16 @@ def load_ohlcv_csv(path: str | Path) -> pd.DataFrame:
 
     if out.empty:
         raise ValueError(f"{path.name} contained no valid OHLCV rows after cleaning")
+    prices = out[["open", "high", "low", "close"]]
+    invalid = (
+        ~np.isfinite(out).all(axis=1)
+        | (prices <= 0).any(axis=1)
+        | (out["volume"] < 0)
+        | (out["high"] < prices[["open", "low", "close"]].max(axis=1))
+        | (out["low"] > prices[["open", "high", "close"]].min(axis=1))
+    )
+    if invalid.any():
+        raise ValueError(f"{path.name} contained {int(invalid.sum())} invalid OHLCV row(s)")
     return out
 
 

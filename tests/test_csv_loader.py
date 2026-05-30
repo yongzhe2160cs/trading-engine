@@ -58,7 +58,7 @@ class TestLoadOhlcvCsv:
         rows = [
             [1_700_003_600_000, 20, 21, 19, 20, 5],   # later, out of order
             [1_700_000_000_000, 10, 11, 9, 10, 5],
-            [1_700_000_000_000, 10, 11, 9, 12, 9],    # dup ts → last wins
+            [1_700_000_000_000, 10, 13, 9, 12, 9],    # dup ts → last wins
         ]
         _write_csv(f, rows, ["timestamp", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
@@ -91,6 +91,22 @@ class TestLoadOhlcvCsv:
         _write_csv(f, rows, ["timestamp", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
         assert len(df) == 1
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            [1_700_000_000_000, 0, 11, 9, 10, 5],
+            [1_700_000_000_000, 10, 9, 8, 10, 5],
+            [1_700_000_000_000, 10, 11, 10.5, 10, 5],
+            [1_700_000_000_000, 10, 11, 9, 10, -1],
+            [1_700_000_000_000, 10, float("inf"), 9, 10, 5],
+        ],
+    )
+    def test_rejects_invalid_ohlcv_geometry(self, tmp_path, row):
+        f = tmp_path / "x.csv"
+        _write_csv(f, [row], ["timestamp", "open", "high", "low", "close", "volume"])
+        with pytest.raises(ValueError, match="invalid OHLCV"):
+            load_ohlcv_csv(f)
 
 
 class TestRoundTripWithEngine:
