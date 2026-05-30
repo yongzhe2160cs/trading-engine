@@ -54,15 +54,19 @@ def _metric(result, key: str, default: float = -999.0) -> float:
 # are already net of fees + funding.
 
 def sharpe_daily_obj(result) -> float:
+    """Objective: calendar-daily Sharpe (the honest default). Higher is better."""
     return _metric(result, "sharpe_daily")
 
 def sharpe_obj(result) -> float:
+    """Objective: per-trade annualised Sharpe (overstates at low exposure)."""
     return _metric(result, "sharpe")
 
 def calmar_obj(result) -> float:
+    """Objective: Calmar ratio (return / abs max drawdown). Higher is better."""
     return _metric(result, "calmar")
 
 def return_obj(result) -> float:
+    """Objective: total return over the test window. Higher is better."""
     return _metric(result, "total_return")
 
 OBJECTIVES = {

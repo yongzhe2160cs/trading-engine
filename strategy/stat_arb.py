@@ -34,6 +34,27 @@ import pandas as pd
 
 @dataclass
 class StatArbParams:
+    """Configuration for the BTC-ETH Kalman statistical-arbitrage strategy.
+
+    A Kalman filter tracks a dynamic hedge ratio; the standardised innovation
+    (z-score) drives dollar-neutral mean-reversion entries and exits. (Refuted
+    on real 1h data — see results/STATARB_FINDINGS.md.)
+
+    Attributes:
+        entry_z: Open a position when ``|z| >= entry_z``.
+        exit_z: Close when ``|z| <= exit_z``.
+        stop_z: Hard stop — bail when ``|z| >= stop_z`` (divergence widening).
+        delta: State-transition covariance scale (coefficient drift speed).
+            Small values keep the hedge ratio slow so the mean-reverting spread
+            stays in the innovation rather than being absorbed by a fast-drifting
+            intercept; 1e-6 is the tuned sweet spot.
+        obs_cov: Observation-noise variance (the Kalman ``R``).
+        z_window: Rolling window used to standardise the innovation.
+        warmup: Bars to let the filter converge before trading.
+        fee_bps: Taker fee per leg per fill, in bps.
+        slippage_bps: Slippage per leg per fill, in bps.
+        n_legs: Number of legs (ETH + BTC = 2).
+    """
     entry_z: float = 2.0        # open when |z| >= this
     exit_z: float = 0.5         # close when |z| <= this
     stop_z: float = 4.0         # hard stop: bail if |z| >= this (divergence widening)

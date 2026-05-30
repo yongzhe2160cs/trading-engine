@@ -7,10 +7,29 @@ import numpy as np
 
 
 def ema(series: pd.Series, period: int) -> pd.Series:
+    """Exponential moving average.
+
+    Args:
+        series: Input price (or any) series.
+        period: EMA span in bars.
+
+    Returns:
+        The EMA, aligned to ``series.index`` (no warmup NaNs; ``adjust=False``).
+    """
     return series.ewm(span=period, adjust=False).mean()
 
 
 def rsi(close: pd.Series, period: int = 14) -> pd.Series:
+    """Relative Strength Index (Wilder), computed with EWM-smoothed gains/losses.
+
+    Args:
+        close: Close-price series.
+        period: Averaging period in bars (default 14).
+
+    Returns:
+        RSI in [0, 100], aligned to ``close.index``; the first ``period`` bars
+        are NaN during warmup.
+    """
     delta = close.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
@@ -21,6 +40,20 @@ def rsi(close: pd.Series, period: int = 14) -> pd.Series:
 
 
 def atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> pd.Series:
+    """Average True Range (Wilder) — an absolute-price volatility measure.
+
+    True range is ``max(high-low, |high-prev_close|, |low-prev_close|)``,
+    EWM-smoothed over ``period`` bars.
+
+    Args:
+        high: High-price series.
+        low: Low-price series.
+        close: Close-price series (used for the prior close in true range).
+        period: Smoothing period in bars (default 14).
+
+    Returns:
+        ATR in price units, aligned to the input index.
+    """
     prev_close = close.shift(1)
     tr = pd.concat(
         [high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1

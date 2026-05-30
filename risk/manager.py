@@ -21,6 +21,20 @@ log = get_logger("risk")
 
 @dataclass
 class Position:
+    """An open position tracked by the risk manager and persisted across restarts.
+
+    Attributes:
+        symbol: Trading symbol.
+        side: ``"long"`` or ``"short"``.
+        entry: Entry fill price.
+        sl: Current stop-loss level (may be trailed past entry).
+        tp: Take-profit level.
+        size: Position size in base currency.
+        entry_time: Timestamp the position was opened.
+        sl_dist: Original stop distance (1R), for heat and trailing math.
+        best_price: Best price seen since entry (max for long, min for short).
+        be_triggered: True once the stop has been moved to breakeven.
+    """
     symbol:       str
     side:         str          # "long" | "short"
     entry:        float
@@ -35,6 +49,16 @@ class Position:
 
 @dataclass
 class RiskManager:
+    """Position sizing and circuit breakers, shared by backtest and live.
+
+    Holds the live equity, peak/daily references, open positions, and streak
+    counters, and enforces the risk limits in ``RiskParams`` (daily-loss, max
+    drawdown, per-symbol daily loss, portfolio heat, and consecutive-loss
+    breakers). Sizing applies a correlation discount and ADX-strength scaling so
+    a stop-out costs ~``risk_per_trade`` of equity. The same instance type is
+    used in both the backtest engine and the live trader so risk logic cannot
+    diverge between them.
+    """
     params:          object = field(default_factory=lambda: R)
     equity:          float  = 10_000.0   # updated externally
     _peak_equity:    float  = field(init=False)
@@ -56,6 +80,15 @@ class RiskManager:
     # ------------------------------------------------------------------
 
     def update_equity(self, new_equity: float) -> None:
+        """Update tracked equity and roll daily/peak references.
+
+        On a new calendar day, resets the daily-start reference and clears
+        per-symbol daily P&L (so the daily-loss breakers measure today only).
+        Always updates the running peak used for the drawdown breaker.
+
+        Args:
+            new_equity: The latest account equity.
+        """
         today = date.today()
         if self._day != today:
             self._daily_start = new_equity
@@ -176,9 +209,11 @@ class RiskManager:
         return True
 
     def register_position(self, pos: Position) -> None:
+        """Track a newly opened position under its symbol."""
         self.open_positions[pos.symbol] = pos
 
     def close_position(self, symbol: str) -> Position | None:
+        """Remove and return the open position for ``symbol`` (None if absent)."""
         return self.open_positions.pop(symbol, None)
 
     def resume(self) -> None:
@@ -204,8 +239,10 @@ class RiskManager:
 
     @property
     def drawdown(self) -> float:
+        """Current drawdown from peak equity, as a positive fraction."""
         return (self._peak_equity - self.equity) / self._peak_equity
 
     @property
     def daily_pnl_pct(self) -> float:
+        """Today's P&L as a fraction of the day-start equity (signed)."""
         return (self.equity - self._daily_start) / self._daily_start
