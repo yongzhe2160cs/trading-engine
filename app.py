@@ -19,11 +19,16 @@ from backtest.engine import run_backtest, BacktestResult, Trade
 from backtest.optimizer import grid_search
 from risk.manager import RiskManager, Position
 from execution.broker import Broker
+# TSMOM — the validated survivor (see results/TSMOM_*_FINDINGS.md)
+from strategy.tsmom import TsmomParams, latest_target_positions
+from data.csv_loader import load_multiple_csv
+import analysis.tsmom_gate as tsmom_gate
 
 app = FastAPI(title="Antigravity Unified Algorithmic Trading Engine")
 
-# Mount static folder for visual interface
-static_path = "/Users/yzmini/Documents/agy/trading/static"
+# Mount static folder for visual interface (repo-relative, not a hardcoded path)
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+static_path = os.path.join(PROJECT_ROOT, "static")
 os.makedirs(static_path, exist_ok=True)
 app.mount("/static", StaticFiles(directory=static_path), name="static")
 
@@ -746,8 +751,8 @@ def api_save_settings(req: SettingsSaveRequest):
         os.environ["BYBIT_API_KEY"] = req.api_key
         os.environ["BYBIT_API_SECRET"] = req.api_secret
         
-        # Write to .env file for persistence
-        env_path = "/Users/yzmini/Documents/agy/trading/.env"
+        # Write to .env file for persistence (repo-relative)
+        env_path = os.path.join(PROJECT_ROOT, ".env")
         with open(env_path, "w") as f:
             f.write(f"BYBIT_API_KEY={req.api_key}\n")
             f.write(f"BYBIT_API_SECRET={req.api_secret}\n")
@@ -760,6 +765,75 @@ def api_save_settings(req: SettingsSaveRequest):
         return {"status": "SUCCESS", "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+# ── TSMOM strategy (the validated survivor) ────────────────────────────────────
+# The EMA-cross strategy above has ~zero real edge (edge_gate FAILS). TSMOM at
+# lb=720, daily rebalance, on BTC/ETH/SOL is the one signal that clears the
+# project's significance bars. These endpoints expose its live decision and its
+# programmatic deploy gate, reading the cached real OHLCV (deterministic).
+
+TSMOM_MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
+TSMOM_CACHE = os.path.join(PROJECT_ROOT, "data", "cache")
+TSMOM_LABEL = {"BTC_USDT_USDT": "BTC/USDT", "ETH_USDT_USDT": "ETH/USDT",
+               "SOL_USDT_USDT": "SOL/USDT"}
+
+
+@app.get("/api/tsmom/signal")
+def tsmom_signal(equity: float = 10000.0, lookback: int = 720, rebalance: int = 24):
+    """Today's TSMOM target positions for the deployable 3-major book (target
+    only — does not place orders). Equal-capital split across the majors."""
+    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
+    if not data:
+        raise HTTPException(status_code=404, detail=(
+            f"No cached OHLCV in {TSMOM_CACHE}. Run "
+            "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
+            "--start 2021-01-01` first."))
+    params = TsmomParams(lookback=lookback, vol_window=336, target_vol=0.20,
+                         max_leverage=1.0, rebalance=rebalance)
+    targets = latest_target_positions(data, params)
+    cap = equity / max(len(targets), 1)
+    legs = []
+    for sym, t in targets.items():
+        pos = t["position"]
+        legs.append({
+            "symbol": TSMOM_LABEL.get(sym, sym),
+            "asof": str(t["asof"]),
+            "direction": round(t["direction"], 3),
+            "weight": round(t["weight"], 3),
+            "target": round(pos, 3),
+            "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
+            "notional": round(cap * pos, 2),
+        })
+    return {
+        "config": {"lookback": lookback, "vol_window": 336, "target_vol": 0.20,
+                   "max_leverage": 1.0, "rebalance": rebalance},
+        "equity": equity, "capital_per_leg": round(cap, 2), "legs": legs,
+    }
+
+
+@app.get("/api/tsmom/gate")
+def tsmom_deploy_gate(folds: int = 12, funding_bps: float = 1.0, n_boot: int = 1000):
+    """Programmatic deploy go/no-go for the TSMOM book: PASS iff the 3-major book
+    is return-level significant AND SOL clears the fold |t|>=2 bar, net of
+    conservative funding. (n_boot kept modest so the request stays responsive.)"""
+    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
+    if "SOL_USDT_USDT" not in data or len(data) < 2:
+        raise HTTPException(status_code=404,
+                            detail="Need the 3 majors (incl. SOL) in data/cache.")
+    r = tsmom_gate.deploy_gate(data, tsmom_gate.DEPLOY, funding_bps=funding_bps,
+                               folds=folds, n_boot=n_boot)
+    b, s = r["book_return_level"], r["sol_fold"]
+    return {
+        "passed": r["passed"],
+        "book_return_level": {
+            "sharpe": b["sharpe_ann"], "hac_p": b["nw_p"],
+            "ci_low": b["boot_ci_low"], "ci_high": b["boot_ci_high"],
+            "passes": b["passes"],
+        },
+        "sol_fold": {"t": s.get("t"), "verdict": s.get("verdict"),
+                     "n_folds": s.get("n_folds")},
+    }
+
 
 if __name__ == "__main__":
     import uvicorn

@@ -1,0 +1,88 @@
+"""
+API tests for the TSMOM dashboard endpoints (app.py).
+
+These hit the FastAPI app via TestClient. They depend on the cached real OHLCV
+(`data/cache/*_1h.csv`, gitignored, reproducible via data/download_binance.py),
+so they SKIP cleanly when the cache is absent (e.g. fresh CI checkout) rather
+than failing. fastapi/httpx are optional deps; the whole module skips if missing.
+"""
+import os
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient  # noqa: E402
+
+import app as appmod  # noqa: E402
+
+CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "data", "cache")
+HAVE_CACHE = all(
+    os.path.exists(os.path.join(CACHE, f"{s}_1h.csv"))
+    for s in ("BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT")
+)
+needs_cache = pytest.mark.skipif(not HAVE_CACHE,
+                                 reason="real OHLCV cache not present")
+
+client = TestClient(appmod.app)
+
+
+def test_paths_are_repo_relative_not_hardcoded():
+    # Regression: the merged app.py hardcoded /Users/.../agy/trading paths.
+    assert appmod.PROJECT_ROOT.endswith("trader")
+    assert appmod.static_path.startswith(appmod.PROJECT_ROOT)
+    assert "agy/trading" not in appmod.static_path
+
+
+def test_symbols_endpoint_still_works():
+    r = client.get("/api/symbols")
+    assert r.status_code == 200
+    assert "BTC/USDT" in r.json()["symbols"]
+
+
+@needs_cache
+def test_tsmom_signal_returns_three_legs():
+    r = client.get("/api/tsmom/signal?equity=10000")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["config"]["lookback"] == 720
+    assert body["config"]["rebalance"] == 24
+    assert body["capital_per_leg"] == pytest.approx(10000 / 3, rel=1e-3)
+    assert len(body["legs"]) == 3
+    for leg in body["legs"]:
+        assert leg["side"] in ("LONG", "SHORT", "FLAT")
+        assert abs(leg["target"]) <= 1.0 + 1e-9  # lev cap 1.0
+        # notional sign matches the side
+        if leg["side"] == "LONG":
+            assert leg["notional"] > 0
+        elif leg["side"] == "SHORT":
+            assert leg["notional"] < 0
+
+
+@needs_cache
+def test_tsmom_signal_equity_scales_notional():
+    a = client.get("/api/tsmom/signal?equity=10000").json()
+    b = client.get("/api/tsmom/signal?equity=20000").json()
+    # Same targets, double equity → double notional per leg.
+    for la, lb in zip(a["legs"], b["legs"]):
+        assert lb["notional"] == pytest.approx(2 * la["notional"], rel=1e-6)
+
+
+@needs_cache
+def test_tsmom_gate_passes_on_real_data():
+    r = client.get("/api/tsmom/gate?n_boot=500")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["passed"] is True
+    assert body["book_return_level"]["passes"] is True
+    assert body["book_return_level"]["hac_p"] < 0.05
+    assert body["sol_fold"]["verdict"] == "PASS"
+
+
+def test_tsmom_signal_404_when_cache_missing(tmp_path, monkeypatch):
+    # Point the endpoint at an empty dir → graceful 404, not a 500.
+    monkeypatch.setattr(appmod, "TSMOM_CACHE", str(tmp_path))
+    r = client.get("/api/tsmom/signal")
+    assert r.status_code == 404
+    assert "download_binance" in r.json()["detail"]
