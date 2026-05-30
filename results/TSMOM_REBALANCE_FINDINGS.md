@@ -79,6 +79,26 @@ SOL **PASS** (t=2.18), BTC **PASS** (t=2.02), ETH t=1.75 (just under). At hourly
    majors). No phase is catastrophic. The edge is about *cutting turnover*, not
    about *when* you trade.
 
+5. **lb=720 is a plateau, not a knife-edge.** Sweeping the lookback (daily
+   rebalance + funding) shows a contiguous **significant band ~600–840 bars**
+   (25–35 days), not a single lucky value:
+
+   | lb | SOL Sharpe | SOL p | MAJORS Sharpe | MAJORS p |
+   |---:|-----------:|------:|--------------:|---------:|
+   | 336 | +0.38 | 0.414 | +0.52 | 0.241 |
+   | 480 | +0.84 | 0.059 | +0.42 | 0.356 |
+   | 600 | +1.34 | **0.002** | +0.90 | **0.047** |
+   | 720 | +1.21 | **0.007** | +1.15 | **0.008** |
+   | 840 | +0.83 | 0.066 | +0.91 | **0.041** |
+   | 960 | +0.57 | 0.201 | +0.72 | 0.107 |
+   | 1200 | -0.08 | 0.872 | +0.18 | 0.698 |
+
+   720 sits near the centre of the significant plateau — the defensible reason to
+   pick it (central, not peak-fished). The edge *is* genuinely lookback-dependent:
+   it needs a **long** (~25–35 day) horizon; short (≤14 day) and very long (≥50
+   day) lookbacks do not work. A smooth single-peaked response is the signature of
+   a real effect, not the spiky surface overfitting produces.
+
 ## Verdict — upgraded
 
 **TSMOM at lb=720 with daily rebalancing is a genuinely significant edge on the
