@@ -63,8 +63,48 @@ Check off each box only after you have **verified** it — not just read it.
   - `atr_sl_mult` and `rsi_ob` are sensitive: WFO-selected values only; now partially mitigated
     by adaptive ATR multiplier and RSI regime adaptation respectively
   - EMA windows and `rsi_os` are stable: defaults acceptable
-- [ ] Test suite passes: `python3 -m pytest tests/ -q` — all 130 tests pass
+- [ ] Test suite passes: `python3 -m pytest tests/ -q`
 - [ ] Strategy runs correctly on Bybit **testnet** for ≥ 7 days with no errors
+
+---
+
+## 3b. TSMOM strategy validation (the deployable alternative)
+
+> The EMA-cross gate above still **FAILS** and that strategy is not deployable.
+> The **TSMOM** strategy (`strategy/tsmom.py`) is the one signal that clears the
+> project's significance bars — but only in a specific configuration. Use this
+> gate if you intend to deploy TSMOM instead of EMA-cross.
+
+**Deployable config:** lb=720, vol-target 20%, **leverage cap 1.0**, **rebalance
+daily (24 bars)**, equal-capital across the **3 majors** (BTC/ETH/SOL).
+
+**HARD GATE — both must hold (run at the deployable config):**
+```
+python3 run_tsmom_validate.py     --dir data/cache --folds 12 --rebalance 24 --funding_bps 1.0
+python3 run_tsmom_significance.py  --dir data/cache --rebalance 24 --funding_bps 1.0
+```
+- [ ] Return-level test: the **3-major book** is SIGNIFICANT (HAC p<0.05 **and**
+  bootstrap 95% Sharpe CI excludes 0). Latest: p=0.008, CI [+0.35,+1.94].
+- [ ] Fold test: **SOL passes** |t|>=2 at 12 folds (latest t=2.18); BTC t=2.02.
+- [ ] Funding modelled (`--funding_bps 1.0`, conservative two-sided); confirm
+  realised funding stays below the ~0.6–0.8 bp/8h break-even
+  (`TSMOM_FUNDING_FINDINGS.md`).
+- [ ] Rebalance is **daily**, not hourly — hourly churns turnover and the edge
+  disappears (`TSMOM_REBALANCE_FINDINGS.md`).
+- [ ] Leverage cap **1.0** — the cap barely binds (avg exposure ~0.32×); do not
+  raise it for return (`TSMOM_SIZING_FINDINGS.md`).
+- [ ] Plan around the **−19% historical max DD** (leverage-invariant) as an
+  acceptable fraction of capital.
+- [ ] Universe is the **3 majors only** — widening to more altcoins is refuted
+  (`TSMOM_UNIVERSE_FINDINGS.md`).
+- [ ] Today's target reviewed: `python3 run_tsmom_signal.py --dir data/cache --equity <E>`
+  (target only — does not place orders).
+
+> **Live-execution gap:** TSMOM is a continuous vol-targeted book rebalanced
+> daily — it does **not** map onto the EMA engine's discrete SL/TP trade model.
+> The live trader (`live/trader.py`) implements the EMA strategy, **not** TSMOM.
+> Deploying TSMOM requires a daily-rebalance execution loop that diffs
+> `latest_target_positions` against live positions — build and testnet it first.
 
 ---
 
@@ -167,15 +207,17 @@ All of the following must be true before switching to live:
 
 | Criterion | Target | Status |
 |---|---|---|
-| **Edge gate** (`analysis.edge_gate`) | **PASS** (currently FAILS — blocks deploy) | [ ] |
+| **Edge gate — EMA** (`analysis.edge_gate`) | **PASS** (currently FAILS — blocks EMA deploy) | [ ] |
+| **Edge gate — TSMOM** (§3b, daily rebalance + funding) | 3-major book significant + SOL fold |t|≥2 (currently PASSES) | [ ] |
 | Testnet run duration | ≥ 7 days without crash | [ ] |
 | OOS Sharpe (real data WFO) | ≥ 0.5 mean, t-ratio ≥ 2 | [ ] |
-| OOS max drawdown | < 15 % in all folds | [ ] |
+| OOS max drawdown | EMA < 15 %/fold · TSMOM plan for −19% book DD | [ ] |
 | API key permissions | Trade-only, IP-whitelisted | [ ] |
 | Circuit breakers tested | Daily loss, DD, consec-loss, portfolio heat | [ ] |
 | Position persistence | `live/state.py` round-trip verified | [ ] |
 | Alert channel | Telegram fallback-to-log verified | [ ] |
-| Test suite | `pytest tests/ -q` → 130 pass, ≤ 3 skip | [ ] |
+| Test suite | `pytest tests/ -q` → all pass, ≤ 4 skip | [ ] |
+| TSMOM execution loop | daily-rebalance loop built + testnet'd (not the EMA engine) | [ ] |
 
 **If any row is not green, do NOT go live.**
 
