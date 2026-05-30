@@ -59,6 +59,12 @@ class LiveTrader:
         # Restore position state from previous run
         saved = load_snapshot()
         self.risk.restore_snapshot(saved.get("risk", {}))
+        if saved.get("load_error"):
+            self.risk._halted = True
+            notify("Live state snapshot could not be loaded. Trading halted; reconcile "
+                   "exchange positions and repair or remove the snapshot manually.",
+                   level="critical")
+            log.error(f"Live state snapshot load failed; trading halted: {saved['load_error']}")
         if broker_equity > 0:
             self.risk.update_equity(broker_equity)
         self.pending_entries = saved.get("pending_entries", {})

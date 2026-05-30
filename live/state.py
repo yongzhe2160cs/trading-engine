@@ -26,6 +26,13 @@ log = get_logger("state")
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "live_state.json")))
 
 
+def _empty_snapshot(load_error: str | None = None) -> dict:
+    snapshot = {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+    if load_error is not None:
+        snapshot["load_error"] = load_error
+    return snapshot
+
+
 def save_state(risk: "RiskManager", pending_entries: dict | None = None,
                pending_closes: dict | None = None) -> bool:
     """Serialise positions, pending orders, and durable risk controls to JSON."""
@@ -78,7 +85,7 @@ def load_snapshot(path: Path | None = None) -> dict:
     p = path or STATE_FILE
     if not p.exists():
         log.info("No state file found — starting fresh")
-        return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+        return _empty_snapshot()
 
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
@@ -103,8 +110,8 @@ def load_snapshot(path: Path | None = None) -> dict:
             "pending_closes": raw.get("pending_closes", {}),
         }
     except Exception as e:
-        log.error(f"load_state failed: {e} — starting fresh")
-        return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+        log.error(f"load_state failed: {e} — returning flagged empty snapshot")
+        return _empty_snapshot(str(e))
 
 
 def load_state(path: Path | None = None) -> dict[str, "Position"]:

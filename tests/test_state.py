@@ -168,8 +168,9 @@ class TestSaveLoadRoundTrip:
     def test_load_gracefully_handles_corrupt_file(self, tmp_path):
         path = tmp_path / "state.json"
         path.write_text("this is not valid json {{{", encoding="utf-8")
-        result = load_state(path)
-        assert result == {}
+        snapshot = load_snapshot(path)
+        assert snapshot["positions"] == {}
+        assert snapshot["load_error"]
 
     def test_risk_controls_round_trip(self, tmp_path):
         rm = _make_rm_with_positions()
