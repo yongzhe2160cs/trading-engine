@@ -8,6 +8,7 @@ without ccxt installed — e.g. for offline backtests that use data.csv_loader.
 from __future__ import annotations
 import re
 import time
+import numpy as np
 import pandas as pd
 from pathlib import Path
 from datetime import datetime, timezone
@@ -25,22 +26,42 @@ def _timeframe_delta(timeframe: str) -> pd.Timedelta:
     if not match:
         raise ValueError(f"Unsupported timeframe: {timeframe}")
     value, unit = match.groups()
+    if int(value) <= 0:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
     return pd.Timedelta(int(value), unit={"m": "minutes", "h": "hours",
                                           "d": "days", "w": "weeks"}[unit])
 
 
+def _validate_ohlcv(df: pd.DataFrame, source: str) -> pd.DataFrame:
+    """Reject malformed cache or exchange candles before strategy code sees them."""
+    required = ["open", "high", "low", "close", "volume"]
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise ValueError(f"{source} missing OHLCV column(s): {missing}")
+    if not isinstance(df.index, pd.DatetimeIndex) or df.index.isna().any():
+        raise ValueError(f"{source} contains invalid timestamps")
+    values = df[required].apply(pd.to_numeric, errors="coerce")
+    prices = values[["open", "high", "low", "close"]]
+    invalid = (
+        ~np.isfinite(values).all(axis=1)
+        | (prices <= 0).any(axis=1)
+        | (values["volume"] < 0)
+        | (values["high"] < prices[["open", "low", "close"]].max(axis=1))
+        | (values["low"] > prices[["open", "high", "close"]].min(axis=1))
+    )
+    if invalid.any():
+        raise ValueError(f"{source} contains {int(invalid.sum())} invalid OHLCV row(s)")
+    return values
+
+
 def _drop_incomplete_last(df: pd.DataFrame, timeframe: str,
                           now: pd.Timestamp | None = None) -> pd.DataFrame:
-    """Remove only a candle whose close time is still in the future."""
+    """Remove candles whose close time is still in the future."""
     if df.empty:
         return df
     now = now if now is not None else pd.Timestamp.now(tz="UTC")
-    last_open = df.index[-1]
-    if last_open.tzinfo is None:
-        last_open = last_open.tz_localize("UTC")
-    if last_open + _timeframe_delta(timeframe) > now:
-        return df.iloc[:-1]
-    return df
+    index = df.index.tz_localize("UTC") if df.index.tz is None else df.index.tz_convert("UTC")
+    return df.loc[index + _timeframe_delta(timeframe) <= now]
 
 
 def _cache_file(exchange_id: str, symbol: str, timeframe: str, market_type: str) -> Path:
@@ -73,6 +94,11 @@ def fetch_ohlcv(
     Returns DataFrame with columns: [open, high, low, close, volume].
     Uses parquet cache and only fetches new candles.
     """
+    _timeframe_delta(timeframe)
+    if not isinstance(since_days, int) or since_days <= 0:
+        raise ValueError("since_days must be a positive integer")
+    if not isinstance(max_retries, int) or max_retries <= 0:
+        raise ValueError("max_retries must be a positive integer")
     exchange = exchange or _make_exchange()
     market_type = "linear" if exchange.id == "bybit" else "spot"
     cache_file = _cache_file(exchange.id, symbol, timeframe, market_type)
@@ -86,6 +112,10 @@ def fetch_ohlcv(
     existing = pd.DataFrame()
     if cache_file.exists():
         existing = pd.read_parquet(cache_file)
+        if not existing.empty:
+            existing = _validate_ohlcv(existing, f"cache {cache_file}").sort_index()
+            existing = existing[~existing.index.duplicated(keep="last")]
+            existing = _drop_incomplete_last(existing, timeframe)
         if not existing.empty:
             last_ts = int(existing.index[-1].timestamp() * 1000)
             since_ms = last_ts + 1  # fetch only new candles
@@ -143,6 +173,7 @@ def fetch_ohlcv(
     df = _drop_incomplete_last(df, timeframe)
     if df.empty:
         raise ValueError(f"No completed candles returned for {symbol} {timeframe}")
+    df = _validate_ohlcv(df, f"fetch {symbol} {timeframe}")
 
     df.to_parquet(cache_file)
     log.info(f"Fetched {symbol} {timeframe}: {len(df)} candles ({df.index[0]} → {df.index[-1]})")
