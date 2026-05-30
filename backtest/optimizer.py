@@ -76,6 +76,13 @@ OBJECTIVES = {
 _sharpe = sharpe_daily_obj   # name kept for backward compatibility
 
 
+def _results_frame(rows: list[dict], keys: list[str]) -> pd.DataFrame:
+    """Return a sortable result frame even when every candidate was rejected."""
+    return pd.DataFrame(rows, columns=[*keys, "score", "n_trades"]).sort_values(
+        "score", ascending=False
+    )
+
+
 def grid_search(
     df: pd.DataFrame,
     symbol: str,
@@ -102,10 +109,10 @@ def grid_search(
 
     for combo in combos:
         kw = dict(zip(keys, combo))
-        # Guard: ema_fast must be < ema_slow
-        if kw["ema_fast"] >= kw["ema_slow"]:
-            continue
         params = dc_replace(base, **kw)
+        # Guard resolved params so callers can search only a subset of fields.
+        if params.ema_fast >= params.ema_slow:
+            continue
         try:
             result = run_backtest(df, symbol, params=params)
             score  = score_fn(result)
@@ -118,7 +125,7 @@ def grid_search(
             best_score  = score
             best_params = params
 
-    results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
+    results_df = _results_frame(rows, keys)
     log.info(f"Grid search: {len(rows)} combos tested. Best score: {best_score:.2f}")
     return best_params, best_score, results_df
 
@@ -157,7 +164,7 @@ def optimize_trail_params(
             best_score  = score
             best_params = params
 
-    results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
+    results_df = _results_frame(rows, keys)
     log.info(f"Trail grid: {len(rows)} combos. Best score: {best_score:.2f}")
     return best_params, best_score, results_df
 

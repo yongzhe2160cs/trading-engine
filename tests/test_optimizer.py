@@ -85,6 +85,23 @@ class TestGridSearch:
         r = run_backtest(df, "X", params=best_p)
         assert _metric(r, "total_return") == pytest.approx(best_s, abs=1e-6)
 
+    def test_all_invalid_candidates_return_empty_results(self, df):
+        best_p, best_s, results = grid_search(
+            df, "X", base_params=BASE,
+            param_grid={"ema_fast": [60], "ema_slow": [50]},
+        )
+        assert best_p is None
+        assert best_s == -np.inf
+        assert results.empty
+        assert list(results.columns) == ["ema_fast", "ema_slow", "score", "n_trades"]
+
+    def test_partial_grid_uses_base_params_for_ema_guard(self, df):
+        best_p, _, results = grid_search(
+            df, "X", base_params=BASE, param_grid={"atr_sl_mult": [2.0]},
+        )
+        assert best_p is not None
+        assert not results.empty
+
 
 class TestTrailOptimisation:
     def test_returns_trail_params(self, df):
