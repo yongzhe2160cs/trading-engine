@@ -1,0 +1,14 @@
+# ML return-predictor dependencies (strategy/ml_features.py, strategy/ml_model.py,
+# run_ml_signal_compare.py). Kept separate from requirements.txt because LightGBM
+# and scikit-learn have no prebuilt wheels for this repo's Python 3.14 interpreter
+# — install these into a dedicated Python 3.11 venv:
+#
+#   python3.11 -m venv .venv-ml
+#   .venv-ml/bin/pip install --only-binary=:all: -r requirements-ml.txt
+#
+lightgbm>=4.6,<5
+scikit-learn>=1.5,<2
+numpy>=1.26,<2.2
+pandas>=2.0,<2.3
+python-dotenv>=1.0
+pytest>=8.0
