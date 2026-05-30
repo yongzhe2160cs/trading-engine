@@ -54,6 +54,36 @@ def test_normalize_price_uses_exchange_tick_size():
     assert _broker(FakeExchange()).normalize_price("BTC", 123.456) == "123.46"
 
 
+def test_normalize_amount_rejects_non_finite_values():
+    broker = _broker(FakeExchange())
+    assert broker.normalize_amount("BTC", float("inf")) == 0.0
+    assert broker.normalize_amount("BTC", float("nan")) == 0.0
+
+
+def test_normalize_price_rejects_non_finite_values():
+    broker = _broker(FakeExchange())
+    for price in [0, -1, float("inf"), float("nan")]:
+        try:
+            broker.normalize_price("BTC", price)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid price {price} must be rejected")
+
+
+def test_normalize_price_rejects_invalid_exchange_output():
+    class Exchange(FakeExchange):
+        def price_to_precision(self, symbol, price):
+            return "inf"
+
+    try:
+        _broker(Exchange()).normalize_price("BTC", 123.0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid exchange precision output must be rejected")
+
+
 def test_make_exchange_reads_current_settings(monkeypatch):
     created = []
 

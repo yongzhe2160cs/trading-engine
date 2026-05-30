@@ -9,6 +9,7 @@ in environments where ccxt is not installed.
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
+import math
 import config.settings as settings
 from utils.logger import get_logger
 
@@ -54,14 +55,24 @@ class Broker:
 
     def normalize_amount(self, symbol: str, size: float) -> float:
         """Round an order amount with exchange metadata and reject dust orders."""
+        if not math.isfinite(size) or size <= 0:
+            return 0.0
         amount = float(self.ex.amount_to_precision(symbol, size))
         market = self.ex.market(symbol)
         min_amount = float(((market.get("limits") or {}).get("amount") or {}).get("min") or 0)
+        if not math.isfinite(amount) or not math.isfinite(min_amount) or min_amount < 0:
+            return 0.0
         return amount if amount > 0 and amount >= min_amount else 0.0
 
     def normalize_price(self, symbol: str, price: float) -> str:
         """Format an order price using exchange tick-size metadata."""
-        return str(self.ex.price_to_precision(symbol, price))
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError(f"Invalid price {price} for {symbol}")
+        formatted = str(self.ex.price_to_precision(symbol, price))
+        normalized = float(formatted)
+        if not math.isfinite(normalized) or normalized <= 0:
+            raise ValueError(f"Exchange returned invalid price {formatted} for {symbol}")
+        return formatted
 
     # ------------------------------------------------------------------
 
