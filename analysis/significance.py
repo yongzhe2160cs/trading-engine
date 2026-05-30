@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""
+Return-level significance tests for a strategy's realised return series.
+
+`analysis.edge_gate` judges edge by the across-fold Sharpe t-ratio (n = #folds,
+typically 6–12). That is a deliberately conservative *robustness* check, but it
+throws away almost all the data and has very low statistical power — a strategy
+can have a genuinely significant return series yet fail the 12-number fold test
+purely on fold-to-fold Sharpe variance (exactly the TSMOM "borderline" case).
+
+This module adds the complementary, higher-power read used throughout the
+momentum literature: test the **return series itself**.
+
+  * Newey-West (HAC) t-stat on the mean return — corrects the standard error for
+    the autocorrelation that overlapping/held positions induce, so it neither
+    over- nor under-states significance the way an IID t-test would.
+  * Annualised Sharpe with the clean identity t_mean = Sharpe_ann * sqrt(years)
+    under IID (the HAC t-stat is the autocorrelation-robust version of it).
+  * A stationary-bootstrap (Politis-Romano 1994) confidence interval on the
+    annualised Sharpe — distribution-free, and it resamples *blocks* so the
+    serial dependence is preserved, unlike a naive IID bootstrap.
+
+Pure stdlib + numpy (no scipy), mirroring edge_gate's dependency-light style.
+The normal tail uses math.erfc.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+
+def _clean(returns) -> np.ndarray:
+    a = np.asarray(returns, dtype=float)
+    return a[np.isfinite(a)]
+
+
+def nw_auto_lags(n: int) -> int:
+    """Newey-West (1994) automatic bandwidth: floor(4 (n/100)^(2/9))."""
+    if n < 2:
+        return 0
+    return int(math.floor(4.0 * (n / 100.0) ** (2.0 / 9.0)))
+
+
+def newey_west_se_mean(returns, lags: int | None = None) -> float:
+    """Heteroskedasticity- and autocorrelation-consistent (Bartlett-kernel)
+    standard error of the *sample mean* of a return series."""
+    x = _clean(returns)
+    n = len(x)
+    if n < 2:
+        return float("nan")
+    if lags is None:
+        lags = nw_auto_lags(n)
+    e = x - x.mean()
+    s = float(e @ e) / n  # gamma_0
+    for l in range(1, min(lags, n - 1) + 1):
+        w = 1.0 - l / (lags + 1.0)  # Bartlett weight
+        s += 2.0 * w * (float(e[l:] @ e[:-l]) / n)
+    s = max(s, 0.0)  # Bartlett kernel is PSD; guard floating-point only
+    return math.sqrt(s / n)
+
+
+def mean_tstat(returns, lags: int | None = None) -> float:
+    """Newey-West t-statistic for H0: mean return = 0."""
+    x = _clean(returns)
+    se = newey_west_se_mean(x, lags)
+    if not math.isfinite(se) or se == 0.0:
+        return 0.0
+    return float(x.mean() / se)
+
+
+def normal_two_sided_p(t: float) -> float:
+    """Two-sided p-value of a t-stat under the normal approximation."""
+    return math.erfc(abs(t) / math.sqrt(2.0))
+
+
+def annualised_sharpe(returns, periods_per_year: float) -> float:
+    """Annualised Sharpe of a per-period return series (zero risk-free)."""
+    x = _clean(returns)
+    if len(x) < 2:
+        return 0.0
+    sd = x.std(ddof=0)
+    if sd == 0.0:
+        return 0.0
+    return float(x.mean() / sd * math.sqrt(periods_per_year))
+
+
+def stationary_bootstrap_indices(n: int, avg_block: float, rng) -> np.ndarray:
+    """Politis-Romano stationary-bootstrap resample indices for a length-n
+    series. Geometric block lengths (mean `avg_block`) with wrap-around starts
+    preserve serial dependence. Returns exactly n indices."""
+    if n == 0:
+        return np.empty(0, dtype=int)
+    p = 1.0 / max(avg_block, 1.0)
+    blocks, total = [], 0
+    while total < n:
+        start = int(rng.integers(0, n))
+        length = int(rng.geometric(p)) if p < 1.0 else 1
+        blocks.append((start + np.arange(length)) % n)
+        total += length
+    return np.concatenate(blocks)[:n]
+
+
+def bootstrap_sharpe_ci(returns, periods_per_year: float, n_boot: int = 2000,
+                        avg_block: float | None = None, alpha: float = 0.05,
+                        seed: int = 0) -> dict:
+    """Stationary-bootstrap CI for the annualised Sharpe and the bootstrap
+    probability that the true Sharpe is <= 0."""
+    x = _clean(returns)
+    n = len(x)
+    if n < 3:
+        return {"sharpe": annualised_sharpe(x, periods_per_year),
+                "ci_low": float("nan"), "ci_high": float("nan"),
+                "p_sharpe_le_0": float("nan"), "n_boot": 0, "avg_block": 0}
+    if avg_block is None:
+        avg_block = max(2.0, float(round(n ** (1.0 / 3.0))))  # ~ T^(1/3) rule
+    rng = np.random.default_rng(seed)
+    sr = np.empty(n_boot)
+    for b in range(n_boot):
+        idx = stationary_bootstrap_indices(n, avg_block, rng)
+        sr[b] = annualised_sharpe(x[idx], periods_per_year)
+    lo, hi = np.quantile(sr, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return {"sharpe": annualised_sharpe(x, periods_per_year),
+            "ci_low": float(lo), "ci_high": float(hi),
+            "p_sharpe_le_0": float((sr <= 0.0).mean()),
+            "n_boot": n_boot, "avg_block": float(avg_block)}
+
+
+def significance_report(returns, periods_per_year: float, label: str = "",
+                        n_boot: int = 2000, seed: int = 0) -> dict:
+    """One-shot return-level significance summary combining the HAC mean t-stat,
+    the annualised Sharpe, and the stationary-bootstrap Sharpe CI."""
+    x = _clean(returns)
+    t = mean_tstat(x)
+    boot = bootstrap_sharpe_ci(x, periods_per_year, n_boot=n_boot, seed=seed)
+    n = len(x)
+    years = n / periods_per_year if periods_per_year else float("nan")
+    return {
+        "label": label,
+        "n_obs": n,
+        "years": round(years, 2) if math.isfinite(years) else None,
+        "mean_per_period": float(x.mean()) if n else 0.0,
+        "sharpe_ann": round(boot["sharpe"], 3),
+        "nw_lags": nw_auto_lags(n),
+        "nw_t": round(t, 3),
+        "nw_p": round(normal_two_sided_p(t), 4),
+        "boot_ci_low": round(boot["ci_low"], 3),
+        "boot_ci_high": round(boot["ci_high"], 3),
+        "boot_p_sharpe_le_0": round(boot["p_sharpe_le_0"], 4),
+        "significant_5pct": (normal_two_sided_p(t) < 0.05) and (boot["ci_low"] > 0),
+    }
+
+
+def format_report(rep: dict) -> str:
+    sig = "SIGNIFICANT" if rep["significant_5pct"] else "not significant"
+    return (
+        f"{rep['label']:<22} n={rep['n_obs']:>5} ({rep['years']}y)  "
+        f"Sharpe={rep['sharpe_ann']:+.2f}  "
+        f"NW t={rep['nw_t']:+.2f} (p={rep['nw_p']:.3f}, {rep['nw_lags']} lags)  "
+        f"boot 95% CI=[{rep['boot_ci_low']:+.2f},{rep['boot_ci_high']:+.2f}]  "
+        f"P(SR<=0)={rep['boot_p_sharpe_le_0']:.3f}  -> {sig}"
+    )
