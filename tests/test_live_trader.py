@@ -40,6 +40,11 @@ class MockBroker:
         self.sl_updates.append((sym, sl)); return True
 
 
+class UnknownPositionBroker(MockBroker):
+    def get_position(self, sym):
+        raise RuntimeError("temporary exchange outage")
+
+
 def _find_long_signal_slice(seed=44, days=200):
     """Return (raw_slice, signal_ts) such that the slice's last CLOSED bar
     (iloc[-2] after re-indicatoring) carries a long entry signal."""
@@ -127,6 +132,27 @@ class TestLiveCloseRecordsResult:
         assert "BTC/USDT:USDT" not in trader.risk.open_positions
         # per-symbol daily PnL recorded (negative)
         assert trader.risk._symbol_daily_pnl["BTC/USDT:USDT"] < 0
+
+    def test_unknown_exchange_state_preserves_position(self, trader, monkeypatch):
+        from risk.manager import Position
+        raw = make_gbm_series(days=60, seed=7)
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw)
+        trader.risk.open_positions["BTC/USDT:USDT"] = Position(
+            symbol="BTC/USDT:USDT", side="long", entry=100, sl=90, tp=120,
+            size=1, sl_dist=10, best_price=100,
+        )
+        trader.broker = UnknownPositionBroker()
+        trader._process_symbol("BTC/USDT:USDT")
+        assert "BTC/USDT:USDT" in trader.risk.open_positions
+
+
+class TestPendingEntries:
+    def test_accepted_order_is_pending_until_fill(self, trader, monkeypatch):
+        raw_slice, _ = _find_long_signal_slice()
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw_slice)
+        trader._process_symbol("BTC/USDT:USDT")
+        assert "BTC/USDT:USDT" in trader.pending_entries
+        assert "BTC/USDT:USDT" not in trader.risk.open_positions
 
 
 class TestLiveBlocksOnRisk:

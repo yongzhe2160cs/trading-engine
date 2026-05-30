@@ -186,6 +186,31 @@ class RiskManager:
         self._halted = False
         log.info("Risk manager: trading resumed")
 
+    def snapshot(self) -> dict:
+        """Return durable circuit-breaker state for crash-safe persistence."""
+        return {
+            "equity": self.equity,
+            "peak_equity": self._peak_equity,
+            "daily_start": self._daily_start,
+            "day": self._day.isoformat() if self._day else None,
+            "halted": self._halted,
+            "symbol_daily_pnl": dict(self._symbol_daily_pnl),
+            "consec_losses": self._consec_losses,
+        }
+
+    def restore_snapshot(self, snapshot: dict) -> None:
+        """Restore persisted circuit-breaker state without discarding defaults."""
+        if not snapshot:
+            return
+        self.equity = float(snapshot.get("equity", self.equity))
+        self._peak_equity = float(snapshot.get("peak_equity", self._peak_equity))
+        self._daily_start = float(snapshot.get("daily_start", self._daily_start))
+        saved_day = snapshot.get("day")
+        self._day = date.fromisoformat(saved_day) if saved_day else self._day
+        self._halted = bool(snapshot.get("halted", self._halted))
+        self._symbol_daily_pnl = dict(snapshot.get("symbol_daily_pnl", {}))
+        self._consec_losses = int(snapshot.get("consec_losses", 0))
+
     # ------------------------------------------------------------------
     # Convenience properties
     # ------------------------------------------------------------------

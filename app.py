@@ -10,6 +10,7 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timezone
 import time
+import threading
 
 # Load central configuration & dependencies from the cloned Bybit engine
 from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
@@ -19,6 +20,7 @@ from backtest.engine import run_backtest, BacktestResult, Trade
 from backtest.optimizer import grid_search
 from risk.manager import RiskManager, Position
 from execution.broker import Broker
+from live.trader import LiveTrader
 # TSMOM — the validated survivor (see results/TSMOM_*_FINDINGS.md)
 from strategy.tsmom import TsmomParams, latest_target_positions
 from data.csv_loader import load_multiple_csv
@@ -84,8 +86,10 @@ class SettingsSaveRequest(BaseModel):
 
 # ── Live Web Trader Engine (Paper/Testnet Dual Mode) ──────────────────────────
 
-class LiveWebTrader:
+class LegacyLiveWebTrader:
+    """Retired dashboard simulator. Use SharedLiveWebTrader below."""
     def __init__(self, symbol="BTC/USDT", timeframe="1m", initial_capital=10000.0):
+        raise RuntimeError("Legacy dashboard trader is retired; use SharedLiveWebTrader")
         self.raw_symbol = symbol
         self.symbol = format_symbol(symbol)
         self.timeframe = timeframe
@@ -473,8 +477,61 @@ class LiveWebTrader:
             }
         }
 
-# Global live instance
-live_engine: Optional[LiveWebTrader] = None
+class SharedLiveWebTrader:
+    """Dashboard adapter for the tested live engine. Trading logic stays in one place."""
+    def __init__(self, symbol="BTC/USDT", timeframe="1m", initial_capital=10000.0):
+        self.symbol = format_symbol(symbol)
+        self.timeframe = timeframe
+        self.initial_capital = initial_capital
+        self.status = "IDLE"
+        self.trader = LiveTrader(symbols=[self.symbol], timeframe=timeframe, testnet=True)
+        self._thread = None
+
+    def start(self):
+        if self.status == "RUNNING":
+            return
+        self.status = "RUNNING"
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            self.trader.run()
+        finally:
+            self.status = "IDLE"
+
+    async def stop(self):
+        self.trader.request_stop()
+        if self._thread:
+            await asyncio.to_thread(self._thread.join, 5)
+        self.status = "IDLE"
+
+    def get_status(self):
+        equity = self.trader.risk.equity
+        positions = self.trader.risk.open_positions
+        pos = positions.get(self.symbol)
+        position = None if pos is None else {
+            "type": pos.side, "entry_price": pos.entry, "size": pos.size,
+            "stop_loss": pos.sl, "take_profit": pos.tp,
+            "entry_time": str(pos.entry_time),
+        }
+        return {
+            "symbol": self.symbol, "timeframe": self.timeframe, "status": self.status,
+            "metrics": {
+                "initial_capital": self.initial_capital, "current_equity": equity,
+                "net_profit_usd": equity - self.initial_capital,
+                "net_profit_pc": (equity / self.initial_capital - 1) * 100,
+                "total_trades": 0, "win_rate_pc": 0.0, "cash": equity,
+                "current_price": 0.0,
+            },
+            "position": position, "pending_entries": self.trader.pending_entries,
+            "trades": [], "logs": [], "charts": {"equity": [], "price": []},
+        }
+
+
+# Global live instance. The legacy dashboard simulator above is retained only
+# for compatibility with old imports; endpoints use the shared live service.
+live_engine: Optional[SharedLiveWebTrader] = None
 
 # ── API Endpoint Routing ──────────────────────────────────────────────────────
 
@@ -695,7 +752,7 @@ def api_start_forward(req: ForwardStartRequest):
         raise HTTPException(status_code=400, detail="Forward trader is already active.")
         
     try:
-        live_engine = LiveWebTrader(
+        live_engine = SharedLiveWebTrader(
             symbol=req.symbol,
             timeframe=req.timeframe,
             initial_capital=req.initial_capital

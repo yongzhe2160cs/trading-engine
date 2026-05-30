@@ -104,12 +104,12 @@ python3 run_tsmom_significance.py  --dir data/cache --rebalance 24 --funding_bps
   (`TSMOM_UNIVERSE_FINDINGS.md`).
 - [ ] Today's target reviewed: `python3 run_tsmom_signal.py --dir data/cache --equity <E>`
   (target only — does not place orders).
+- [ ] TSMOM rebalance dry-run reviewed: `python3 run_tsmom_live.py`
+- [ ] TSMOM testnet rebalance verified: `python3 run_tsmom_live.py --execute`
 
-> **Live-execution gap:** TSMOM is a continuous vol-targeted book rebalanced
-> daily — it does **not** map onto the EMA engine's discrete SL/TP trade model.
-> The live trader (`live/trader.py`) implements the EMA strategy, **not** TSMOM.
-> Deploying TSMOM requires a daily-rebalance execution loop that diffs
-> `latest_target_positions` against live positions — build and testnet it first.
+> TSMOM uses its own continuous daily-rebalance executor (`run_tsmom_live.py`);
+> it does not route through the EMA engine's discrete SL/TP model. Mainnet
+> execution requires `--mainnet --confirm-live YES`.
 
 ---
 
@@ -124,6 +124,10 @@ python3 run_tsmom_significance.py  --dir data/cache --rebalance 24 --funding_bps
   - `live/state.py` saves state atomically after every open/close/SL update
   - On restart: `LiveTrader.__init__` calls `load_state()` and restores entry/SL/trail fields
   - Verify: kill the bot mid-position, restart, confirm position is correctly restored
+- [ ] Pending limit-order recovery tested: restart with an unfilled entry, confirm
+  no duplicate order is submitted and the order is cancelled after its TTL
+- [ ] Exchange outage tested: position-query errors preserve local state and do
+  not mark a live position closed
 
 ---
 
@@ -222,7 +226,7 @@ All of the following must be true before switching to live:
 | Position persistence | `live/state.py` round-trip verified | [ ] |
 | Alert channel | Telegram fallback-to-log verified | [ ] |
 | Test suite | `pytest tests/ -q` → all pass, ≤ 4 skip | [ ] |
-| TSMOM execution loop | daily-rebalance loop built + testnet'd (not the EMA engine) | [ ] |
+| TSMOM execution loop | `run_tsmom_live.py --execute` testnet'd | [ ] |
 
 **If any row is not green, do NOT go live.**
 
