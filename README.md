@@ -205,6 +205,30 @@ The backtester models the costs a live Bybit account actually pays:
 
 Configure costs in `config/settings.py` (`TAKER_FEE_BPS`, `MAKER_FEE_BPS`, `FUNDING_BPS`) to match your fee tier.
 
+### Execution-realism layer (opt-in)
+
+Beyond the always-on costs above, `run_backtest(..., realism=RealismParams(...))`
+adds four microstructure effects that matter for larger books and high leverage.
+All are **OFF by default** — pass a `RealismParams` to enable them (see
+`backtest/engine.py`):
+
+- **Market impact** — square-root law `impact = coef·√(size/bar_volume)` adds
+  adverse slippage to market (taker) fills scaled by the order's share of each
+  bar's volume. Negligible at $10k sizing, material for large books.
+- **Partial fills** — a bar absorbs at most `max_vol_fraction · bar_volume`; the
+  remainder is carried (VWAP entry) for up to `max_fill_bars` bars then cancelled.
+  `Trade.fill_bars` / `requested_size` record the shortfall.
+- **Overnight gap risk** — a close→open move beyond `gap_threshold` (default 2%)
+  that gaps through a stop or liquidation level fills at the (worse) open, and the
+  trade is flagged `Trade.gap_risk`.
+- **Liquidation** — at leverage > 1, a position is force-closed at its
+  isolated-margin liq price when the bar trades through it before the stop.
+  `Trade.liquidated` / `exit_reason="liquidation"` record the event.
+
+`run_realism_compare.py` runs the shipped strategy on real BTC/ETH/SOL with the
+full layer on vs. off and **bootstraps the realised returns 1000× for confidence
+intervals on Sharpe / max-drawdown**, written into the HTML report.
+
 ---
 
 ## Evaluation tooling
