@@ -98,9 +98,12 @@ class VATFMRStrategy(BaseStrategy):
         # Cleanup temporary columns
         df.drop(columns=['tr1', 'tr2', 'tr3', 'tr'], inplace=True, errors='ignore')
         
-        # Fill NaN values with sensible defaults
+        # Fill NaN values with sensible defaults.
+        # Forward-fill ONLY -- never bfill. Backfilling would pull
+        # FUTURE indicator values into the warmup NaNs at the start of
+        # the series (look-ahead leak). Leading NaNs are safe:
+        # generate_signal() skips bars inside the indicator warmup.
         df.ffill(inplace=True)
-        df.bfill(inplace=True)
         return df
 
     def generate_signal(self, df: pd.DataFrame, current_idx: int) -> int:
