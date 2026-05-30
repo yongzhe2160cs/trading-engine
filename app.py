@@ -811,6 +811,45 @@ def tsmom_signal(equity: float = 10000.0, lookback: int = 720, rebalance: int = 
     }
 
 
+@app.get("/api/tsmom/backtest")
+def tsmom_backtest(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
+                   initial_equity: float = 10000.0):
+    """Historical performance of the equal-capital 3-major TSMOM book at the
+    deployable config — headline metrics plus a downsampled equity curve for
+    plotting. This is the track record behind the deploy-gate verdict."""
+    from strategy.tsmom import backtest_tsmom_portfolio
+    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
+    if not data:
+        raise HTTPException(status_code=404,
+                            detail=f"No cached OHLCV in {TSMOM_CACHE}.")
+    params = TsmomParams(lookback=lookback, vol_window=336, target_vol=0.20,
+                         max_leverage=1.0, rebalance=rebalance)
+    m = backtest_tsmom_portfolio(data, params, fee_bps=settings.TAKER_FEE_BPS,
+                                 slippage_bps=float(settings.SLIPPAGE_BPS),
+                                 funding_bps=funding_bps,
+                                 initial_equity=initial_equity)
+    if "error" in m:
+        raise HTTPException(status_code=422, detail=m["error"])
+    eq = m["equity_curve"]
+    step = max(1, len(eq) // 300)  # cap at ~300 points for the chart
+    eq_ds = eq.iloc[::step]
+    return {
+        "config": {"lookback": lookback, "rebalance": rebalance,
+                   "funding_bps": funding_bps},
+        "metrics": {
+            "sharpe": round(m["sharpe"], 3),
+            "total_return": round(m["total_return"], 4),
+            "cagr": round(m["cagr"], 4),
+            "max_drawdown": round(m["max_drawdown"], 4),
+            "calmar": round(m["calmar"], 3),
+            "avg_pairwise_corr": round(m["avg_pairwise_corr"], 3),
+            "n_assets": m["n_assets"],
+        },
+        "equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
+                   for ts, v in eq_ds.items()],
+    }
+
+
 @app.get("/api/tsmom/gate")
 def tsmom_deploy_gate(folds: int = 12, funding_bps: float = 1.0, n_boot: int = 1000):
     """Programmatic deploy go/no-go for the TSMOM book: PASS iff the 3-major book

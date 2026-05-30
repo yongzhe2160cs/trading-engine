@@ -927,6 +927,7 @@ async function loadTsmomSignal() {
             `lb=${c.lookback} · vol-tgt ${(c.target_vol*100).toFixed(0)}% · lev ${c.max_leverage} · rebalance ${c.rebalance}h`;
         document.getElementById("t-capital").textContent =
             `Equity $${Number(data.equity).toLocaleString()} · $${Number(data.capital_per_leg).toLocaleString()}/leg`;
+        loadTsmomBacktest();  // refresh the track record alongside the signal
         tbody.innerHTML = data.legs.map(leg => {
             const sideClass = leg.side === "LONG" ? "txt-profit" : leg.side === "SHORT" ? "txt-loss" : "";
             return `<tr>
@@ -944,6 +945,52 @@ async function loadTsmomSignal() {
     } finally {
         btn.textContent = original; btn.disabled = false;
     }
+}
+
+let tsmomEquityChart = null;
+
+async function loadTsmomBacktest() {
+    try {
+        const res = await fetch("/api/tsmom/backtest?initial_equity=10000");
+        if (!res.ok) return;
+        const d = await res.json();
+        const m = d.metrics;
+        const pct = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+        const retEl = document.getElementById("t-bt-return");
+        retEl.textContent = pct(m.total_return);
+        retEl.className = "metric-value " + (m.total_return >= 0 ? "txt-profit" : "txt-loss");
+        document.getElementById("t-bt-cagr").textContent = `CAGR: ${pct(m.cagr)}`;
+        document.getElementById("t-bt-sharpe").textContent = m.sharpe.toFixed(2);
+        document.getElementById("t-bt-dd").textContent = pct(m.max_drawdown);
+        document.getElementById("t-bt-calmar").textContent = `Calmar: ${m.calmar.toFixed(2)}`;
+        document.getElementById("t-bt-corr").textContent = m.avg_pairwise_corr.toFixed(2);
+
+        const ctx = document.getElementById("tsmom-equity-chart").getContext("2d");
+        const labels = d.equity.map(p => p.t);
+        const values = d.equity.map(p => p.v);
+        if (tsmomEquityChart) {
+            tsmomEquityChart.data.labels = labels;
+            tsmomEquityChart.data.datasets[0].data = values;
+            tsmomEquityChart.update();
+        } else {
+            tsmomEquityChart = new Chart(ctx, {
+                type: 'line',
+                data: { labels, datasets: [{
+                    label: 'Book Equity ($)', data: values,
+                    borderColor: '#00f2fe', backgroundColor: 'rgba(0, 242, 254, 0.05)',
+                    borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0
+                }]},
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e', maxTicksLimit: 8 } },
+                        y: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e' } }
+                    }
+                }
+            });
+        }
+    } catch (err) { /* chart is best-effort */ }
 }
 
 async function loadTsmomGate() {

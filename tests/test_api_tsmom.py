@@ -80,6 +80,22 @@ def test_tsmom_gate_passes_on_real_data():
     assert body["sol_fold"]["verdict"] == "PASS"
 
 
+@needs_cache
+def test_tsmom_backtest_returns_metrics_and_curve():
+    r = client.get("/api/tsmom/backtest?initial_equity=10000")
+    assert r.status_code == 200
+    body = r.json()
+    m = body["metrics"]
+    assert m["n_assets"] == 3
+    assert -1.0 < m["max_drawdown"] <= 0.0
+    assert m["sharpe"] > 0  # the deployable book is profitable net of costs
+    # Downsampled equity curve: capped, ordered, starts at the initial equity.
+    eq = body["equity"]
+    assert 2 <= len(eq) <= 320
+    assert eq[0]["v"] == pytest.approx(10000.0, rel=1e-6)
+    assert eq[-1]["v"] > 0
+
+
 def test_tsmom_signal_404_when_cache_missing(tmp_path, monkeypatch):
     # Point the endpoint at an empty dir → graceful 404, not a 500.
     monkeypatch.setattr(appmod, "TSMOM_CACHE", str(tmp_path))
