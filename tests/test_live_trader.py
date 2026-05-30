@@ -195,3 +195,14 @@ class TestLiveBlocksOnRisk:
         monkeypatch.setattr(lt, "STRATEGY", StrategyParams(adx_filter=True, adx_threshold=100))
         trader._process_symbol("BTC/USDT:USDT")
         assert len(trader.broker.orders) == 0
+
+    def test_short_indicator_frame_is_skipped(self, trader, monkeypatch):
+        idx = pd.date_range("2026-01-01", periods=1, freq="1h", tz="UTC")
+        raw = pd.DataFrame({"close": [100.0]}, index=idx)
+        sig = pd.DataFrame({"signal": [0], "sl_price": [np.nan], "tp_price": [np.nan]},
+                           index=idx)
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw)
+        monkeypatch.setattr(lt, "add_indicators", lambda df, p: df)
+        monkeypatch.setattr(lt, "generate_signals", lambda df, p: sig)
+        trader._process_symbol("BTC/USDT:USDT")
+        assert trader.broker.orders == []

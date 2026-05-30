@@ -274,6 +274,9 @@ class LiveTrader:
         df = add_indicators(df, STRATEGY)
         sig = generate_signals(df, STRATEGY)
         df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
+        if len(df) < 2:
+            log.warning(f"{symbol}: insufficient completed indicator rows ({len(df)})")
+            return
 
         last = df.iloc[-2]   # last CLOSED candle
         current = df.iloc[-1]
