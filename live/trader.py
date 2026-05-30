@@ -23,6 +23,8 @@ from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
 from execution.broker import Broker
 from live.state import save_state, load_state, clear_state
+from live.reconcile import reconcile
+from live.heartbeat import write_heartbeat, clear_heartbeat
 from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
 from utils.logger import get_logger
 
@@ -43,9 +45,11 @@ _signal.signal(_signal.SIGINT, _handle_sigterm)
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 class LiveTrader:
-    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None):
+    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None,
+                 mode="live"):
         self.symbols   = symbols
         self.timeframe = timeframe
+        self.mode      = mode      # "live" | "paper" — surfaced in the heartbeat
         # broker is injectable for testing (mock); defaults to the live Bybit broker
         self.broker    = broker if broker is not None else Broker(testnet=testnet)
         equity         = self.broker.get_equity() or 10_000.0
@@ -71,33 +75,13 @@ class LiveTrader:
 
     def _sync_with_exchange(self) -> None:
         """
-        Reconcile our in-memory position state with what Bybit actually reports.
-        Clears stale state entries (exchange closed while bot was offline) and
-        warns about orphan positions (exchange open but bot has no record).
+        Reconcile our in-memory position state with what Bybit actually reports,
+        trusting the exchange as the source of truth (clears stale state, adopts
+        orphan positions, fixes side/size drift). Delegates to live.reconcile so
+        the same logic is unit-tested and reused by the health monitor.
         """
-        for sym in list(self.symbols):
-            live_pos = self.broker.get_position(sym)
-            stored   = self.risk.open_positions.get(sym)
-
-            if live_pos is None and stored is not None:
-                # Exchange has no position but we think we do — closed while offline
-                log.warning(f"[yellow]{sym}: state had open position but exchange shows none "
-                            f"— clearing stale state[/yellow]")
-                self.risk.close_position(sym)
-                save_state(self.risk)
-
-            elif live_pos is not None and stored is None:
-                # Exchange has a position but we have no record — orphan
-                live_size = float(live_pos.get("contracts", 0) or 0)
-                live_side = live_pos.get("side", "?")
-                log.warning(f"[red]{sym}: orphan position on exchange "
-                            f"({live_side} {live_size}) — no entry/SL/trail data. "
-                            f"Manual review required.[/red]")
-                notify(
-                    f"⚠️ Orphan position detected: {sym} {live_side} {live_size}\n"
-                    f"Bot has no entry/SL data. Close manually or accept unknown risk.",
-                    level="critical",
-                )
+        report = reconcile(self.risk, self.broker, self.symbols, persist=True)
+        log.info(report.summary())
 
     def run(self):
         global _running
@@ -113,6 +97,7 @@ class LiveTrader:
                     break
                 time.sleep(1)
         log.info("[bold]LiveTrader stopped cleanly[/bold]")
+        clear_heartbeat()   # a stopped loop must not look alive to the monitor
         if not self.risk.open_positions:
             clear_state()
 
@@ -127,6 +112,17 @@ class LiveTrader:
 
         for sym in self.symbols:
             self._process_symbol(sym)
+
+        # Heartbeat: stamp end-of-tick so the health monitor can detect a
+        # stalled/dead loop. Written last so it only beats after a full tick.
+        write_heartbeat({
+            "mode":           self.mode,
+            "equity":         round(self.risk.equity, 2),
+            "drawdown":       round(self.risk.drawdown, 4),
+            "open_positions": len(self.risk.open_positions),
+            "symbols":        list(self.symbols),
+            "halted":         self.risk._halted,
+        })
 
     def _record_close(self, symbol: str, pos, exit_price: float) -> None:
         """Close a position in our state and update the risk-manager streak /
@@ -268,6 +264,15 @@ class LiveTrader:
             alert_order_placed(symbol, side, size, entry_est, sl, tp)
 
 
-def run_live(testnet: bool = True):
-    trader = LiveTrader(testnet=testnet)
+def run_live(testnet: bool = True, preflight: bool = True):
+    """
+    Build the live Bybit broker, run the pre-flight checklist (unless disabled),
+    then start the trading loop. A failed pre-flight raises PreflightError and
+    the loop never starts.
+    """
+    broker = Broker(testnet=testnet)
+    if preflight:
+        from live.preflight import assert_preflight
+        assert_preflight(broker)
+    trader = LiveTrader(testnet=testnet, broker=broker)
     trader.run()
