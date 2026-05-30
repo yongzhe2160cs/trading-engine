@@ -317,3 +317,22 @@ def test_no_lookahead_position_uses_next_bar_return():
                        fee_bps=0.0, slippage_bps=0.0)
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"lookback": 0},
+        {"lookbacks": ()},
+        {"lookbacks": (24, 0)},
+        {"vol_window": 0},
+        {"target_vol": 0},
+        {"max_leverage": 0},
+        {"rebalance": 0},
+        {"bars_per_year": 0},
+        {"min_periods": 0},
+    ],
+)
+def test_params_reject_invalid_values(kwargs):
+    with pytest.raises(ValueError):
+        TsmomParams(**kwargs)

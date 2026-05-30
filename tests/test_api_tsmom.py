@@ -102,3 +102,17 @@ def test_tsmom_signal_404_when_cache_missing(tmp_path, monkeypatch):
     r = client.get("/api/tsmom/signal")
     assert r.status_code == 404
     assert "download_binance" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/tsmom/signal?equity=-1",
+        "/api/tsmom/signal?lookback=0",
+        "/api/tsmom/backtest?funding_bps=-1",
+        "/api/tsmom/gate?folds=0",
+        "/api/tsmom/gate?n_boot=999999999",
+    ],
+)
+def test_tsmom_endpoints_reject_invalid_or_unbounded_inputs(path):
+    assert client.get(path).status_code == 422

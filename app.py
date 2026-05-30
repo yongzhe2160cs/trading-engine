@@ -2,7 +2,7 @@ import os
 import asyncio
 import importlib
 import secrets
-from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
@@ -877,7 +877,11 @@ TSMOM_LABEL = {"BTC_USDT_USDT": "BTC/USDT", "ETH_USDT_USDT": "ETH/USDT",
 
 
 @app.get("/api/tsmom/signal")
-def tsmom_signal(equity: float = 10000.0, lookback: int = 720, rebalance: int = 24):
+def tsmom_signal(
+    equity: float = Query(10000.0, gt=0, le=1_000_000_000),
+    lookback: int = Query(720, ge=24, le=24 * 365 * 5),
+    rebalance: int = Query(24, ge=1, le=24 * 30),
+):
     """Today's TSMOM target positions for the deployable 3-major book (target
     only — does not place orders). Equal-capital split across the majors."""
     data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
@@ -910,8 +914,12 @@ def tsmom_signal(equity: float = 10000.0, lookback: int = 720, rebalance: int = 
 
 
 @app.get("/api/tsmom/backtest")
-def tsmom_backtest(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
-                   initial_equity: float = 10000.0):
+def tsmom_backtest(
+    lookback: int = Query(720, ge=24, le=24 * 365 * 5),
+    rebalance: int = Query(24, ge=1, le=24 * 30),
+    funding_bps: float = Query(1.0, ge=0, le=100),
+    initial_equity: float = Query(10000.0, gt=0, le=1_000_000_000),
+):
     """Historical performance of the equal-capital 3-major TSMOM book at the
     deployable config — headline metrics plus a downsampled equity curve for
     plotting. This is the track record behind the deploy-gate verdict."""
@@ -949,7 +957,11 @@ def tsmom_backtest(lookback: int = 720, rebalance: int = 24, funding_bps: float 
 
 
 @app.get("/api/tsmom/gate")
-def tsmom_deploy_gate(folds: int = 12, funding_bps: float = 1.0, n_boot: int = 1000):
+def tsmom_deploy_gate(
+    folds: int = Query(12, ge=2, le=52),
+    funding_bps: float = Query(1.0, ge=0, le=100),
+    n_boot: int = Query(1000, ge=100, le=10_000),
+):
     """Programmatic deploy go/no-go for the TSMOM book: PASS iff the 3-major book
     is return-level significant AND SOL clears the fold |t|>=2 bar, net of
     conservative funding. (n_boot kept modest so the request stays responsive.)"""

@@ -33,6 +33,27 @@ class TsmomParams:
     bars_per_year: int = 24 * 365  # 1h bars per year, for annualising vol.
     min_periods: int | None = None  # require this many bars before trading.
 
+    def __post_init__(self) -> None:
+        if self.lookback < 1:
+            raise ValueError("lookback must be at least 1")
+        if self.lookbacks is not None:
+            if not self.lookbacks:
+                raise ValueError("lookbacks must not be empty")
+            if any(lookback < 1 for lookback in self.lookbacks):
+                raise ValueError("lookbacks must contain only positive integers")
+        if self.vol_window < 1:
+            raise ValueError("vol_window must be at least 1")
+        if self.target_vol <= 0:
+            raise ValueError("target_vol must be positive")
+        if self.max_leverage <= 0:
+            raise ValueError("max_leverage must be positive")
+        if self.rebalance < 1:
+            raise ValueError("rebalance must be at least 1")
+        if self.bars_per_year < 1:
+            raise ValueError("bars_per_year must be at least 1")
+        if self.min_periods is not None and self.min_periods < 1:
+            raise ValueError("min_periods must be at least 1")
+
     def horizons(self) -> tuple[int, ...]:
         """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
         overrides the scalar ``lookback`` (multi-horizon blend); otherwise the
