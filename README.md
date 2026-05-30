@@ -107,6 +107,19 @@ python run_forward_test.py --duration-hours 48
 python run_live.py
 ```
 
+### Web dashboard (FastAPI)
+```bash
+pip install fastapi "uvicorn[standard]"
+python -m uvicorn app:app --host 127.0.0.1 --port 8080   # then open http://localhost:8080
+```
+Tabs: live forward testing, EMA backtest/optimization, and a **TSMOM Signal** tab
+that surfaces the validated survivor — today's target positions, the historical
+book equity curve, and the deploy-gate verdict. Backing endpoints (read the
+cached real OHLCV, place no orders):
+- `GET /api/tsmom/signal?equity=10000` — today's per-leg targets for the 3-major book
+- `GET /api/tsmom/backtest` — book equity curve + headline metrics
+- `GET /api/tsmom/gate` — programmatic PASS/FAIL (return-level book + SOL fold bars)
+
 ---
 
 ## Strategy
