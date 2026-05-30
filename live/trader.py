@@ -132,12 +132,27 @@ class LiveTrader:
         except Exception as e:
             return PositionQuery(PositionStatus.UNKNOWN, error=str(e))
 
-    def _confirm_pending(self, symbol: str, live_pos: dict) -> None:
-        pending = self.pending_entries.pop(symbol)
-        if hasattr(self.broker, "cancel_order"):
-            # If the limit was partially filled, cancel the unfilled remainder
-            # before promoting the live contracts into managed state.
-            self.broker.cancel_order(pending["order_id"], symbol)
+    def _confirm_pending(self, symbol: str, live_pos: dict) -> bool:
+        pending = self.pending_entries[symbol]
+        order = self.broker.fetch_order(pending["order_id"], symbol) \
+            if hasattr(self.broker, "fetch_order") else None
+        status = str((order or {}).get("status", "")).lower()
+        if status not in {"closed", "filled", "canceled", "cancelled"}:
+            cancelled = hasattr(self.broker, "cancel_order") and \
+                self.broker.cancel_order(pending["order_id"], symbol)
+            if not cancelled:
+                self.risk._halted = True
+                if not pending.get("cancel_alerted"):
+                    pending["cancel_alerted"] = True
+                    notify(
+                        f"{symbol}: entry partially filled but the open remainder could not "
+                        f"be cancelled. Trading halted; manual exchange review required.",
+                        level="critical",
+                    )
+                    log.error(f"{symbol}: pending entry remainder cancellation failed; halted")
+                self._save_state()
+                return False
+        self.pending_entries.pop(symbol)
         entry = float(live_pos.get("entryPrice") or live_pos.get("average")
                       or pending["entry"])
         size = float(live_pos.get("contracts") or live_pos.get("filled")
@@ -152,6 +167,7 @@ class LiveTrader:
         alert_order_placed(symbol, pending["side"], size, entry,
                            float(pending["sl"]), float(pending["tp"]))
         log.info(f"[green]{symbol}: entry fill confirmed at {entry:.4f}[/green]")
+        return True
 
     def _sync_pending_entries(self) -> None:
         """Promote accepted entries only after the exchange reports a real fill."""

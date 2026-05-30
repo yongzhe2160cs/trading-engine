@@ -17,6 +17,7 @@ from strategy.signals import generate_signals
 from data.synthetic import make_gbm_series
 import live.trader as lt
 from live.trader import LiveTrader
+from execution.broker import PositionQuery, PositionStatus
 from risk.manager import RiskManager
 
 P = StrategyParams(adx_filter=False)
@@ -44,6 +45,25 @@ class MockBroker:
 class UnknownPositionBroker(MockBroker):
     def get_position(self, sym):
         raise RuntimeError("temporary exchange outage")
+
+
+class PartiallyFilledBroker(MockBroker):
+    def __init__(self, cancel_succeeds):
+        super().__init__()
+        self.cancel_succeeds = cancel_succeeds
+        self.cancel_attempts = []
+
+    def get_position_state(self, sym):
+        return PositionQuery(PositionStatus.OPEN, {
+            "contracts": 0.5, "side": "long", "entryPrice": 101.0,
+        })
+
+    def fetch_order(self, order_id, sym):
+        return {"id": order_id, "status": "open", "filled": 0.5}
+
+    def cancel_order(self, order_id, sym):
+        self.cancel_attempts.append((order_id, sym))
+        return self.cancel_succeeds
 
 
 def _find_long_signal_slice(seed=44, days=200):
@@ -184,6 +204,36 @@ class TestPendingEntries:
         trader._process_symbol("BTC/USDT:USDT")
         assert "BTC/USDT:USDT" in trader.pending_entries
         assert "BTC/USDT:USDT" not in trader.risk.open_positions
+
+    def test_partial_fill_promotes_only_after_remainder_cancel(self, trader):
+        symbol = "BTC/USDT:USDT"
+        trader.broker = PartiallyFilledBroker(cancel_succeeds=True)
+        trader.pending_entries[symbol] = {
+            "order_id": "PARTIAL", "side": "long", "entry": 100.0,
+            "sl": 90.0, "tp": 120.0, "size": 1.0,
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        }
+        trader._sync_pending_entries()
+        assert trader.broker.cancel_attempts == [("PARTIAL", symbol)]
+        assert symbol not in trader.pending_entries
+        assert trader.risk.open_positions[symbol].size == pytest.approx(0.5)
+
+    def test_partial_fill_cancel_failure_halts_and_preserves_pending(self, trader, monkeypatch):
+        symbol = "BTC/USDT:USDT"
+        alerts = []
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader.broker = PartiallyFilledBroker(cancel_succeeds=False)
+        trader.pending_entries[symbol] = {
+            "order_id": "PARTIAL", "side": "long", "entry": 100.0,
+            "sl": 90.0, "tp": 120.0, "size": 1.0,
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        }
+        trader._sync_pending_entries()
+        trader._sync_pending_entries()
+        assert trader.risk._halted is True
+        assert symbol in trader.pending_entries
+        assert symbol not in trader.risk.open_positions
+        assert len(alerts) == 1
 
 
 class TestLiveBlocksOnRisk:
