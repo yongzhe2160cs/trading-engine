@@ -78,11 +78,16 @@ Check off each box only after you have **verified** it — not just read it.
 **Deployable config:** lb=720, vol-target 20%, **leverage cap 1.0**, **rebalance
 daily (24 bars)**, equal-capital across the **3 majors** (BTC/ETH/SOL).
 
-**HARD GATE — both must hold (run at the deployable config):**
+**HARD GATE — one command (PASS = both bars clear; exit 0):**
+```
+python3 -m analysis.tsmom_gate --dir data/cache     # the §3b gate, CI-friendly
+```
+Or run the two bars separately for detail:
 ```
 python3 run_tsmom_validate.py     --dir data/cache --folds 12 --rebalance 24 --funding_bps 1.0
 python3 run_tsmom_significance.py  --dir data/cache --rebalance 24 --funding_bps 1.0
 ```
+- [ ] `analysis.tsmom_gate` returns **PASS** (currently PASSES). Combines:
 - [ ] Return-level test: the **3-major book** is SIGNIFICANT (HAC p<0.05 **and**
   bootstrap 95% Sharpe CI excludes 0). Latest: p=0.008, CI [+0.35,+1.94].
 - [ ] Fold test: **SOL passes** |t|>=2 at 12 folds (latest t=2.18); BTC t=2.02.
@@ -208,7 +213,7 @@ All of the following must be true before switching to live:
 | Criterion | Target | Status |
 |---|---|---|
 | **Edge gate — EMA** (`analysis.edge_gate`) | **PASS** (currently FAILS — blocks EMA deploy) | [ ] |
-| **Edge gate — TSMOM** (§3b, daily rebalance + funding) | 3-major book significant + SOL fold |t|≥2 (currently PASSES) | [ ] |
+| **Edge gate — TSMOM** (`analysis.tsmom_gate`, §3b) | **PASS** — book return-level sig + SOL fold |t|≥2 (currently PASSES) | [ ] |
 | Testnet run duration | ≥ 7 days without crash | [ ] |
 | OOS Sharpe (real data WFO) | ≥ 0.5 mean, t-ratio ≥ 2 | [ ] |
 | OOS max drawdown | EMA < 15 %/fold · TSMOM plan for −19% book DD | [ ] |

@@ -163,6 +163,7 @@ Configure costs in `config/settings.py` (`TAKER_FEE_BPS`, `MAKER_FEE_BPS`, `FUND
 
 - `analysis/benchmark.py` — multi-seed harness on the **real engine**; `generator="gbm"` (random walk, measures cost drag) or `"realistic"` (GARCH vol clustering + momentum/mean-reversion + fat tails, tests strategy logic).
 - `analysis/significance.py` — return-level significance: Newey-West (HAC) t-stat on the mean, annualised Sharpe, and a stationary-bootstrap Sharpe CI. The higher-power complement to `edge_gate`'s conservative across-fold Sharpe t-ratio. (`run_tsmom_significance.py` applies it to TSMOM.)
+- `analysis/tsmom_gate.py` — programmatic go/no-go for TSMOM (the `edge_gate` analog for the deployable book): PASS iff the 3-major book is return-level significant AND SOL clears the fold |t|≥2 bar, net of funding. `python3 -m analysis.tsmom_gate` (exit 0 = PASS).
 - `analysis/montecarlo.py` — bootstrap the trade sequence → return/maxDD distribution, P(loss), P(maxDD > threshold).
 - `analysis/portfolio.py` — combine per-symbol results into a portfolio view (summed equity, return correlation, diversification benefit).
 - `backtest/optimizer.py` — grid search + walk-forward; default objective is `sharpe_daily`.
