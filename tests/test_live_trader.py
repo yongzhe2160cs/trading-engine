@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from config.settings import StrategyParams, RiskParams
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
@@ -144,6 +145,36 @@ class TestLiveCloseRecordsResult:
         trader.broker = UnknownPositionBroker()
         trader._process_symbol("BTC/USDT:USDT")
         assert "BTC/USDT:USDT" in trader.risk.open_positions
+
+    def test_offline_close_counts_as_loss_and_requires_reconciliation(self, trader, monkeypatch):
+        from risk.manager import Position
+        symbol = "BTC/USDT:USDT"
+        alerts = []
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader.risk.open_positions[symbol] = Position(
+            symbol=symbol, side="long", entry=100, sl=90, tp=120,
+            size=1, sl_dist=10, best_price=100,
+        )
+        trader.pending_closes[symbol] = {"submitted_at": datetime.now(timezone.utc).isoformat()}
+        trader._record_unknown_close(symbol, trader.risk.open_positions[symbol])
+        assert symbol not in trader.risk.open_positions
+        assert symbol not in trader.pending_closes
+        assert trader.risk._consec_losses == 1
+        assert alerts and alerts[0][1] == "critical"
+
+    def test_stale_pending_close_halts_and_alerts_once(self, trader, monkeypatch):
+        symbol = "BTC/USDT:USDT"
+        alerts = []
+        monkeypatch.setattr(lt, "PENDING_CLOSE_TTL_SEC", 1)
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader.pending_closes[symbol] = {
+            "submitted_at": (datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(),
+        }
+        assert trader._pending_close_active(symbol)
+        assert trader.risk._halted is True
+        assert len(alerts) == 1
+        assert trader._pending_close_active(symbol)
+        assert len(alerts) == 1
 
 
 class TestPendingEntries:

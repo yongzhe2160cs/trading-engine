@@ -128,6 +128,10 @@ python3 run_tsmom_significance.py  --dir data/cache --rebalance 24 --funding_bps
   no duplicate order is submitted and the order is cancelled after its TTL
 - [ ] Exchange outage tested: position-query errors preserve local state and do
   not mark a live position closed
+- [ ] Pending close timeout tested: a close still visible after five minutes
+  halts trading and raises a critical manual-review alert
+- [ ] Offline close reconciliation tested: positions closed while the bot was
+  down are conservatively counted as losses until fill PnL is reviewed
 
 ---
 

@@ -14,7 +14,8 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from config.settings import (
-    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC, ENTRY_ORDER_TTL_SEC
+    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC, ENTRY_ORDER_TTL_SEC,
+    PENDING_CLOSE_TTL_SEC,
 )
 from config.validate import print_validation_report, ConfigError
 from data.fetcher import fetch_ohlcv
@@ -48,7 +49,8 @@ class LiveTrader:
         self.timeframe = timeframe
         # broker is injectable for testing (mock); defaults to the live Bybit broker
         self.broker    = broker if broker is not None else Broker(testnet=testnet)
-        equity         = self.broker.get_equity() or 10_000.0
+        broker_equity  = self.broker.get_equity()
+        equity         = broker_equity or 10_000.0
         self.risk      = RiskManager(equity=equity)
         self.pending_entries: dict[str, dict] = {}
         self.pending_closes: dict[str, dict] = {}
@@ -56,6 +58,8 @@ class LiveTrader:
         # Restore position state from previous run
         saved = load_snapshot()
         self.risk.restore_snapshot(saved.get("risk", {}))
+        if broker_equity > 0:
+            self.risk.update_equity(broker_equity)
         self.pending_entries = saved.get("pending_entries", {})
         self.pending_closes = saved.get("pending_closes", {})
         saved_positions = saved.get("positions", {})
@@ -94,8 +98,7 @@ class LiveTrader:
                 # Exchange has no position but we think we do — closed while offline
                 log.warning(f"[yellow]{sym}: state had open position but exchange shows none "
                             f"— clearing stale state[/yellow]")
-                self.risk.close_position(sym)
-                self._save_state()
+                self._record_unknown_close(sym, stored)
 
             elif result.status == PositionStatus.OPEN and stored is None:
                 if sym in self.pending_entries:
@@ -234,6 +237,32 @@ class LiveTrader:
         self.pending_closes.pop(symbol, None)
         self._save_state()
 
+    def _record_unknown_close(self, symbol: str, pos) -> None:
+        """Close stale local state conservatively when the fill price is unknown."""
+        self.risk.record_trade_result(-1.0)
+        self.risk.close_position(symbol)
+        self.pending_closes.pop(symbol, None)
+        self._save_state()
+        notify(f"{symbol}: position closed while bot was offline. Fill PnL is unknown; "
+               f"counted as a loss for streak protection. Reconcile manually.",
+               level="critical")
+
+    def _pending_close_active(self, symbol: str) -> bool:
+        """Return True while a submitted close is awaiting exchange confirmation."""
+        pending = self.pending_closes.get(symbol)
+        if not pending:
+            return False
+        submitted = datetime.fromisoformat(pending["submitted_at"])
+        age = (datetime.now(timezone.utc) - submitted).total_seconds()
+        if age >= PENDING_CLOSE_TTL_SEC and not pending.get("alerted"):
+            pending["alerted"] = True
+            self.risk._halted = True
+            self._save_state()
+            notify(f"{symbol}: close request is still open after {PENDING_CLOSE_TTL_SEC}s. "
+                   f"Trading halted; manual exchange review required.", level="critical")
+            log.error(f"{symbol}: pending close exceeded TTL; trading halted")
+        return True
+
     def _process_symbol(self, symbol: str):
         # Fetch recent candles
         try:
@@ -263,6 +292,8 @@ class LiveTrader:
             if result.status == PositionStatus.CLOSED:
                 self._record_close(symbol, pos, float(current["close"]))
                 log.info(f"[cyan]{symbol} position closed by exchange[/cyan]")
+                return
+            if self._pending_close_active(symbol):
                 return
 
             # Signal flip → close manually
