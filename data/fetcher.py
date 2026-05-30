@@ -19,6 +19,11 @@ from utils.logger import get_logger
 log = get_logger("fetcher")
 
 
+def _cache_file(exchange_id: str, symbol: str, timeframe: str, market_type: str) -> Path:
+    safe_symbol = symbol.replace("/", "_").replace(":", "_")
+    return DATA_DIR / f"{exchange_id}_{market_type}_{safe_symbol}_{timeframe}.parquet"
+
+
 def _make_exchange(testnet: bool = TESTNET):
     import ccxt
     ex = getattr(ccxt, EXCHANGE_ID)({
@@ -43,12 +48,14 @@ def fetch_ohlcv(
     Returns DataFrame with columns: [open, high, low, close, volume].
     Uses parquet cache and only fetches new candles.
     """
-    cache_file = DATA_DIR / f"{symbol.replace('/', '_').replace(':', '_')}_{timeframe}.parquet"
     exchange = exchange or _make_exchange()
+    market_type = "linear" if exchange.id == "bybit" else "spot"
+    cache_file = _cache_file(exchange.id, symbol, timeframe, market_type)
 
-    since_ms = int(
+    requested_since_ms = int(
         (datetime.now(timezone.utc).timestamp() - since_days * 86400) * 1000
     )
+    since_ms = requested_since_ms
 
     # Load cached data if available
     existing = pd.DataFrame()
@@ -69,8 +76,12 @@ def fetch_ohlcv(
             if exchange.id == 'bybit' and ("403" in err_str or "Forbidden" in err_str or "restricted" in err_str or "CloudFront" in err_str or "Service unavailable" in err_str):
                 log.warning("⚠️ Bybit public endpoints are geographically blocked from your U.S./restricted location.")
                 log.warning("🔄 Automatically falling back to Kraken public endpoints for public data fetching...")
+                import ccxt
                 exchange = ccxt.kraken({'enableRateLimit': True})
                 symbol = symbol.split(":")[0] # BTC/USDT:USDT -> BTC/USDT
+                cache_file = _cache_file(exchange.id, symbol, timeframe, "spot")
+                existing = pd.DataFrame()
+                since_ms = requested_since_ms
                 continue
             log.warning(f"Fetch error {symbol}: {e}. Retrying in 5s…")
             time.sleep(5)

@@ -141,6 +141,14 @@ python run_forward_test.py --duration-hours 48
 # set TESTNET=false in .env, review LIVE_CHECKLIST.md, then:
 python run_live.py
 ```
+`run_live.py` executes the legacy EMA-cross strategy, whose edge gate currently
+fails. For the validated TSMOM book, refresh `data/cache`, preview one daily
+rebalance, then execute on testnet:
+```bash
+python3 run_tsmom_live.py
+python3 run_tsmom_live.py --execute
+```
+Mainnet TSMOM execution additionally requires `--mainnet --confirm-live YES`.
 
 ### Web dashboard (FastAPI)
 ```bash
@@ -247,6 +255,10 @@ The live trader and backtest engine share signal generation and risk logic, but 
 
 - **No partial TP in live** — `live/trader.py` places a single full-size TP; the backtest uses partial TP. Results will diverge. Either implement reduce-only TP1 management (and test on testnet) or backtest with `partial_tp_enable=False`.
 - Live trailing uses the latest close (vs. bar high/low in backtest) — minor.
+- Accepted EMA limit entries remain pending until Bybit reports a filled
+  position; stale unfilled orders are cancelled after five minutes.
+- Exchange position-query failures preserve local state and block lifecycle
+  changes until the exchange is reachable again.
 
 ADX size scaling and the consecutive-loss / per-symbol-daily-loss breakers are now wired into live. See `LIVE_CHECKLIST.md §7` for the full list.
 

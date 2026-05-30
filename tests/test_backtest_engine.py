@@ -147,6 +147,26 @@ class TestRunBacktest:
         # Circuit breaker at 5% — allow 10% wiggle for intra-trade moves
         assert max_dd >= -0.15, f"Max DD exceeded expected bound: {max_dd:.2%}"
 
+    def test_stop_wins_when_same_bar_also_touches_partial_tp(self, monkeypatch):
+        import backtest.engine as engine
+        idx = pd.date_range("2026-01-01", periods=3, freq="1h", tz="UTC")
+        df = pd.DataFrame({
+            "open": [100, 100, 100], "high": [100, 101, 110],
+            "low": [100, 99, 90], "close": [100, 100, 100],
+            "volume": [1, 1, 1], "atr": [2, 2, 2],
+        }, index=idx)
+        sig = pd.DataFrame({
+            "signal": [1, 0, 0], "sl_price": [96, np.nan, np.nan],
+            "tp_price": [103, np.nan, np.nan],
+        }, index=idx)
+        monkeypatch.setattr(engine, "add_indicators", lambda raw, p: raw)
+        monkeypatch.setattr(engine, "generate_signals", lambda raw, p: sig)
+        p = StrategyParams(adx_filter=False, trail_enable=False,
+                           partial_tp_enable=True, cooldown_bars=0)
+        r = engine.run_backtest(df, "X", params=p, fee_bps=0, maker_bps=0,
+                                slippage_bps=0, funding_bps=0)
+        assert [t.exit_reason for t in r.trades] == ["sl"]
+
 
 class TestNoLookAhead:
     """The engine must never use future data: a trade that closes within a

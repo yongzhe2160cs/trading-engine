@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from live.state import save_state, load_state, clear_state
+from live.state import save_state, load_state, load_snapshot, clear_state
 from risk.manager import RiskManager, Position
 from config.settings import RiskParams
 
@@ -156,3 +156,26 @@ class TestSaveLoadRoundTrip:
         path.write_text("this is not valid json {{{", encoding="utf-8")
         result = load_state(path)
         assert result == {}
+
+    def test_risk_controls_round_trip(self, tmp_path):
+        rm = _make_rm_with_positions()
+        rm._peak_equity = 15_000
+        rm._daily_start = 13_000
+        rm._halted = True
+        rm._consec_losses = 3
+        rm._symbol_daily_pnl["BTC/USDT:USDT"] = -250
+        import live.state as state_mod
+        path = tmp_path / "state.json"
+        orig = state_mod.STATE_FILE
+        state_mod.STATE_FILE = path
+        try:
+            save_state(rm, {"ETH/USDT:USDT": {"order_id": "PENDING"}})
+            snapshot = load_snapshot(path)
+        finally:
+            state_mod.STATE_FILE = orig
+        restored = RiskManager(equity=10_000)
+        restored.restore_snapshot(snapshot["risk"])
+        assert restored._peak_equity == 15_000
+        assert restored._halted is True
+        assert restored._consec_losses == 3
+        assert snapshot["pending_entries"]["ETH/USDT:USDT"]["order_id"] == "PENDING"

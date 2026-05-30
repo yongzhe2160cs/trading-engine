@@ -288,6 +288,9 @@ def run_backtest(
             hi, lo  = row["high"], row["low"]
             side    = position["side"]
             atr_now = row["atr"]
+            sl_before_bar = position["sl"]
+            original_sl_hit = (side == "long" and lo <= sl_before_bar) or \
+                              (side == "short" and hi >= sl_before_bar)
 
             # Funding settlement: charged on notional at each funding timestamp held.
             if funding_rate > 0 and _is_funding_bar(ts, funding_hours):
@@ -296,7 +299,8 @@ def run_backtest(
                 position["funding_unallocated"] += f
 
             # Update trailing stop before checking exits
-            if p.trail_enable and not pd.isna(atr_now) and atr_now > 0:
+            if (not original_sl_hit and p.trail_enable
+                    and not pd.isna(atr_now) and atr_now > 0):
                 sl_dist = position["sl_dist"]
                 if side == "long":
                     position["best_price"] = max(position["best_price"], hi)
@@ -319,8 +323,13 @@ def run_backtest(
                         if trail_sl < position["sl"]:
                             position["sl"] = trail_sl
 
+            # OHLC bars do not reveal intrabar path. If both a stop and a target
+            # are touched, assume the adverse stop happened first.
+            sl_hit = (side == "long" and lo <= position["sl"]) or \
+                     (side == "short" and hi >= position["sl"])
+
             # ── Partial TP1 (first half exit) ─────────────────────────
-            if (not position["tp1_hit"] and position["tp1"] is not None):
+            if (not sl_hit and not position["tp1_hit"] and position["tp1"] is not None):
                 tp1_p    = position["tp1"]
                 tp1_size = position["size"] * getattr(p, "partial_tp1_pct", 0.5)
                 tp1_hit  = (side == "long" and hi >= tp1_p) or \
@@ -367,21 +376,20 @@ def run_backtest(
                     position["best_price"]   = fill  # best_price = TP1 fill price
 
             # ── Full exit: SL / TP / signal flip ──────────────────────
-            # After TP1 is already closed (tp1_hit), the remainder has a
-            # fixed TP2 target and a trailing SL. Check TP2 first — it
-            # represents a resting limit order that fills on the way up,
-            # before any subsequent intrabar pullback to the trailing SL.
+            # After TP1 is already closed (tp1_hit), the remainder has a fixed
+            # TP2 target and a trailing SL. OHLC bars do not reveal path, so a
+            # same-bar SL/TP2 collision is resolved conservatively as an SL.
             exit_price  = None
             exit_reason = None
 
             if side == "long":
                 tp_val = position["tp"]
-                if position["tp1_hit"] and hi >= tp_val:
-                    exit_price  = tp_val * (1 - slippage)
-                    exit_reason = "tp2"
-                elif lo <= position["sl"]:
+                if lo <= position["sl"]:
                     exit_price  = position["sl"] * (1 - slippage)
                     exit_reason = "sl"
+                elif position["tp1_hit"] and hi >= tp_val:
+                    exit_price  = tp_val * (1 - slippage)
+                    exit_reason = "tp2"
                 elif not position["tp1_hit"] and hi >= tp_val:
                     exit_price  = tp_val * (1 - slippage)
                     exit_reason = "tp"
@@ -390,12 +398,12 @@ def run_backtest(
                     exit_reason = "signal_exit"
             else:  # short
                 tp_val = position["tp"]
-                if position["tp1_hit"] and lo <= tp_val:
-                    exit_price  = tp_val * (1 + slippage)
-                    exit_reason = "tp2"
-                elif hi >= position["sl"]:
+                if hi >= position["sl"]:
                     exit_price  = position["sl"] * (1 + slippage)
                     exit_reason = "sl"
+                elif position["tp1_hit"] and lo <= tp_val:
+                    exit_price  = tp_val * (1 + slippage)
+                    exit_reason = "tp2"
                 elif not position["tp1_hit"] and lo <= tp_val:
                     exit_price  = tp_val * (1 + slippage)
                     exit_reason = "tp"
