@@ -137,6 +137,34 @@ def test_bootstrap_strong_signal_low_p_le_0():
     assert r["ci_low"] > 0
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"periods_per_year": 0},
+        {"periods_per_year": np.inf},
+        {"n_boot": 0},
+        {"n_boot": 100_001},
+        {"alpha": 0},
+        {"avg_block": np.inf},
+    ],
+)
+def test_bootstrap_rejects_invalid_workloads(kwargs):
+    with pytest.raises(ValueError):
+        bootstrap_sharpe_ci([0.1, 0.2, 0.3], **kwargs)
+
+
+def test_stationary_bootstrap_caps_large_generated_block():
+    class Rng:
+        def integers(self, low, high):
+            return 0
+
+        def geometric(self, p):
+            return 10**9
+
+    idx = stationary_bootstrap_indices(5, avg_block=10**9, rng=Rng())
+    assert idx.tolist() == [0, 1, 2, 3, 4]
+
+
 # ── full report ──────────────────────────────────────────────────────────────
 
 def test_significance_report_keys_and_flag():

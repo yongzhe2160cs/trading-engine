@@ -29,9 +29,11 @@ import math
 
 import numpy as np
 
+MAX_BOOTSTRAPS = 100_000
+
 
 def _clean(returns) -> np.ndarray:
-    a = np.asarray(returns, dtype=float)
+    a = np.asarray(returns, dtype=float).ravel()
     return a[np.isfinite(a)]
 
 
@@ -51,6 +53,8 @@ def newey_west_se_mean(returns, lags: int | None = None) -> float:
         return float("nan")
     if lags is None:
         lags = nw_auto_lags(n)
+    if not isinstance(lags, int) or lags < 0:
+        raise ValueError("lags must be a non-negative integer")
     e = x - x.mean()
     s = float(e @ e) / n  # gamma_0
     for l in range(1, min(lags, n - 1) + 1):
@@ -76,6 +80,8 @@ def normal_two_sided_p(t: float) -> float:
 
 def annualised_sharpe(returns, periods_per_year: float) -> float:
     """Annualised Sharpe of a per-period return series (zero risk-free)."""
+    if not math.isfinite(periods_per_year) or periods_per_year <= 0:
+        raise ValueError("periods_per_year must be finite and positive")
     x = _clean(returns)
     if len(x) < 2:
         return 0.0
@@ -89,13 +95,17 @@ def stationary_bootstrap_indices(n: int, avg_block: float, rng) -> np.ndarray:
     """Politis-Romano stationary-bootstrap resample indices for a length-n
     series. Geometric block lengths (mean `avg_block`) with wrap-around starts
     preserve serial dependence. Returns exactly n indices."""
+    if not isinstance(n, int) or n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if not math.isfinite(avg_block) or avg_block <= 0:
+        raise ValueError("avg_block must be finite and positive")
     if n == 0:
         return np.empty(0, dtype=int)
     p = 1.0 / max(avg_block, 1.0)
     blocks, total = [], 0
     while total < n:
         start = int(rng.integers(0, n))
-        length = int(rng.geometric(p)) if p < 1.0 else 1
+        length = min(int(rng.geometric(p)) if p < 1.0 else 1, n - total)
         blocks.append((start + np.arange(length)) % n)
         total += length
     return np.concatenate(blocks)[:n]
@@ -106,6 +116,12 @@ def bootstrap_sharpe_ci(returns, periods_per_year: float, n_boot: int = 2000,
                         seed: int = 0) -> dict:
     """Stationary-bootstrap CI for the annualised Sharpe and the bootstrap
     probability that the true Sharpe is <= 0."""
+    if not math.isfinite(periods_per_year) or periods_per_year <= 0:
+        raise ValueError("periods_per_year must be finite and positive")
+    if not isinstance(n_boot, int) or not 1 <= n_boot <= MAX_BOOTSTRAPS:
+        raise ValueError(f"n_boot must be between 1 and {MAX_BOOTSTRAPS}")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be between 0 and 1")
     x = _clean(returns)
     n = len(x)
     if n < 3:
@@ -114,6 +130,8 @@ def bootstrap_sharpe_ci(returns, periods_per_year: float, n_boot: int = 2000,
                 "p_sharpe_le_0": float("nan"), "n_boot": 0, "avg_block": 0}
     if avg_block is None:
         avg_block = max(2.0, float(round(n ** (1.0 / 3.0))))  # ~ T^(1/3) rule
+    if not math.isfinite(avg_block) or avg_block <= 0:
+        raise ValueError("avg_block must be finite and positive")
     rng = np.random.default_rng(seed)
     sr = np.empty(n_boot)
     for b in range(n_boot):
@@ -176,6 +194,8 @@ def newey_west_se_slope(x, y, lags: int | None = None) -> dict:
     resid = ya - X @ beta
     if lags is None:
         lags = nw_auto_lags(n)
+    if not isinstance(lags, int) or lags < 0:
+        raise ValueError("lags must be a non-negative integer")
     # HAC meat: S = sum_l w_l * (G_l + G_l'),  G_l = sum_t u_t u_{t-l} x_t x_{t-l}'
     u = resid.reshape(-1, 1)
     Xu = X * u                                      # n x 2 score contributions
