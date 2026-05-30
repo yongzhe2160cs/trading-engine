@@ -6,6 +6,7 @@ ccxt is imported lazily (inside _make_exchange) so this module can be imported
 without ccxt installed — e.g. for offline backtests that use data.csv_loader.
 """
 from __future__ import annotations
+import re
 import time
 import pandas as pd
 from pathlib import Path
@@ -17,6 +18,29 @@ from config.settings import (
 from utils.logger import get_logger
 
 log = get_logger("fetcher")
+
+
+def _timeframe_delta(timeframe: str) -> pd.Timedelta:
+    match = re.fullmatch(r"(\d+)([mhdw])", timeframe)
+    if not match:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+    value, unit = match.groups()
+    return pd.Timedelta(int(value), unit={"m": "minutes", "h": "hours",
+                                          "d": "days", "w": "weeks"}[unit])
+
+
+def _drop_incomplete_last(df: pd.DataFrame, timeframe: str,
+                          now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Remove only a candle whose close time is still in the future."""
+    if df.empty:
+        return df
+    now = now if now is not None else pd.Timestamp.now(tz="UTC")
+    last_open = df.index[-1]
+    if last_open.tzinfo is None:
+        last_open = last_open.tz_localize("UTC")
+    if last_open + _timeframe_delta(timeframe) > now:
+        return df.iloc[:-1]
+    return df
 
 
 def _cache_file(exchange_id: str, symbol: str, timeframe: str, market_type: str) -> Path:
@@ -42,6 +66,7 @@ def fetch_ohlcv(
     timeframe: str = "1h",
     since_days: int = LOOKBACK_DAYS,
     exchange: ccxt.Exchange = None,
+    max_retries: int = 3,
 ) -> pd.DataFrame:
     """
     Fetch OHLCV for *symbol* going back *since_days* days.
@@ -68,9 +93,11 @@ def fetch_ohlcv(
 
     # Paginate fetch
     all_candles = []
+    retries = 0
     while True:
         try:
             candles = exchange.fetch_ohlcv(symbol, timeframe, since=since_ms, limit=1000)
+            retries = 0
         except Exception as e:
             err_str = str(e)
             if exchange.id == 'bybit' and ("403" in err_str or "Forbidden" in err_str or "restricted" in err_str or "CloudFront" in err_str or "Service unavailable" in err_str):
@@ -83,6 +110,9 @@ def fetch_ohlcv(
                 existing = pd.DataFrame()
                 since_ms = requested_since_ms
                 continue
+            retries += 1
+            if retries >= max_retries:
+                raise RuntimeError(f"Fetch failed {symbol} after {retries} attempts") from e
             log.warning(f"Fetch error {symbol}: {e}. Retrying in 5s…")
             time.sleep(5)
             continue
@@ -110,8 +140,9 @@ def fetch_ohlcv(
     df = pd.concat([existing, new_df]).sort_index()
     df = df[~df.index.duplicated(keep="last")]
 
-    # Drop incomplete last candle
-    df = df.iloc[:-1]
+    df = _drop_incomplete_last(df, timeframe)
+    if df.empty:
+        raise ValueError(f"No completed candles returned for {symbol} {timeframe}")
 
     df.to_parquet(cache_file)
     log.info(f"Fetched {symbol} {timeframe}: {len(df)} candles ({df.index[0]} → {df.index[-1]})")
