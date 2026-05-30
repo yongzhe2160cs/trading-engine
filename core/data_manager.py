@@ -4,14 +4,18 @@ import ccxt
 from datetime import datetime, timezone
 import time
 
+# Repo root, so the default cache is repo-relative rather than a hardcoded path.
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 class DataManager:
     """
     Manages historical data downloading, local caching in CSV format,
     and fetching live ticker/orderbook data using CCXT.
     """
-    def __init__(self, cache_dir="/Users/yzmini/Documents/agy/trading/data"):
-        self.cache_dir = cache_dir
-        os.makedirs(cache_dir, exist_ok=True)
+    def __init__(self, cache_dir=None):
+        self.cache_dir = cache_dir or os.path.join(_PROJECT_ROOT, "data", "cache")
+        os.makedirs(self.cache_dir, exist_ok=True)
         # Default exchange to Kraken public endpoint (US friendly, unrestricted)
         self.exchange = ccxt.kraken({
             'enableRateLimit': True
