@@ -52,6 +52,18 @@ function switchTab(tabName) {
             resizeChart(backtestCandleChart, 'backtest-candle-chart');
         }
     }, 100);
+
+    // Live Signals: load on open and keep a 5-minute auto-refresh running while
+    // the tab is active; tear the timer down when navigating away.
+    if (tabName === 'signals') {
+        loadSignals();
+        if (!signalsTimer) signalsTimer = setInterval(loadSignals, 5 * 60 * 1000);
+    } else if (signalsTimer) {
+        clearInterval(signalsTimer);
+        signalsTimer = null;
+    }
+
+    if (tabName === 'analytics') loadAnalytics();
 }
 
 function resizeChart(chartInstance, containerId) {
@@ -965,24 +977,38 @@ async function loadTsmomBacktest() {
         document.getElementById("t-bt-calmar").textContent = `Calmar: ${m.calmar.toFixed(2)}`;
         document.getElementById("t-bt-corr").textContent = m.avg_pairwise_corr.toFixed(2);
 
+        // Buy-and-hold BTC reference line + benchmark stats note.
+        const bench = d.benchmark || {};
+        const benchVals = (bench.equity || []).map(p => p.v);
+        if (bench.stats) {
+            const s = bench.stats;
+            document.getElementById("t-bt-bench").textContent =
+                `vs B&H BTC · α ${pct(s.alpha_ann)} · β ${s.beta.toFixed(2)} · IR ${s.information_ratio.toFixed(2)}`;
+        }
+
         const ctx = document.getElementById("tsmom-equity-chart").getContext("2d");
         const labels = d.equity.map(p => p.t);
         const values = d.equity.map(p => p.v);
+        const datasets = [
+            { label: 'Book Equity ($)', data: values,
+              borderColor: '#00f2fe', backgroundColor: 'rgba(0, 242, 254, 0.05)',
+              borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0 },
+            { label: 'Buy & Hold BTC', data: benchVals,
+              borderColor: '#8a93a6', borderDash: [5, 4],
+              borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
+        ];
         if (tsmomEquityChart) {
             tsmomEquityChart.data.labels = labels;
             tsmomEquityChart.data.datasets[0].data = values;
+            tsmomEquityChart.data.datasets[1].data = benchVals;
             tsmomEquityChart.update();
         } else {
             tsmomEquityChart = new Chart(ctx, {
                 type: 'line',
-                data: { labels, datasets: [{
-                    label: 'Book Equity ($)', data: values,
-                    borderColor: '#00f2fe', backgroundColor: 'rgba(0, 242, 254, 0.05)',
-                    borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0
-                }]},
+                data: { labels, datasets },
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    plugins: { legend: { display: false } },
+                    plugins: { legend: { display: true, labels: { color: '#5c667e', boxWidth: 12 } } },
                     scales: {
                         x: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e', maxTicksLimit: 8 } },
                         y: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e' } }
@@ -1027,5 +1053,168 @@ async function loadTsmomGate() {
         document.getElementById("t-gate-detail").textContent = String(err);
     } finally {
         btn.textContent = original; btn.disabled = false;
+    }
+}
+
+// ── Live Signals tab ────────────────────────────────────────────────────────────
+let signalsTimer = null;
+
+async function loadSignals() {
+    const tbody = document.getElementById("sig-tbody");
+    try {
+        const res = await fetch("/api/signals");
+        if (!res.ok) {
+            const e = await res.json().catch(() => ({}));
+            tbody.innerHTML = `<tr><td colspan="7" class="empty-row">${e.detail || "Failed to load signals."}</td></tr>`;
+            return;
+        }
+        const data = await res.json();
+        const c = data.config;
+        document.getElementById("sig-asof").textContent = `As of: ${data.asof || "--"}`;
+        document.getElementById("sig-updated").textContent = `Refreshed ${new Date().toLocaleTimeString()}`;
+        document.getElementById("sig-config").textContent =
+            `lb=${c.lookback} · ${c.rebalance}h`;
+
+        const sideClass = s => s === "LONG" ? "txt-profit" : s === "SHORT" ? "txt-loss" : "text-dim";
+        const fmtPc = v => (v === null || v === undefined) ? "--" : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
+
+        data.signals.forEach(s => {
+            const key = s.symbol.split("/")[0];
+            const sideEl = document.getElementById(`sig-${key}-side`);
+            const detEl = document.getElementById(`sig-${key}-detail`);
+            if (sideEl) { sideEl.textContent = s.side; sideEl.className = "metric-value " + sideClass(s.side); }
+            if (detEl) detEl.textContent = `strength ${s.strength.toFixed(0)} · target ${s.target.toFixed(2)}`;
+        });
+
+        tbody.innerHTML = data.signals.map(s => {
+            const cls = sideClass(s.side);
+            const bar = `<span class="strength-bar"><span style="width:${Math.min(s.strength, 100)}%"></span></span>`;
+            return `<tr>
+                <td><strong>${s.symbol}</strong></td>
+                <td class="${s.momentum_pc >= 0 ? 'txt-profit' : 'txt-loss'}">${fmtPc(s.momentum_pc)}</td>
+                <td>${s.direction.toFixed(2)}</td>
+                <td>${s.vol_pc === null ? "--" : s.vol_pc.toFixed(1) + "%"}</td>
+                <td class="${cls}">${s.target.toFixed(2)}</td>
+                <td>${s.strength.toFixed(0)} ${bar}</td>
+                <td class="${cls}">${s.side}</td>
+            </tr>`;
+        }).join("");
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">Error: ${err}</td></tr>`;
+    }
+}
+
+// ── Analytics tab (attribution · drawdowns · benchmark) ─────────────────────────
+let analyticsBenchChart = null;
+
+async function loadAnalytics() {
+    loadBenchmark();
+    loadAttribution();
+    loadDrawdowns();
+}
+
+async function loadBenchmark() {
+    try {
+        const res = await fetch("/api/tsmom/benchmark?initial_equity=10000");
+        if (!res.ok) return;
+        const d = await res.json();
+        const s = d.stats || {};
+        const pct = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+        const aEl = document.getElementById("an-alpha");
+        aEl.textContent = pct(s.alpha_ann);
+        aEl.className = "metric-value " + (s.alpha_ann >= 0 ? "txt-profit" : "txt-loss");
+        document.getElementById("an-beta").textContent = s.beta.toFixed(3);
+        document.getElementById("an-corr").textContent = `corr ${s.correlation.toFixed(2)}`;
+        document.getElementById("an-ir").textContent = s.information_ratio.toFixed(2);
+        document.getElementById("an-capture").textContent =
+            `${s.up_capture.toFixed(2)} / ${s.down_capture.toFixed(2)}`;
+
+        const ctx = document.getElementById("an-benchmark-chart").getContext("2d");
+        const labels = d.strategy_equity.map(p => p.t);
+        const strat = d.strategy_equity.map(p => p.v);
+        const bench = d.benchmark_equity.map(p => p.v);
+        const datasets = [
+            { label: 'TSMOM Book', data: strat, borderColor: '#00f2fe',
+              backgroundColor: 'rgba(0,242,254,0.05)', borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0 },
+            { label: d.benchmark_label || 'Buy & Hold BTC', data: bench, borderColor: '#8a93a6',
+              borderDash: [5, 4], borderWidth: 1.5, fill: false, tension: 0.1, pointRadius: 0 },
+        ];
+        if (analyticsBenchChart) {
+            analyticsBenchChart.data.labels = labels;
+            analyticsBenchChart.data.datasets[0].data = strat;
+            analyticsBenchChart.data.datasets[1].data = bench;
+            analyticsBenchChart.update();
+        } else {
+            analyticsBenchChart = new Chart(ctx, {
+                type: 'line', data: { labels, datasets },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { display: true, labels: { color: '#5c667e', boxWidth: 12 } } },
+                    scales: {
+                        x: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e', maxTicksLimit: 8 } },
+                        y: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e' } }
+                    }
+                }
+            });
+        }
+    } catch (err) { /* best-effort */ }
+}
+
+function renderAttrTable(tbodyId, rows) {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody) return;
+    tbody.innerHTML = rows.map(r => {
+        const c = (r.contribution * 100);
+        const cls = c >= 0 ? "txt-profit" : "txt-loss";
+        return `<tr>
+            <td><strong>${r.bucket}</strong></td>
+            <td class="${cls}">${c >= 0 ? "+" : ""}${c.toFixed(1)}%</td>
+            <td class="text-dim">${(r.pct_of_total * 100).toFixed(0)}%</td>
+        </tr>`;
+    }).join("");
+}
+
+async function loadAttribution() {
+    try {
+        const res = await fetch("/api/tsmom/attribution?funding_bps=1");
+        if (!res.ok) return;
+        const d = await res.json();
+        document.getElementById("an-attr-total").textContent =
+            `book total: ${(d.total_return_compound * 100).toFixed(0)}% (compound) · additive decomposition below`;
+        renderAttrTable("attr-direction", d.by_direction);
+        renderAttrTable("attr-asset", d.by_asset);
+        renderAttrTable("attr-year", d.by_year);
+        renderAttrTable("attr-regime", d.by_regime);
+    } catch (err) { /* best-effort */ }
+}
+
+async function loadDrawdowns() {
+    const tbody = document.getElementById("dd-tbody");
+    try {
+        const res = await fetch("/api/tsmom/drawdowns?top=10");
+        if (!res.ok) {
+            const e = await res.json().catch(() => ({}));
+            tbody.innerHTML = `<tr><td colspan="7" class="empty-row">${e.detail || "Failed to load drawdowns."}</td></tr>`;
+            return;
+        }
+        const d = await res.json();
+        const day = s => s ? s.slice(0, 10) : "—";
+        const dur = v => (v === null || v === undefined) ? "—" : `${v.toFixed(0)}d`;
+        if (!d.drawdowns.length) {
+            tbody.innerHTML = `<tr><td colspan="7" class="empty-row">No drawdowns beyond the noise threshold.</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = d.drawdowns.map(p => `
+            <tr>
+                <td>${day(p.start)}</td>
+                <td>${day(p.trough)}</td>
+                <td>${p.ongoing ? '<span class="txt-loss">ongoing</span>' : day(p.recovery)}</td>
+                <td class="txt-loss">${(p.depth * 100).toFixed(1)}%</td>
+                <td>${dur(p.days_to_trough)}</td>
+                <td>${dur(p.recovery_days)}</td>
+                <td>${dur(p.duration_days)}</td>
+            </tr>`).join("");
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">Error: ${err}</td></tr>`;
     }
 }
