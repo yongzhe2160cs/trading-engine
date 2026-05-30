@@ -45,11 +45,25 @@ real data. Each has its own module, runner, and findings write-up in `results/`:
 
 - **Time-Series Momentum — TSMOM (`strategy/tsmom.py`).** Direction = sign of the
   trailing N-bar return; position vol-targeted (Moskowitz-Ooi-Pedersen 2012).
-  **A real, generalising edge on ETH**: at lookback 336 bars the out-of-sample
-  Sharpe is ~1.2 with +44.7% return while buy-&-hold lost 21.7% over the same
-  window, and OOS > IS (robust, not overfit). BTC is OOS-negative and SOL
-  collapses OOS, so **deploy on ETH only**. The first positive-edge signal found.
-  (`run_tsmom_compare.py`, `results/TSMOM_FINDINGS.md`.)
+  **The one survivor — a real, statistically significant edge, concentrated in
+  SOL at the long lookback.** Across four independent screens the picture
+  converged: a single 70/30 split first flagged an ETH edge (`TSMOM_FINDINGS.md`),
+  but rigorous validation downgraded it to *borderline* and isolated **SOL
+  lb=720** as the one config that clears the project's |t|>=2 fold bar at both 6
+  and 12 folds (`TSMOM_VALIDATION.md`). The higher-power **return-level test**
+  (Newey-West HAC t-stat + stationary-bootstrap Sharpe CI, `analysis/significance.py`)
+  then confirms **SOL lb=720 is genuinely significant** (HAC p=0.032, bootstrap
+  95% Sharpe CI [+0.09, +1.84] excludes zero) — the same config two independent
+  frameworks agree on. The **universe study** (`run_tsmom_universe.py`) refutes
+  the textbook "just add more assets" fix: on an 11-coin universe the naive pool
+  (t=0.54) is far weaker than the 3-major book (t=2.19), because crypto momentum
+  is asset-heterogeneous (SOL/ETH/AVAX carry it; LTC is *anti*-momentum, wf
+  t=-2.74). **Deploy stance: SOL lb=720 is the defensible single-name candidate
+  (small size, keep validating); the 3-major book is a boundary diversifier.**
+  Multi-horizon signal blending (`TsmomParams.lookbacks`) is available but
+  dilutes the clean-momentum winners. (`run_tsmom_compare.py`,
+  `run_tsmom_validate.py`, `run_tsmom_universe.py`, `run_tsmom_significance.py`;
+  `results/TSMOM_*_FINDINGS.md` + `TSMOM_VALIDATION.md`.)
 - **Delta-neutral funding-rate arb (`strategy/funding_arb.py`) — refuted at real
   costs.** Mean funding (~0.14-0.23 bp/interval on OKX BTC/ETH/SOL) is far below
   the ~30 bp two-leg round-trip cost, so threshold entry churns and bleeds ~-12%
@@ -63,7 +77,9 @@ real data. Each has its own module, runner, and findings write-up in `results/`:
   (`run_statarb_compare.py`, `results/STATARB_FINDINGS.md`.)
 
 The recurring lesson: high-turnover strategies on 1h crypto bars are
-cost-dominated. The one survivor (ETH TSMOM) is low-turnover and directional.
+cost-dominated. The one survivor (SOL/majors TSMOM) is low-turnover and
+directional — and its edge is concentrated in a single name, not spread across
+the universe (naive breadth adds cost faster than alpha).
 
 ### Forward test on Bybit testnet, then go live
 ```bash
@@ -127,6 +143,7 @@ Configure costs in `config/settings.py` (`TAKER_FEE_BPS`, `MAKER_FEE_BPS`, `FUND
 ## Evaluation tooling
 
 - `analysis/benchmark.py` — multi-seed harness on the **real engine**; `generator="gbm"` (random walk, measures cost drag) or `"realistic"` (GARCH vol clustering + momentum/mean-reversion + fat tails, tests strategy logic).
+- `analysis/significance.py` — return-level significance: Newey-West (HAC) t-stat on the mean, annualised Sharpe, and a stationary-bootstrap Sharpe CI. The higher-power complement to `edge_gate`'s conservative across-fold Sharpe t-ratio. (`run_tsmom_significance.py` applies it to TSMOM.)
 - `analysis/montecarlo.py` — bootstrap the trade sequence → return/maxDD distribution, P(loss), P(maxDD > threshold).
 - `analysis/portfolio.py` — combine per-symbol results into a portfolio view (summed equity, return correlation, diversification benefit).
 - `backtest/optimizer.py` — grid search + walk-forward; default objective is `sharpe_daily`.
