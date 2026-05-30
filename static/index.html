@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Antigravity | Automated Crypto Trading Engine</title>
+    <!-- Google Fonts: Inter and JetBrains Mono for a clean quantitative/coding aesthetic -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- TradingView Lightweight Charts CDN -->
+    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+    
+    <!-- Chart.js CDN for Equity curves -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- Link to custom premium stylesheet -->
+    <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="logo-area">
+                <div class="logo-icon">▲</div>
+                <span class="logo-text">ANTIGRAVITY</span>
+                <span class="logo-sub">TRADER</span>
+            </div>
+            
+            <nav class="sidebar-nav">
+                <button class="nav-btn active" id="nav-forward" onclick="switchTab('forward')">
+                    <span class="btn-icon">⚡</span> Live Testing
+                </button>
+                <button class="nav-btn" id="nav-backtest" onclick="switchTab('backtest')">
+                    <span class="btn-icon">📈</span> Backtesting
+                </button>
+                <button class="nav-btn" id="nav-optimize" onclick="switchTab('optimize')">
+                    <span class="btn-icon">🧬</span> Optimization
+                </button>
+                <button class="nav-btn" id="nav-settings" onclick="switchTab('settings')">
+                    <span class="btn-icon">⚙️</span> Broker & Config
+                </button>
+            </nav>
+            
+            <div class="sidebar-footer">
+                <div class="engine-pulse">
+                    <div class="pulse-dot idle" id="status-pulse"></div>
+                    <span class="pulse-text" id="status-text">Engine: IDLE</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="main-content">
+            
+            <!-- SECTION 1: LIVE FORWARD TESTING (PAPER TRADING) -->
+            <section id="sec-forward" class="content-section active">
+                <div class="header-banner">
+                    <div>
+                        <h1>Real-Time Forward Testing</h1>
+                        <p class="subtitle">Monitor automated algorithm execution on live public price feeds.</p>
+                    </div>
+                    <div class="header-controls">
+                        <select id="forward-symbol" class="styled-select">
+                            <option value="BTC/USDT">BTC/USDT</option>
+                            <option value="ETH/USDT" selected>ETH/USDT</option>
+                            <option value="SOL/USDT">SOL/USDT</option>
+                            <option value="DOGE/USDT">DOGE/USDT</option>
+                        </select>
+                        <select id="forward-timeframe" class="styled-select">
+                            <option value="1m" selected>1 min (Fast Demo)</option>
+                            <option value="5m">5 min</option>
+                            <option value="15m">15 min</option>
+                            <option value="1h">1 hour</option>
+                        </select>
+                        <button id="btn-forward-toggle" class="btn btn-success" onclick="toggleForwardTesting()">Start Forward Tester</button>
+                    </div>
+                </div>
+
+                <!-- Live Metrics Summary -->
+                <div class="metrics-grid">
+                    <div class="metric-card glass">
+                        <span class="metric-title">Virtual Account Value</span>
+                        <div class="metric-value" id="f-equity">$10,000.00</div>
+                        <span class="metric-change neutral" id="f-profit-pc">+0.00%</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Available Cash</span>
+                        <div class="metric-value" id="f-cash">$10,000.00</div>
+                        <span class="metric-detail">Mock USD Spot Balance</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Active Position Size</span>
+                        <div class="metric-value" id="f-pos-size">No Position</div>
+                        <span class="metric-change" id="f-unrealized-pnl">--</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Completed Trades</span>
+                        <div class="metric-value" id="f-trades">0</div>
+                        <span class="metric-detail" id="f-win-rate">Win Rate: 0%</span>
+                    </div>
+                </div>
+
+                <!-- Live Active Position Alert Banner -->
+                <div id="live-position-banner" class="alert-banner hidden">
+                    <div class="banner-title">🟢 ACTIVE LONG POSITION DETECTED</div>
+                    <div class="banner-details">
+                        <span>Entry Price: <strong id="lb-entry">$0.00</strong></span>
+                        <span>Stop Loss: <strong id="lb-sl">$0.00</strong></span>
+                        <span>Take Profit: <strong id="lb-tp">$0.00</strong></span>
+                        <span>Unrealized PnL: <strong id="lb-pnl" class="txt-profit">$0.00</strong></span>
+                    </div>
+                </div>
+
+                <!-- Visual Charts Section -->
+                <div class="charts-layout">
+                    <div class="chart-container main-chart glass">
+                        <div class="chart-header">
+                            <h3>Live Financial Interactive Candlesticks</h3>
+                            <span class="chart-legend" id="live-price-legend">--</span>
+                        </div>
+                        <div id="live-candle-chart" class="chart-viewport"></div>
+                    </div>
+                    
+                    <div class="chart-container side-chart glass">
+                        <div class="chart-header">
+                            <h3>Real-Time Equity Growth</h3>
+                        </div>
+                        <div class="chart-viewport-wrapper">
+                            <canvas id="live-equity-chart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Live Terminal Log & Completed Trades -->
+                <div class="dual-columns">
+                    <div class="panel glass log-panel">
+                        <div class="panel-header">
+                            <h3>Engine Live Audit Terminal</h3>
+                            <button class="btn btn-sm btn-clear" onclick="clearLiveLogs()">Clear Logs</button>
+                        </div>
+                        <div class="terminal-body" id="live-terminal">
+                            <div class="log-line text-dim">[SYSTEM] Ready. Press "Start Forward Tester" to stream evaluations...</div>
+                        </div>
+                    </div>
+
+                    <div class="panel glass table-panel">
+                        <div class="panel-header">
+                            <h3>Live Forward Trades Ledger</h3>
+                        </div>
+                        <div class="table-wrapper">
+                            <table id="live-trades-table" class="styled-table">
+                                <thead>
+                                    <tr>
+                                        <th>Direction</th>
+                                        <th>Entry Price</th>
+                                        <th>Exit Price</th>
+                                        <th>Net Profit ($)</th>
+                                        <th>PnL (%)</th>
+                                        <th>Exit Trigger</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="empty-row">
+                                        <td colspan="6">No live trades recorded yet. Waiting for market action...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 2: HISTORICAL BACKTESTING -->
+            <section id="sec-backtest" class="content-section">
+                <div class="header-banner">
+                    <div>
+                        <h1>Historical Backtesting Sandbox</h1>
+                        <p class="subtitle">Simulate strategy performance over high-fidelity historical data sets.</p>
+                    </div>
+                </div>
+
+                <!-- Backtest Form Controls -->
+                <div class="backtest-form glass">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Symbol</label>
+                            <select id="b-symbol" class="styled-select">
+                                <option value="BTC/USDT" selected>BTC/USDT</option>
+                                <option value="ETH/USDT">ETH/USDT</option>
+                                <option value="SOL/USDT">SOL/USDT</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Timeframe</label>
+                            <select id="b-timeframe" class="styled-select">
+                                <option value="15m">15 min</option>
+                                <option value="1h" selected>1 hour</option>
+                                <option value="4h">4 hours</option>
+                                <option value="1d">1 day</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Start Date</label>
+                            <input type="date" id="b-start" class="styled-input" value="2025-01-01">
+                        </div>
+                        <div class="form-group">
+                            <label>End Date</label>
+                            <input type="date" id="b-end" class="styled-input" value="2026-05-01">
+                        </div>
+                        <div class="form-group">
+                            <label>Initial Balance ($)</label>
+                            <input type="number" id="b-capital" class="styled-input" value="10000">
+                        </div>
+                    </div>
+
+                    <div class="form-row spacer-top">
+                        <div class="form-group">
+                            <label>Fast EMA Period</label>
+                            <input type="number" id="b-fast-ema" class="styled-input" value="9">
+                        </div>
+                        <div class="form-group">
+                            <label>Slow EMA Period</label>
+                            <input type="number" id="b-slow-ema" class="styled-input" value="21">
+                        </div>
+                        <div class="form-group">
+                            <label>ATR SL Multiplier</label>
+                            <input type="number" id="b-atr-mult" class="styled-input" step="0.1" value="2.5">
+                        </div>
+                        <div class="form-group">
+                            <label>RSI Oversold Level</label>
+                            <input type="number" id="b-rsi-low" class="styled-input" value="30">
+                        </div>
+                        <div class="form-group">
+                            <label>RSI Overbought Level</label>
+                            <input type="number" id="b-rsi-high" class="styled-input" value="70">
+                        </div>
+                    </div>
+
+                    <div class="form-row spacer-top flex-align-center">
+                        <div class="form-group checkbox-group">
+                            <input type="checkbox" id="b-shorting">
+                            <label for="b-shorting">Enable Short Trading (Margin)</label>
+                        </div>
+                        <button class="btn btn-primary btn-run" onclick="runBacktest()">Run Backtest Simulation</button>
+                    </div>
+                </div>
+
+                <!-- Backtest Results (Initially Hidden) -->
+                <div id="backtest-results-container" class="hidden">
+                    <div class="metrics-grid">
+                        <div class="metric-card glass glow-accent">
+                            <span class="metric-title">Net Profit</span>
+                            <div class="metric-value" id="br-net-profit">$0.00</div>
+                            <span class="metric-change" id="br-net-profit-pc">+0.00%</span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Maximum Drawdown</span>
+                            <div class="metric-value txt-loss" id="br-max-dd">0.00%</div>
+                            <span class="metric-detail" id="br-max-dd-usd">$0.00</span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Sharpe Ratio</span>
+                            <div class="metric-value" id="br-sharpe">0.00</div>
+                            <span class="metric-detail">Sortino Ratio: <strong id="br-sortino">0.00</strong></span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Profit Factor</span>
+                            <div class="metric-value" id="br-pf">0.00</div>
+                            <span class="metric-detail" id="br-recovery-factor">Recovery Factor: --</span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Total Trades Run</span>
+                            <div class="metric-value" id="br-total-trades">0</div>
+                            <span class="metric-change success" id="br-win-rate">Win Rate: 0.00%</span>
+                        </div>
+                    </div>
+
+                    <!-- Charts Area -->
+                    <div class="charts-layout">
+                        <div class="chart-container main-chart glass">
+                            <div class="chart-header">
+                                <h3>Historical Trades Overlay Chart</h3>
+                            </div>
+                            <div id="backtest-candle-chart" class="chart-viewport"></div>
+                        </div>
+                        
+                        <div class="chart-container side-chart glass">
+                            <div class="chart-header">
+                                <h3>Equity Growth & Drawdown</h3>
+                            </div>
+                            <div class="chart-viewport-wrapper">
+                                <canvas id="backtest-equity-chart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Trades Ledger -->
+                    <div class="panel glass">
+                        <div class="panel-header">
+                            <h3>Full Backtest Trades Ledger</h3>
+                        </div>
+                        <div class="table-wrapper ledger-wrapper">
+                            <table id="backtest-trades-table" class="styled-table">
+                                <thead>
+                                    <tr>
+                                        <th>Type</th>
+                                        <th>Entry Time</th>
+                                        <th>Exit Time</th>
+                                        <th>Entry Price</th>
+                                        <th>Exit Price</th>
+                                        <th>Base Fee ($)</th>
+                                        <th>Net Profit ($)</th>
+                                        <th>PnL (%)</th>
+                                        <th>Exit Reason</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <!-- Populated dynamically -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 3: WALK-FORWARD OPTIMIZATION -->
+            <section id="sec-optimize" class="content-section">
+                <div class="header-banner">
+                    <div>
+                        <h1>Walk-Forward Optimization Engine</h1>
+                        <p class="subtitle">Search the parameter space for configurations that perform best out-of-sample.</p>
+                    </div>
+                </div>
+
+                <!-- Optimization Parameters -->
+                <div class="backtest-form glass">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Symbol</label>
+                            <select id="o-symbol" class="styled-select">
+                                <option value="BTC/USDT" selected>BTC/USDT</option>
+                                <option value="ETH/USDT">ETH/USDT</option>
+                                <option value="SOL/USDT">SOL/USDT</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Timeframe</label>
+                            <select id="o-timeframe" class="styled-select">
+                                <option value="15m">15 min</option>
+                                <option value="1h" selected>1 hour</option>
+                                <option value="4h">4 hours</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Start Date</label>
+                            <input type="date" id="o-start" class="styled-input" value="2025-01-01">
+                        </div>
+                        <div class="form-group">
+                            <label>End Date</label>
+                            <input type="date" id="o-end" class="styled-input" value="2026-05-01">
+                        </div>
+                    </div>
+
+                    <div class="form-row spacer-top">
+                        <div class="form-group">
+                            <label>Fast EMA Search Space</label>
+                            <div class="multi-inputs">
+                                <input type="number" id="o-fast-1" class="styled-input inline-num" value="9">
+                                <input type="number" id="o-fast-2" class="styled-input inline-num" value="12">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Slow EMA Search Space</label>
+                            <div class="multi-inputs">
+                                <input type="number" id="o-slow-1" class="styled-input inline-num" value="21">
+                                <input type="number" id="o-slow-2" class="styled-input inline-num" value="26">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>ATR Multipliers Space</label>
+                            <div class="multi-inputs">
+                                <input type="number" id="o-atr-1" class="styled-input inline-num" step="0.5" value="2.0">
+                                <input type="number" id="o-atr-2" class="styled-input inline-num" step="0.5" value="3.0">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>RSI Oversold/bought Space</label>
+                            <div class="multi-inputs">
+                                <input type="number" id="o-rsi-low" class="styled-input inline-num" value="30">
+                                <input type="number" id="o-rsi-high" class="styled-input inline-num" value="70">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-row spacer-top flex-align-center">
+                        <div class="form-group checkbox-group">
+                            <input type="checkbox" id="o-shorting">
+                            <label for="o-shorting">Enable Short Trading (Margin)</label>
+                        </div>
+                        <button class="btn btn-accent btn-run" onclick="runOptimization()">Launch Grid Optimizer</button>
+                    </div>
+                </div>
+
+                <!-- Optimization Results Grid (Initially Hidden) -->
+                <div id="optimize-results-container" class="hidden">
+                    
+                    <div class="alert-banner premium-alert">
+                        <div class="banner-title">🧬 OPTIMAL PARAMETER SET SELECTION</div>
+                        <div class="banner-details font-mono">
+                            <span>Fast EMA: <strong id="or-fast">--</strong></span>
+                            <span>Slow EMA: <strong id="or-slow">--</strong></span>
+                            <span>ATR Mult: <strong id="or-atr">--</strong></span>
+                            <span>RSI Oversold: <strong id="or-rsi-l">--</strong></span>
+                            <span>RSI Overbought: <strong id="or-rsi-h">--</strong></span>
+                        </div>
+                    </div>
+
+                    <div class="metrics-grid">
+                        <div class="metric-card glass glow-accent">
+                            <span class="metric-title">Out-of-Sample Net Profit</span>
+                            <div class="metric-value" id="or-net-profit">$0.00</div>
+                            <span class="metric-change" id="or-net-profit-pc">+0.00%</span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Out-of-Sample Max DD</span>
+                            <div class="metric-value txt-loss" id="or-max-dd">0.00%</div>
+                            <span class="metric-detail" id="or-max-dd-usd">$0.00</span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Out-of-Sample Sharpe</span>
+                            <div class="metric-value" id="or-sharpe">0.00</div>
+                            <span class="metric-detail">Sortino Ratio: <strong id="or-sortino">0.00</strong></span>
+                        </div>
+                        <div class="metric-card glass">
+                            <span class="metric-title">Out-of-Sample Win Rate</span>
+                            <div class="metric-value" id="or-win-rate">0.00%</div>
+                            <span class="metric-detail" id="or-pf">Profit Factor: <strong>0.00</strong></span>
+                        </div>
+                    </div>
+
+                    <!-- Side-by-side Chart & Grid -->
+                    <div class="charts-layout">
+                        <div class="chart-container main-chart glass">
+                            <div class="chart-header">
+                                <h3>Out-of-Sample Test Validation Equity</h3>
+                            </div>
+                            <div class="chart-viewport-wrapper">
+                                <canvas id="optimize-equity-chart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="panel glass side-panel-list">
+                            <div class="panel-header">
+                                <h3>In-Sample Permutation Rankings</h3>
+                            </div>
+                            <div class="list-wrapper">
+                                <table id="optimize-ranking-table" class="styled-table small-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Fast/Slow</th>
+                                            <th>ATR</th>
+                                            <th>RSI L/H</th>
+                                            <th>Net Profit (%)</th>
+                                            <th>Sharpe</th>
+                                            <th>Max DD (%)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <!-- Dynamically added -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 4: SETTINGS & BROKER -->
+            <section id="sec-settings" class="content-section">
+                <div class="header-banner">
+                    <div>
+                        <h1>Broker Integration & Exchange Configuration</h1>
+                        <p class="subtitle">Select the exchange broker and manage secure live/paper credentials.</p>
+                    </div>
+                </div>
+
+                <div class="settings-grid">
+                    <!-- Exchange Configuration -->
+                    <div class="panel glass">
+                        <div class="panel-header">
+                            <h3>Unified Exchange Settings</h3>
+                        </div>
+                        <div class="panel-body form-body">
+                            <div class="form-group-block">
+                                <label>Target Broker / Exchange</label>
+                                <select id="s-exchange" class="styled-select block-select">
+                                    <option value="binance">Binance (Standard spot and derivatives)</option>
+                                    <option value="coinbase">Coinbase Advanced Trade (Sleek USA regulated)</option>
+                                    <option value="kraken">Kraken (High reliability & low fees)</option>
+                                    <option value="okx">OKX Spot & Futures (High liquidity)</option>
+                                    <option value="bybit">Bybit Derivatives</option>
+                                </select>
+                            </div>
+                            
+                            <div class="form-group-block spacer-top">
+                                <label>Trading Environment</label>
+                                <div class="radio-group">
+                                    <label class="radio-label">
+                                        <input type="radio" name="s-env" value="paper" checked>
+                                        <span>Paper Trading (Free public endpoints - Simulated orders)</span>
+                                    </label>
+                                    <label class="radio-label spacer-top-sm">
+                                        <input type="radio" name="s-env" value="live">
+                                        <span>Live Broker Trading (Requires authenticated API keys below)</span>
+                                    </label>
+                                </div>
+                            </div>
+                            
+                            <div class="form-group-block spacer-top">
+                                <label>Exchange API Key</label>
+                                <input type="password" id="s-apikey" class="styled-input block-input" placeholder="Enter exchange production API Key...">
+                            </div>
+
+                            <div class="form-group-block spacer-top">
+                                <label>Exchange Secret Key</label>
+                                <input type="password" id="s-secret" class="styled-input block-input" placeholder="Enter exchange production API Secret...">
+                            </div>
+
+                            <button class="btn btn-primary spacer-top" onclick="saveSettings()">Save Configuration</button>
+                        </div>
+                    </div>
+
+                    <!-- Risk Control Settings -->
+                    <div class="panel glass">
+                        <div class="panel-header">
+                            <h3>Quantitative Risk & Engine Parameters</h3>
+                        </div>
+                        <div class="panel-body form-body">
+                            <div class="form-group-block">
+                                <label>Risk-to-Capital Ratio (per trade)</label>
+                                <select id="s-risk" class="styled-select block-select">
+                                    <option value="0.005">0.5% Capital Risk (Conservative)</option>
+                                    <option value="0.01" selected>1.0% Capital Risk (Standard)</option>
+                                    <option value="0.015">1.5% Capital Risk (Moderate)</option>
+                                    <option value="0.02">2.0% Capital Risk (Aggressive)</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group-block spacer-top">
+                                <label>Default Trading Execution Fee (%)</label>
+                                <input type="number" id="s-fee" class="styled-input block-input" step="0.001" value="0.001">
+                            </div>
+
+                            <div class="form-group-block spacer-top">
+                                <label>Average Order Slippage (%)</label>
+                                <input type="number" id="s-slippage" class="styled-input block-input" step="0.0001" value="0.0005">
+                            </div>
+
+                            <div class="form-group-block spacer-top">
+                                <label>Trading Simulation Engine</label>
+                                <select id="s-tester" class="styled-select block-select">
+                                    <option value="event">Event-Driven (High fidelity queue & real stops)</option>
+                                    <option value="vector">Vectorized (Rapid mathematical prototyping)</option>
+                                </select>
+                            </div>
+
+                            <button class="btn btn-accent spacer-top" onclick="saveSettings()">Apply Quantitative Rules</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            
+        </main>
+    </div>
+    
+    <!-- Script loading core application logic -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
