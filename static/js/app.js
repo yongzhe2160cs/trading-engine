@@ -905,3 +905,127 @@ async function saveSettings() {
         saveBtn.disabled = false;
     }
 }
+
+// ── TSMOM signal & deploy gate ──────────────────────────────────────────────
+
+async function loadTsmomSignal() {
+    const btn = document.getElementById("btn-tsmom-refresh");
+    const tbody = document.getElementById("tsmom-tbody");
+    const equity = document.getElementById("t-equity").value || 10000;
+    const original = btn.textContent;
+    btn.textContent = "Loading…"; btn.disabled = true;
+    try {
+        const res = await fetch(`/api/tsmom/signal?equity=${encodeURIComponent(equity)}`);
+        if (!res.ok) {
+            const err = await res.json();
+            tbody.innerHTML = `<tr><td colspan="7" class="empty-row">${err.detail || "Failed to load signal."}</td></tr>`;
+            return;
+        }
+        const data = await res.json();
+        const c = data.config;
+        document.getElementById("t-config").textContent =
+            `lb=${c.lookback} · vol-tgt ${(c.target_vol*100).toFixed(0)}% · lev ${c.max_leverage} · rebalance ${c.rebalance}h`;
+        document.getElementById("t-capital").textContent =
+            `Equity $${Number(data.equity).toLocaleString()} · $${Number(data.capital_per_leg).toLocaleString()}/leg`;
+        loadTsmomBacktest();  // refresh the track record alongside the signal
+        tbody.innerHTML = data.legs.map(leg => {
+            const sideClass = leg.side === "LONG" ? "txt-profit" : leg.side === "SHORT" ? "txt-loss" : "";
+            return `<tr>
+                <td><strong>${leg.symbol}</strong></td>
+                <td>${leg.asof}</td>
+                <td>${leg.direction.toFixed(2)}</td>
+                <td>${leg.weight.toFixed(2)}</td>
+                <td>${leg.target.toFixed(2)}</td>
+                <td class="${sideClass}">${leg.side}</td>
+                <td class="${sideClass}">$${Number(leg.notional).toLocaleString()}</td>
+            </tr>`;
+        }).join("");
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">Error: ${err}</td></tr>`;
+    } finally {
+        btn.textContent = original; btn.disabled = false;
+    }
+}
+
+let tsmomEquityChart = null;
+
+async function loadTsmomBacktest() {
+    try {
+        const res = await fetch("/api/tsmom/backtest?initial_equity=10000");
+        if (!res.ok) return;
+        const d = await res.json();
+        const m = d.metrics;
+        const pct = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+        const retEl = document.getElementById("t-bt-return");
+        retEl.textContent = pct(m.total_return);
+        retEl.className = "metric-value " + (m.total_return >= 0 ? "txt-profit" : "txt-loss");
+        document.getElementById("t-bt-cagr").textContent = `CAGR: ${pct(m.cagr)}`;
+        document.getElementById("t-bt-sharpe").textContent = m.sharpe.toFixed(2);
+        document.getElementById("t-bt-dd").textContent = pct(m.max_drawdown);
+        document.getElementById("t-bt-calmar").textContent = `Calmar: ${m.calmar.toFixed(2)}`;
+        document.getElementById("t-bt-corr").textContent = m.avg_pairwise_corr.toFixed(2);
+
+        const ctx = document.getElementById("tsmom-equity-chart").getContext("2d");
+        const labels = d.equity.map(p => p.t);
+        const values = d.equity.map(p => p.v);
+        if (tsmomEquityChart) {
+            tsmomEquityChart.data.labels = labels;
+            tsmomEquityChart.data.datasets[0].data = values;
+            tsmomEquityChart.update();
+        } else {
+            tsmomEquityChart = new Chart(ctx, {
+                type: 'line',
+                data: { labels, datasets: [{
+                    label: 'Book Equity ($)', data: values,
+                    borderColor: '#00f2fe', backgroundColor: 'rgba(0, 242, 254, 0.05)',
+                    borderWidth: 2, fill: true, tension: 0.1, pointRadius: 0
+                }]},
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e', maxTicksLimit: 8 } },
+                        y: { grid: { color: 'rgba(255,255,255,0.02)' }, ticks: { color: '#5c667e' } }
+                    }
+                }
+            });
+        }
+    } catch (err) { /* chart is best-effort */ }
+}
+
+async function loadTsmomGate() {
+    const btn = document.getElementById("btn-tsmom-gate");
+    const verdict = document.getElementById("t-gate-verdict");
+    const original = btn.textContent;
+    btn.textContent = "Running…"; btn.disabled = true;
+    verdict.textContent = "running…";
+    try {
+        const res = await fetch("/api/tsmom/gate?n_boot=1000");
+        if (!res.ok) {
+            const err = await res.json();
+            verdict.textContent = "error";
+            document.getElementById("t-gate-detail").textContent = err.detail || "gate failed";
+            return;
+        }
+        const d = await res.json();
+        const b = d.book_return_level, s = d.sol_fold;
+        verdict.textContent = d.passed ? "✅ PASS" : "❌ FAIL";
+        verdict.className = "metric-value " + (d.passed ? "txt-profit" : "txt-loss");
+        document.getElementById("t-gate-detail").textContent =
+            d.passed ? "clears both significance bars" : "does not clear both bars";
+        document.getElementById("t-gate-sharpe").textContent = b.sharpe.toFixed(2);
+        document.getElementById("t-gate-ci").textContent =
+            `95% CI: [${b.ci_low.toFixed(2)}, ${b.ci_high.toFixed(2)}]`;
+        const pEl = document.getElementById("t-gate-p");
+        pEl.textContent = b.hac_p.toFixed(3);
+        pEl.className = "metric-value " + (b.hac_p < 0.05 ? "txt-profit" : "txt-loss");
+        const solEl = document.getElementById("t-gate-sol");
+        solEl.textContent = `${s.verdict} (t=${s.t})`;
+        solEl.className = "metric-value " + (s.verdict === "PASS" ? "txt-profit" : "txt-loss");
+    } catch (err) {
+        verdict.textContent = "error";
+        document.getElementById("t-gate-detail").textContent = String(err);
+    } finally {
+        btn.textContent = original; btn.disabled = false;
+    }
+}

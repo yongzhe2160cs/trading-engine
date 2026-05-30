@@ -38,6 +38,9 @@
                 <button class="nav-btn" id="nav-optimize" onclick="switchTab('optimize')">
                     <span class="btn-icon">🧬</span> Optimization
                 </button>
+                <button class="nav-btn" id="nav-tsmom" onclick="switchTab('tsmom')">
+                    <span class="btn-icon">🎯</span> TSMOM Signal
+                </button>
                 <button class="nav-btn" id="nav-settings" onclick="switchTab('settings')">
                     <span class="btn-icon">⚙️</span> Broker & Config
                 </button>
@@ -473,6 +476,96 @@
                                 </table>
                             </div>
                         </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 3b: TSMOM SIGNAL (the validated survivor) -->
+            <section id="sec-tsmom" class="content-section">
+                <div class="header-banner">
+                    <div>
+                        <h1>TSMOM — Time-Series Momentum</h1>
+                        <p class="subtitle">The one strategy that clears the significance bars (lb=720, daily rebalance, BTC/ETH/SOL). Target positions are advisory — no orders are placed.</p>
+                    </div>
+                    <div class="header-controls">
+                        <input type="number" id="t-equity" class="styled-input" value="10000" title="Account equity (USD)">
+                        <button id="btn-tsmom-refresh" class="btn btn-success" onclick="loadTsmomSignal()">Refresh Signal</button>
+                        <button id="btn-tsmom-gate" class="btn" onclick="loadTsmomGate()">Run Deploy Gate</button>
+                    </div>
+                </div>
+
+                <!-- Deploy gate verdict -->
+                <div class="metrics-grid">
+                    <div class="metric-card glass">
+                        <span class="metric-title">Deploy Gate</span>
+                        <div class="metric-value" id="t-gate-verdict">— (run gate)</div>
+                        <span class="metric-detail" id="t-gate-detail">return-level book + SOL fold |t|≥2</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Book Sharpe (ann.)</span>
+                        <div class="metric-value" id="t-gate-sharpe">--</div>
+                        <span class="metric-detail" id="t-gate-ci">95% CI: --</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Book HAC p-value</span>
+                        <div class="metric-value" id="t-gate-p">--</div>
+                        <span class="metric-detail">significant if &lt; 0.05</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">SOL Fold Test</span>
+                        <div class="metric-value" id="t-gate-sol">--</div>
+                        <span class="metric-detail">|t| ≥ 2 across 12 folds</span>
+                    </div>
+                </div>
+
+                <!-- Today's target positions -->
+                <div class="panel glass table-panel">
+                    <div class="panel-header">
+                        <h3>Today's Target Positions <span class="chart-legend" id="t-config">--</span></h3>
+                        <span class="metric-detail" id="t-capital">--</span>
+                    </div>
+                    <div class="table-wrapper">
+                        <table id="tsmom-table" class="styled-table">
+                            <thead>
+                                <tr>
+                                    <th>Asset</th><th>As-of (UTC)</th><th>Direction</th>
+                                    <th>Weight</th><th>Target</th><th>Side</th><th>Notional ($)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tsmom-tbody">
+                                <tr><td colspan="7" class="empty-row">Click “Refresh Signal” to load today's targets.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Historical performance of the 3-major book -->
+                <div class="metrics-grid">
+                    <div class="metric-card glass">
+                        <span class="metric-title">Book Total Return</span>
+                        <div class="metric-value" id="t-bt-return">--</div>
+                        <span class="metric-detail" id="t-bt-cagr">CAGR: --</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Book Sharpe</span>
+                        <div class="metric-value" id="t-bt-sharpe">--</div>
+                        <span class="metric-detail">net of fees + funding</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Max Drawdown</span>
+                        <div class="metric-value" id="t-bt-dd">--</div>
+                        <span class="metric-detail" id="t-bt-calmar">Calmar: --</span>
+                    </div>
+                    <div class="metric-card glass">
+                        <span class="metric-title">Avg Pairwise Corr</span>
+                        <div class="metric-value" id="t-bt-corr">--</div>
+                        <span class="metric-detail">diversification across legs</span>
+                    </div>
+                </div>
+                <div class="panel glass">
+                    <div class="panel-header"><h3>Book Equity Curve (5.4y, $10k start)</h3></div>
+                    <div style="position: relative; height: 320px;">
+                        <canvas id="tsmom-equity-chart"></canvas>
                     </div>
                 </div>
             </section>
