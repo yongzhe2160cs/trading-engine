@@ -40,8 +40,17 @@ CSV columns are auto-detected (timestamp aliases, epoch ms/s or ISO, OHLCV casin
 
 ### Research-backed strategies (added after the EMA audit)
 
-Three further strategies were implemented test-first and screened on the same
-real data. Each has its own module, runner, and findings write-up in `results/`:
+Several strategies were implemented test-first and screened on the same real
+data. Each has its own module, runner, and findings write-up in `results/`.
+Verdicts at a glance (all net of realistic costs + funding):
+
+| Strategy | Module | Verdict |
+|----------|--------|---------|
+| **Time-Series Momentum (TSMOM)** | `strategy/tsmom.py` | ✅ **Survivor** — significant on the 3-major book (HAC p=0.008), daily rebalance, −19% DD |
+| Cross-Sectional Momentum (XSMOM) | `strategy/xsmom.py` | ❌ Refuted — dollar-neutral insignificant (p=0.17); long-only is just beta, −86% DD |
+| Funding-rate arb | `strategy/funding_arb.py` | ❌ Refuted — mean funding ≪ round-trip cost |
+| BTC-ETH Kalman stat-arb | `strategy/stat_arb.py` | ❌ Refuted — doesn't revert fast enough at 1h |
+| EMA crossover (original) | `strategy/signals.py` | ❌ ~Zero edge — under-participates, fails `edge_gate` |
 
 - **Time-Series Momentum — TSMOM (`strategy/tsmom.py`).** Direction = sign of the
   trailing N-bar return; position vol-targeted (Moskowitz-Ooi-Pedersen 2012).
@@ -92,6 +101,16 @@ real data. Each has its own module, runner, and findings write-up in `results/`:
   (OOS Sharpe -0.6 to -8.9): the pair doesn't mean-revert fast enough to beat
   two-leg costs. Would need finer frequency or a cointegration gate.
   (`run_statarb_compare.py`, `results/STATARB_FINDINGS.md`.)
+- **Cross-sectional momentum — XSMOM (`strategy/xsmom.py`) — refuted.** The
+  dollar-neutral complement to TSMOM (rank the universe daily, long top-N / short
+  bottom-N). On the same 11-asset universe and significance machinery: the
+  dollar-neutral book is not significant at any lookback (best HAC p=0.17) with
+  73–85% drawdowns (the short leg is toxic — crypto losers squeeze); the
+  long-only variant (Sharpe 0.95) is statistically *indistinguishable from
+  equal-weight buy & hold* (0.88) — just long-crypto beta, no selection edge —
+  with a −86% drawdown. Timing the trend works on crypto (TSMOM, −19% DD);
+  ranking names against each other does not. (`run_xsmom_compare.py`,
+  `results/XSMOM_FINDINGS.md`.)
 
 The recurring lesson: high-turnover strategies on 1h crypto bars are
 cost-dominated. The one survivor (TSMOM) is directional and only becomes
