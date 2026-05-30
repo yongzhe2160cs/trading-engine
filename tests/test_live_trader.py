@@ -1,0 +1,140 @@
+"""
+Parity tests for live/trader.py using a mock broker (no ccxt / network).
+
+Verifies the live entry path matches the backtest engine on the things that
+affect real-money sizing — notably ADX-strength position scaling, which the
+live trader previously failed to apply.
+"""
+import numpy as np
+import pandas as pd
+import pytest
+
+from dataclasses import replace
+from config.settings import StrategyParams, RiskParams
+from strategy.indicators import add_indicators
+from strategy.signals import generate_signals
+from data.synthetic import make_gbm_series
+import live.trader as lt
+from live.trader import LiveTrader
+from risk.manager import RiskManager
+
+P = StrategyParams(adx_filter=False)
+
+
+class MockBroker:
+    """Minimal stand-in for execution.broker.Broker."""
+    def __init__(self, equity=10_000.0):
+        self._equity = equity
+        self.orders = []
+        self.closed = []
+        self.sl_updates = []
+
+    def get_equity(self):          return self._equity
+    def get_position(self, sym):   return None          # always flat
+    def place_order(self, **kw):
+        self.orders.append(kw)
+        return {"id": f"MOCK-{len(self.orders)}", **kw}
+    def close_position(self, sym, side, size):
+        self.closed.append((sym, side, size)); return {"id": "C"}
+    def update_stop_loss(self, sym, sl):
+        self.sl_updates.append((sym, sl)); return True
+
+
+def _find_long_signal_slice(seed=44, days=200):
+    """Return (raw_slice, signal_ts) such that the slice's last CLOSED bar
+    (iloc[-2] after re-indicatoring) carries a long entry signal."""
+    raw  = make_gbm_series(days=days, seed=seed)
+    proc = generate_signals(add_indicators(raw, P), P)
+    cand = proc[(proc["signal"] == 1) & proc["sl_price"].notna() & proc["tp_price"].notna()]
+    assert len(cand) > 0, "no long signals generated for test"
+    ts  = cand.index[len(cand) // 2]           # a mid-series signal (well past warmup)
+    loc = raw.index.get_loc(ts)
+    return raw.iloc[: loc + 2], ts             # ts at position -2, next bar at -1
+
+
+def _proc_frame(raw_slice):
+    """Reproduce _process_symbol's joined frame: indicators + signal columns."""
+    df  = add_indicators(raw_slice, P)
+    sig = generate_signals(df, P)
+    return df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
+
+
+@pytest.fixture
+def trader(monkeypatch):
+    from live.state import clear_state
+    clear_state()                              # isolate from any prior state file
+    monkeypatch.setattr(lt, "STRATEGY", P)     # use adx-off params in the live path
+    return LiveTrader(symbols=["BTC/USDT:USDT"], broker=MockBroker())
+
+
+class TestLiveEntrySizing:
+    def test_places_order_on_signal(self, trader, monkeypatch):
+        raw_slice, _ = _find_long_signal_slice()
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw_slice)
+        trader._process_symbol("BTC/USDT:USDT")
+        assert len(trader.broker.orders) == 1
+        assert trader.broker.orders[0]["size"] > 0
+        assert trader.broker.orders[0]["side"] == "buy"
+
+    def test_size_includes_adx_scaling(self, trader, monkeypatch):
+        """The order size must equal size_position WITH adx_value — i.e. the
+        ADX-scaling parity fix is in effect."""
+        raw_slice, _ = _find_long_signal_slice()
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw_slice)
+
+        proc = _proc_frame(raw_slice)
+        last, cur = proc.iloc[-2], proc.iloc[-1]
+        entry, sl = cur["open"], last["sl_price"]
+        adx = float(last["adx"])
+
+        rm = RiskManager(equity=10_000.0)
+        expected = rm.size_position(entry, sl, symbol="BTC/USDT:USDT", adx_value=adx)
+
+        trader._process_symbol("BTC/USDT:USDT")
+        placed = trader.broker.orders[0]["size"]
+        assert placed == pytest.approx(expected, rel=1e-6)
+
+    def test_adx_scaling_actually_changes_size(self, monkeypatch):
+        """Guard: when ADX > reference, the adx-aware size differs from the
+        naive (no-adx) size — so the fix is observable, not a no-op."""
+        rm = RiskManager(equity=10_000.0)
+        # ADX well above the 25 reference → scaling should enlarge size
+        base = rm.size_position(100.0, 98.0, symbol="BTC/USDT:USDT")
+        scaled = rm.size_position(100.0, 98.0, symbol="BTC/USDT:USDT", adx_value=40.0)
+        assert scaled > base
+
+
+class TestLiveCloseRecordsResult:
+    def test_loss_increments_consec_counter(self, trader, monkeypatch):
+        """When the exchange closes a losing position, the live trader must
+        update the consecutive-loss counter (else that breaker is dead)."""
+        from risk.manager import Position
+        raw = make_gbm_series(days=60, seed=7)
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw)
+        proc = _proc_frame(raw)
+        last_close = float(proc.iloc[-1]["close"])
+
+        # Open a long entered ABOVE the current price → a loss on close
+        trader.risk.open_positions["BTC/USDT:USDT"] = Position(
+            symbol="BTC/USDT:USDT", side="long", entry=last_close * 1.1,
+            sl=last_close * 1.0, tp=last_close * 1.3, size=0.01,
+            sl_dist=last_close * 0.1, best_price=last_close * 1.1,
+        )
+        trader.broker = MockBroker()             # get_position → None (closed)
+        assert trader.risk._consec_losses == 0
+        trader._process_symbol("BTC/USDT:USDT")
+        assert trader.risk._consec_losses == 1
+        assert "BTC/USDT:USDT" not in trader.risk.open_positions
+        # per-symbol daily PnL recorded (negative)
+        assert trader.risk._symbol_daily_pnl["BTC/USDT:USDT"] < 0
+
+
+class TestLiveBlocksOnRisk:
+    def test_no_order_when_flat_and_no_signal(self, trader, monkeypatch):
+        # A flat, low-vol slice with no signal → no order
+        raw = make_gbm_series(days=60, seed=99)
+        monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw)
+        # Force the last closed bar to have no signal by using default (adx) params
+        monkeypatch.setattr(lt, "STRATEGY", StrategyParams(adx_filter=True, adx_threshold=100))
+        trader._process_symbol("BTC/USDT:USDT")
+        assert len(trader.broker.orders) == 0

@@ -14,13 +14,16 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from config.settings import (
-    SYMBOLS, TIMEFRAME, STRATEGY, POLL_INTERVAL_SEC
+    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC
 )
+from config.validate import print_validation_report, ConfigError
 from data.fetcher import fetch_ohlcv
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
 from execution.broker import Broker
+from live.state import save_state, load_state, clear_state
+from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
 from utils.logger import get_logger
 
 log = get_logger("live_trader")
@@ -40,14 +43,61 @@ _signal.signal(_signal.SIGINT, _handle_sigterm)
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 class LiveTrader:
-    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True):
+    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None):
         self.symbols   = symbols
         self.timeframe = timeframe
-        self.broker    = Broker(testnet=testnet)
+        # broker is injectable for testing (mock); defaults to the live Bybit broker
+        self.broker    = broker if broker is not None else Broker(testnet=testnet)
         equity         = self.broker.get_equity() or 10_000.0
         self.risk      = RiskManager(equity=equity)
+
+        # Restore position state from previous run
+        saved_positions = load_state()
+        for sym, pos in saved_positions.items():
+            if sym in self.symbols:
+                self.risk.open_positions[sym] = pos
+                log.info(f"  Restored: {sym} {pos.side} @ {pos.entry:.4f} "
+                         f"SL={pos.sl:.4f} BE={pos.be_triggered}")
+
+        # Validate configuration before any trading
+        if not print_validation_report(STRATEGY, RISK):
+            raise ConfigError("Config validation failed — fix errors before going live")
+
         log.info(f"LiveTrader started | equity={equity:.2f} USDT | testnet={testnet}")
         log.info(f"Symbols: {symbols} | TF: {timeframe}")
+
+        # Reconcile restored state with live exchange data
+        self._sync_with_exchange()
+
+    def _sync_with_exchange(self) -> None:
+        """
+        Reconcile our in-memory position state with what Bybit actually reports.
+        Clears stale state entries (exchange closed while bot was offline) and
+        warns about orphan positions (exchange open but bot has no record).
+        """
+        for sym in list(self.symbols):
+            live_pos = self.broker.get_position(sym)
+            stored   = self.risk.open_positions.get(sym)
+
+            if live_pos is None and stored is not None:
+                # Exchange has no position but we think we do — closed while offline
+                log.warning(f"[yellow]{sym}: state had open position but exchange shows none "
+                            f"— clearing stale state[/yellow]")
+                self.risk.close_position(sym)
+                save_state(self.risk)
+
+            elif live_pos is not None and stored is None:
+                # Exchange has a position but we have no record — orphan
+                live_size = float(live_pos.get("contracts", 0) or 0)
+                live_side = live_pos.get("side", "?")
+                log.warning(f"[red]{sym}: orphan position on exchange "
+                            f"({live_side} {live_size}) — no entry/SL/trail data. "
+                            f"Manual review required.[/red]")
+                notify(
+                    f"⚠️ Orphan position detected: {sym} {live_side} {live_size}\n"
+                    f"Bot has no entry/SL data. Close manually or accept unknown risk.",
+                    level="critical",
+                )
 
     def run(self):
         global _running
@@ -56,12 +106,15 @@ class LiveTrader:
                 self._tick()
             except Exception as e:
                 log.error(f"Tick error: {e}", exc_info=True)
+                alert_error("tick", str(e))
             log.info(f"Sleeping {POLL_INTERVAL_SEC}s until next tick…")
             for _ in range(POLL_INTERVAL_SEC):
                 if not _running:
                     break
                 time.sleep(1)
         log.info("[bold]LiveTrader stopped cleanly[/bold]")
+        if not self.risk.open_positions:
+            clear_state()
 
     def _tick(self):
         # Update equity
@@ -74,6 +127,22 @@ class LiveTrader:
 
         for sym in self.symbols:
             self._process_symbol(sym)
+
+    def _record_close(self, symbol: str, pos, exit_price: float) -> None:
+        """Close a position in our state and update the risk-manager streak /
+        per-symbol-daily-loss trackers. Without this the consecutive-loss and
+        per-symbol-daily-loss circuit breakers never fire in live trading.
+
+        exit_price is an estimate (the latest candle close) — the exchange may
+        have filled at SL/TP — but the sign/magnitude is sufficient to drive the
+        circuit breakers. The authoritative PnL is reflected in account equity.
+        """
+        direction = 1 if pos.side == "long" else -1
+        pnl = direction * (exit_price - pos.entry) * pos.size
+        self.risk.record_trade_result(pnl)
+        self.risk.record_trade_pnl(symbol, pnl)
+        self.risk.close_position(symbol)
+        save_state(self.risk)
 
     def _process_symbol(self, symbol: str):
         # Fetch recent candles
@@ -96,7 +165,7 @@ class LiveTrader:
             # Check if SL/TP was already hit by the exchange
             live_pos = self.broker.get_position(symbol)
             if live_pos is None:
-                self.risk.close_position(symbol)
+                self._record_close(symbol, pos, float(current["close"]))
                 log.info(f"[cyan]{symbol} position closed by exchange[/cyan]")
                 return
 
@@ -104,14 +173,48 @@ class LiveTrader:
             if (pos.side == "long" and last["signal"] == -1) or \
                (pos.side == "short" and last["signal"] == 1):
                 self.broker.close_position(symbol, pos.side, pos.size)
-                self.risk.close_position(symbol)
+                self._record_close(symbol, pos, float(current["close"]))
                 log.info(f"[cyan]{symbol} signal-flip exit[/cyan]")
+                return
+
+            # Trailing stop update
+            atr_now = last["atr"]
+            if STRATEGY.trail_enable and not pd.isna(atr_now) and atr_now > 0 and pos.sl_dist > 0:
+                price = current["close"]
+                new_sl = pos.sl
+                if pos.side == "long":
+                    pos.best_price = max(pos.best_price or pos.entry, price)
+                    if not pos.be_triggered:
+                        if pos.best_price >= pos.entry + STRATEGY.trail_be_r * pos.sl_dist:
+                            new_sl = max(pos.sl, pos.entry)
+                            pos.be_triggered = True
+                    if pos.be_triggered:
+                        trail_sl = pos.best_price - STRATEGY.trail_atr_mult * atr_now
+                        new_sl = max(new_sl, trail_sl)
+                else:  # short
+                    pos.best_price = min(pos.best_price or pos.entry, price)
+                    if not pos.be_triggered:
+                        if pos.best_price <= pos.entry - STRATEGY.trail_be_r * pos.sl_dist:
+                            new_sl = min(pos.sl, pos.entry)
+                            pos.be_triggered = True
+                    if pos.be_triggered:
+                        trail_sl = pos.best_price + STRATEGY.trail_atr_mult * atr_now
+                        new_sl = min(new_sl, trail_sl)
+
+                if abs(new_sl - pos.sl) > 0.0001:
+                    if self.broker.update_stop_loss(symbol, new_sl):
+                        log.info(f"[yellow]{symbol} trailing SL: {pos.sl:.4f} → {new_sl:.4f} "
+                                 f"(BE={pos.be_triggered})[/yellow]")
+                        pos.sl = new_sl
+                        save_state(self.risk)   # persist updated SL
             return
 
         # ── Check for new entry ────────────────────────────────────────
-        ok, reason = self.risk.can_trade()
+        ok, reason = self.risk.can_trade(symbol=symbol)
         if not ok:
             log.info(f"Trade blocked ({reason}) for {symbol}")
+            if "limit" in reason or "drawdown" in reason or "daily" in reason:
+                alert_circuit_breaker(reason, self.risk.daily_pnl_pct)
             return
 
         sig_val = last["signal"]
@@ -129,7 +232,13 @@ class LiveTrader:
         if not self.risk.check_rrr(entry_est, sl, tp, side):
             return
 
-        size = self.risk.size_position(entry_est, sl)
+        # ADX-strength size scaling — mirror the backtest engine, which passes
+        # the bar's ADX so size_position can scale up in strong trends. Without
+        # this, ADX scaling is silently disabled live and live sizing diverges
+        # from the backtest.
+        adx_val = last.get("adx")
+        adx_arg = None if (adx_val is None or pd.isna(adx_val)) else float(adx_val)
+        size = self.risk.size_position(entry_est, sl, symbol=symbol, adx_value=adx_arg)
         if size <= 0:
             return
 
@@ -144,14 +253,19 @@ class LiveTrader:
         )
         if order:
             self.risk.register_position(Position(
-                symbol     = symbol,
-                side       = side,
-                entry      = entry_est,
-                sl         = sl,
-                tp         = tp,
-                size       = size,
-                entry_time = datetime.now(timezone.utc),
+                symbol       = symbol,
+                side         = side,
+                entry        = entry_est,
+                sl           = sl,
+                tp           = tp,
+                size         = size,
+                entry_time   = datetime.now(timezone.utc),
+                sl_dist      = abs(entry_est - sl),
+                best_price   = entry_est,
+                be_triggered = False,
             ))
+            save_state(self.risk)   # persist new position immediately
+            alert_order_placed(symbol, side, size, entry_est, sl, tp)
 
 
 def run_live(testnet: bool = True):

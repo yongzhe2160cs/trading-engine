@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import date
-from config.settings import RISK as R
+from config.settings import RISK as R, CORR_GROUP
 from utils.logger import get_logger
 
 log = get_logger("risk")
@@ -21,13 +21,16 @@ log = get_logger("risk")
 
 @dataclass
 class Position:
-    symbol:     str
-    side:       str          # "long" | "short"
-    entry:      float
-    sl:         float
-    tp:         float
-    size:       float        # in base currency
-    entry_time: object = None
+    symbol:       str
+    side:         str          # "long" | "short"
+    entry:        float
+    sl:           float
+    tp:           float
+    size:         float        # in base currency
+    entry_time:   object = None
+    sl_dist:      float = 0.0  # original stop distance (1R)
+    best_price:   float = 0.0  # best price since entry (max for long, min for short)
+    be_triggered: bool = False # True once SL has been moved to breakeven
 
 
 @dataclass
@@ -39,6 +42,10 @@ class RiskManager:
     _day:            date   = field(init=False, default=None)
     _halted:         bool   = field(init=False, default=False)
     open_positions:  dict   = field(default_factory=dict)   # symbol → Position
+    # Per-symbol daily P&L tracking (dollar amounts)
+    _symbol_daily_pnl:    dict = field(default_factory=dict)
+    # Consecutive-loss counter
+    _consec_losses:       int  = field(init=False, default=0)
 
     def __post_init__(self):
         self._peak_equity  = self.equity
@@ -52,11 +59,23 @@ class RiskManager:
         today = date.today()
         if self._day != today:
             self._daily_start = new_equity
+            self._symbol_daily_pnl.clear()   # reset per-symbol P&L at day start
             self._day = today
         self.equity = new_equity
         self._peak_equity = max(self._peak_equity, new_equity)
 
-    def can_trade(self) -> tuple[bool, str]:
+    def record_trade_pnl(self, symbol: str, pnl: float) -> None:
+        """Call after each closed trade to update per-symbol P&L and streak counter."""
+        self._symbol_daily_pnl[symbol] = self._symbol_daily_pnl.get(symbol, 0.0) + pnl
+
+    def record_trade_result(self, pnl: float) -> None:
+        """Update consecutive-loss counter. Call after every completed trade."""
+        if pnl > 0:
+            self._consec_losses = 0
+        else:
+            self._consec_losses += 1
+
+    def can_trade(self, symbol: str | None = None) -> tuple[bool, str]:
         """Return (True, '') if trading is allowed, or (False, reason) otherwise."""
         if self._halted:
             return False, "manual halt"
@@ -75,23 +94,73 @@ class RiskManager:
             log.warning(f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]")
             return False, "max drawdown"
 
-        # Concurrent positions
+        # Concurrent positions (portfolio-wide)
         if len(self.open_positions) >= self.params.max_open_trades:
             return False, "max open trades"
 
+        # Portfolio heat circuit-breaker
+        max_heat = getattr(self.params, "max_portfolio_heat", None)
+        if max_heat and max_heat > 0 and self.portfolio_heat >= max_heat:
+            return False, f"portfolio heat {self.portfolio_heat:.1%} ≥ {max_heat:.1%}"
+
+        # Consecutive-loss circuit-breaker
+        max_cl = getattr(self.params, "max_consec_losses", 0)
+        if max_cl and self._consec_losses >= max_cl:
+            return False, f"consecutive losses: {self._consec_losses} ≥ {max_cl}"
+
+        # Per-symbol daily loss limit
+        if symbol is not None:
+            max_sym = getattr(self.params, "max_symbol_daily_loss", None)
+            if max_sym is not None and self.equity > 0:
+                sym_loss = self._symbol_daily_pnl.get(symbol, 0.0)
+                if sym_loss < -self.equity * max_sym:
+                    return False, f"{symbol} daily loss limit"
+
         return True, ""
 
-    def size_position(self, entry: float, sl: float) -> float:
+    def size_position(
+        self,
+        entry:     float,
+        sl:        float,
+        symbol:    str   | None = None,
+        adx_value: float | None = None,
+    ) -> float:
         """
         Calculate position size in base-currency units.
-        Returns 0.0 if stop distance is zero or risk check fails.
+
+        Adjustments applied in order:
+          1. Correlation discount  — reduce when a correlated position is open
+          2. ADX-strength scaling  — increase size proportionally to trend strength
+        Returns 0.0 if stop distance is zero.
         """
         stop_dist = abs(entry - sl)
         if stop_dist == 0:
             return 0.0
         risk_amount = self.equity * self.params.risk_per_trade
+
+        # Correlation discount
+        if symbol is not None:
+            discount = getattr(self.params, "corr_discount", 0.0)
+            if discount > 0:
+                n_corr = sum(
+                    1 for sym in self.open_positions
+                    if sym != symbol and sym in CORR_GROUP and symbol in CORR_GROUP
+                )
+                if n_corr > 0:
+                    factor = max(0.1, 1.0 - n_corr * discount)
+                    risk_amount *= factor
+                    log.debug(f"Correlation discount {factor:.0%} applied for {symbol}")
+
+        # ADX-strength scaling: size up proportionally to trend strength
+        if adx_value is not None and getattr(self.params, "adx_size_scale", False):
+            adx_ref  = getattr(self.params, "adx_threshold_ref",  25.0)
+            max_mult = getattr(self.params, "adx_size_scale_max",  1.5)
+            if adx_ref > 0 and adx_value > adx_ref:
+                scale = min(max_mult, adx_value / adx_ref)
+                risk_amount *= scale
+                log.debug(f"ADX scaling {scale:.2f}× (ADX={adx_value:.1f}, ref={adx_ref})")
+
         size = risk_amount / stop_dist
-        # Round down to 4 decimal places (Bybit minimum lot granularity)
         return math.floor(size * 10_000) / 10_000
 
     def check_rrr(self, entry: float, sl: float, tp: float, side: str) -> bool:
@@ -120,6 +189,18 @@ class RiskManager:
     # ------------------------------------------------------------------
     # Convenience properties
     # ------------------------------------------------------------------
+
+    @property
+    def portfolio_heat(self) -> float:
+        """Total open risk as a fraction of equity: sum(sl_dist * size) / equity."""
+        if self.equity <= 0:
+            return 0.0
+        total_risk = sum(
+            pos.sl_dist * pos.size
+            for pos in self.open_positions.values()
+            if pos.sl_dist > 0
+        )
+        return total_risk / self.equity
 
     @property
     def drawdown(self) -> float:

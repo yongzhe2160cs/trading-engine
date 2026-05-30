@@ -18,6 +18,7 @@ from config.settings import SYMBOLS, TIMEFRAME, LOOKBACK_DAYS, RESULTS_DIR
 from data.fetcher import fetch_multiple
 from backtest.engine import run_backtest
 from backtest.optimizer import walk_forward
+from analysis.report import save_report, print_summary
 from utils.logger import get_logger
 
 log = get_logger("run_backtest")
@@ -42,12 +43,16 @@ def main():
         # ── 1. Full-history backtest with default params ─────────────
         result = run_backtest(df, symbol)
         result.print_metrics()
+        print_summary(result)
         all_metrics[symbol] = result.metrics()
 
-        # Save equity curve
+        # Save equity curve + HTML report
         eq_file = RESULTS_DIR / f"{symbol.replace('/', '_').replace(':','_')}_equity.csv"
         result.equity_curve.to_csv(eq_file)
         log.info(f"Equity curve saved → {eq_file}")
+
+        report_path = save_report(result, df_ohlcv=df)
+        log.info(f"HTML report saved  → {report_path}")
 
         # ── 2. Walk-forward optimisation ─────────────────────────────
         if not args.no_wfo:

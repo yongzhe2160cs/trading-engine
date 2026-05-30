@@ -157,13 +157,38 @@ def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = "BT
 
         # — Manage open position —
         if position is not None:
-            hi, lo = curr["high"], curr["low"]
-            side   = position["side"]
-            ep     = position["entry"]
-            sl_p   = position["sl"]
-            tp_p   = position["tp"]
-            oid    = position["order_id"]
+            hi, lo  = curr["high"], curr["low"]
+            side    = position["side"]
+            ep      = position["entry"]
+            tp_p    = position["tp"]
+            oid     = position["order_id"]
+            atr_v   = curr["atr"]
 
+            # Trailing stop update
+            if STRATEGY.trail_enable and not pd.isna(atr_v) and atr_v > 0:
+                sl_dist = position["sl_dist"]
+                if side == "long":
+                    position["best_price"] = max(position["best_price"], hi)
+                    if not position["be_triggered"]:
+                        if position["best_price"] >= ep + STRATEGY.trail_be_r * sl_dist:
+                            position["sl"] = max(position["sl"], ep)
+                            position["be_triggered"] = True
+                    if position["be_triggered"]:
+                        trail_sl = position["best_price"] - STRATEGY.trail_atr_mult * atr_v
+                        if trail_sl > position["sl"]:
+                            position["sl"] = trail_sl
+                else:
+                    position["best_price"] = min(position["best_price"], lo)
+                    if not position["be_triggered"]:
+                        if position["best_price"] <= ep - STRATEGY.trail_be_r * sl_dist:
+                            position["sl"] = min(position["sl"], ep)
+                            position["be_triggered"] = True
+                    if position["be_triggered"]:
+                        trail_sl = position["best_price"] + STRATEGY.trail_atr_mult * atr_v
+                        if trail_sl < position["sl"]:
+                            position["sl"] = trail_sl
+
+            sl_p = position["sl"]
             exit_price = exit_reason = None
             if side == "long":
                 if lo <= sl_p:     exit_price, exit_reason = sl_p * (1 - slippage), "stop_loss"
@@ -223,12 +248,15 @@ def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = "BT
             if sz <= 0:
                 continue
 
+            sl_dist = abs(entry - sl)
             order = broker.place_order(symbol, side, sz, sl, tp, entry)
             pos   = Position(symbol=symbol, side=side, entry=entry,
-                             sl=sl, tp=tp, size=sz, entry_time=ts)
+                             sl=sl, tp=tp, size=sz, entry_time=ts,
+                             sl_dist=sl_dist, best_price=entry, be_triggered=False)
             risk.register_position(pos)
             position = {"side": side, "entry": entry, "sl": sl, "tp": tp,
-                        "size": sz, "order_id": order["id"]}
+                        "size": sz, "order_id": order["id"],
+                        "sl_dist": sl_dist, "best_price": entry, "be_triggered": False}
 
             rr   = abs(tp - entry) / abs(entry - sl)
             risk_usd = sz * abs(entry - sl)

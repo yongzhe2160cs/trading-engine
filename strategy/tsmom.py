@@ -1,0 +1,308 @@
+"""
+Time-Series Momentum (TSMOM)  —  Moskowitz, Ooi, Pedersen (2012).
+
+Unlike the EMA-cross strategy (which keys off moving-average crossovers and was
+shown to have ~zero edge on real BTC/ETH/SOL 1h data), TSMOM keys off the *sign
+of the trailing N-period return* and sizes positions by inverse realised
+volatility (vol-targeting).
+
+Signal at bar t:
+    direction_t = sign( close_t / close_{t-lookback} - 1 )      (+1 / -1 / 0)
+    weight_t    = target_vol / realised_vol_t                   (vol-targeting)
+    position_t  = direction_t * clip(weight_t, 0, max_leverage)
+
+Positions are held for `holding` bars (default: rebalance every bar). All signals
+use only past data (lookback return ends at the current close; the position is
+applied to the *next* bar's return), so the backtest is causal / leak-free.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import numpy as np
+import pandas as pd
+
+
+@dataclass
+class TsmomParams:
+    lookback: int = 168          # trailing return window (bars). 168h = 7d on 1h.
+    lookbacks: tuple[int, ...] | None = None  # if set, blend these horizons
+    vol_window: int = 168        # realised-vol estimation window (bars).
+    target_vol: float = 0.20     # annualised vol target for the position.
+    max_leverage: float = 2.0    # cap on |position weight|.
+    rebalance: int = 1           # bars between position updates (1 = every bar).
+    bars_per_year: int = 24 * 365  # 1h bars per year, for annualising vol.
+    min_periods: int | None = None  # require this many bars before trading.
+
+    def horizons(self) -> tuple[int, ...]:
+        """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
+        overrides the scalar ``lookback`` (multi-horizon blend); otherwise the
+        single ``lookback`` is used."""
+        return tuple(self.lookbacks) if self.lookbacks else (self.lookback,)
+
+
+def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series:
+    """Annualised realised volatility of log returns over a rolling window."""
+    log_ret = np.log(close / close.shift(1))
+    return log_ret.rolling(window).std(ddof=0) * np.sqrt(bars_per_year)
+
+
+def funding_drag(index, position: pd.Series, funding_bps: float,
+                 funding_hours: tuple[int, ...] = (0, 8, 16)) -> pd.Series:
+    """Conservative two-sided funding cost charged on |position| (notional
+    fraction) at each 8h settlement bar (00:00/08:00/16:00 UTC by default).
+
+    Turnover-only costs miss this entirely, which is fine for a strategy that is
+    ~1% in market (EMA-cross) but NOT for a near-always-in vol-targeted book like
+    TSMOM: it holds through every settlement and pays funding on the held
+    notional. Modelled as a drag both ways (we do not have multi-year real
+    funding history), so it is an upper bound on the true funding cost — a short
+    leg during positive funding would actually *earn* it."""
+    if funding_bps == 0.0 or not isinstance(index, pd.DatetimeIndex):
+        return pd.Series(0.0, index=index)
+    settle = (index.minute == 0) & index.hour.isin(funding_hours)
+    return position.abs() * np.where(settle, funding_bps / 10_000.0, 0.0)
+
+
+def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.DataFrame:
+    """
+    Return a DataFrame aligned to df.index with columns:
+        direction : signed momentum signal in [-1, +1]
+        vol       : annualised realised vol estimate
+        weight    : vol-targeted, leverage-capped position weight (>= 0)
+        position  : direction * weight  (the signed target exposure)
+
+    With a single lookback ``direction`` is the textbook +1/-1/0 sign of the
+    trailing return. With a multi-horizon blend (``lookbacks`` set) it is the
+    *mean* of each horizon's sign — a conviction score in [-1, +1] that scales
+    the position down when horizons disagree (e.g. 2-of-3 long → +1/3). Blending
+    several lookbacks is the standard MOP-2012 robustness device: it removes the
+    single-lookback choice as an overfit lever.
+
+    `position` is the exposure decided *at the close of bar t*; a leak-free
+    backtest applies it to the return realised from t -> t+1.
+    """
+    p = params or TsmomParams()
+    close = df["close"].astype(float)
+
+    horizons = p.horizons()
+    signs = [np.sign(close / close.shift(lb) - 1.0).fillna(0.0) for lb in horizons]
+    direction = sum(signs) / len(signs)  # mean sign across horizons, in [-1, 1]
+
+    vol = realised_vol(close, p.vol_window, p.bars_per_year)
+    weight = (p.target_vol / vol).clip(upper=p.max_leverage)
+    weight = weight.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+
+    position = direction * weight
+
+    # Rebalance throttle: update the position only on every `rebalance`-th bar and
+    # HOLD it in between (forward-fill). Hourly vol-retargeting churns the book for
+    # noise — re-targeting daily is both more realistic (no live desk re-trades a
+    # position every hour) and far cheaper. Forward-filling from past rebalance
+    # bars is causal / leak-free.
+    if p.rebalance > 1:
+        grid = (np.arange(len(position)) % p.rebalance) == 0
+        position = position.where(grid).ffill().fillna(0.0)
+        direction = direction.where(grid).ffill().fillna(0.0)
+
+    warmup = (max(max(horizons), p.vol_window)
+              if p.min_periods is None else p.min_periods)
+    position.iloc[:warmup] = 0.0
+    direction.iloc[:warmup] = 0.0
+
+    return pd.DataFrame(
+        {"direction": direction, "vol": vol, "weight": weight, "position": position},
+        index=df.index,
+    )
+
+
+def backtest_tsmom(
+    df: pd.DataFrame,
+    params: TsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+    initial_equity: float = 10_000.0,
+) -> dict:
+    """
+    Vectorised, leak-free TSMOM backtest on a single OHLCV series.
+
+    Position decided at close of bar t is applied to the bar t -> t+1 return.
+    Transaction costs (fee + slippage) are charged on the *change* in position
+    each bar (turnover * cost); ``funding_bps`` (per 8h settlement) additionally
+    charges the holding cost on |position| — important for this near-always-in
+    book. Returns a metrics dict plus the equity curve.
+    """
+    p = params or TsmomParams()
+    sig = tsmom_signals(df, p)
+    close = df["close"].astype(float)
+
+    # Return realised over the next bar (close-to-close), aligned to decision bar.
+    fwd_ret = close.shift(-1) / close - 1.0
+    pos = sig["position"]
+
+    gross = pos * fwd_ret  # strategy return before costs
+
+    cost_rate = (fee_bps + slippage_bps) / 10_000.0
+    turnover = pos.diff().abs().fillna(pos.abs())  # first bar = cost to open
+    funding = funding_drag(df.index, pos, funding_bps)
+    costs = turnover * cost_rate + funding
+
+    net = (gross - costs).fillna(0.0)
+    equity = initial_equity * (1.0 + net).cumprod()
+
+    # ── metrics ──────────────────────────────────────────────────────
+    active = net[sig["direction"] != 0]
+    n_bars = int((sig["direction"] != 0).sum())
+    ann = p.bars_per_year
+
+    mean = active.mean() if len(active) else 0.0
+    std = active.std(ddof=0) if len(active) else 0.0
+    sharpe = (mean / std * np.sqrt(ann)) if std > 0 else 0.0
+
+    downside = active[active < 0].std(ddof=0) if len(active) else 0.0
+    sortino = (mean / downside * np.sqrt(ann)) if downside > 0 else 0.0
+
+    roll_max = equity.cummax()
+    max_dd = float(((equity - roll_max) / roll_max).min()) if len(equity) else 0.0
+
+    total_return = float(equity.iloc[-1] / initial_equity - 1.0) if len(equity) else 0.0
+    years = max(n_bars / ann, 1e-9)
+    cagr = (1.0 + total_return) ** (1.0 / years) - 1.0 if total_return > -1 else -1.0
+
+    return {
+        "total_return": total_return,
+        "cagr": cagr,
+        "sharpe": float(sharpe),
+        "sortino": float(sortino),
+        "max_drawdown": max_dd,
+        "calmar": float(cagr / abs(max_dd)) if max_dd < 0 else 0.0,
+        "bars_in_market": n_bars,
+        "total_bars": len(df),
+        "exposure": n_bars / len(df) if len(df) else 0.0,
+        "avg_turnover": float(turnover.mean()),
+        "total_cost_drag": float(costs.sum()),
+        "total_funding_drag": float(funding.sum()),
+        "final_equity": float(equity.iloc[-1]) if len(equity) else initial_equity,
+        "equity_curve": equity,
+    }
+
+
+def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
+                      fee_bps: float = 5.5, slippage_bps: float = 5.0,
+                      funding_bps: float = 0.0) -> pd.Series:
+    """
+    Per-bar net return series of a single-asset TSMOM book (gross − costs),
+    indexed by df.index. This is the building block for a pooled portfolio:
+    position decided at close of t earns over t→t+1, transaction cost charged on
+    turnover and (optionally) funding charged on |position| each 8h settlement.
+    """
+    p = params or TsmomParams()
+    sig = tsmom_signals(df, p)
+    close = df["close"].astype(float)
+    fwd_ret = close.shift(-1) / close - 1.0
+    pos = sig["position"]
+    gross = pos * fwd_ret
+    cost_rate = (fee_bps + slippage_bps) / 10_000.0
+    turnover = pos.diff().abs().fillna(pos.abs())
+    funding = funding_drag(df.index, pos, funding_bps)
+    return (gross - turnover * cost_rate - funding).fillna(0.0)
+
+
+def latest_target_position(df: pd.DataFrame, params: TsmomParams | None = None) -> dict:
+    """
+    The live decision for a single asset: the signed target position weight at the
+    most recent bar, ready to execute. Because `tsmom_signals` already applies the
+    rebalance forward-fill, the last value IS the correctly-held position — on a
+    non-rebalance bar it returns the position carried from the last rebalance bar,
+    so a live loop can call this every bar and only trades when the target moves.
+
+    Returns a dict with the decision and the diagnostics behind it:
+        direction : signed momentum conviction in [-1, +1]
+        weight    : vol-targeted, leverage-capped sizing factor (>= 0)
+        position  : direction * weight = the target exposure (fraction of equity)
+        vol       : annualised realised vol used for the vol-target
+        asof      : timestamp of the decision bar
+    """
+    p = params or TsmomParams()
+    sig = tsmom_signals(df, p)
+    last = sig.iloc[-1]
+    return {
+        "direction": float(last["direction"]),
+        "weight": float(last["weight"]),
+        "position": float(last["position"]),
+        "vol": float(last["vol"]) if pd.notna(last["vol"]) else float("nan"),
+        "asof": df.index[-1],
+    }
+
+
+def latest_target_positions(data: dict, params: TsmomParams | None = None) -> dict:
+    """Live target position weight per asset — the operational daily-rebalance
+    decision for the whole book. Maps symbol -> the `latest_target_position` dict.
+    Equal-capital sizing means each asset's notional = (equity / n_assets) *
+    position (the caller applies the capital split)."""
+    return {sym: latest_target_position(df, params) for sym, df in data.items()}
+
+
+def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
+                             fee_bps: float = 5.5, slippage_bps: float = 5.0,
+                             funding_bps: float = 0.0,
+                             initial_equity: float = 10_000.0) -> dict:
+    """
+    Diversified, equal-capital TSMOM portfolio across several assets.
+
+    TSMOM's documented edge (Moskowitz-Ooi-Pedersen 2012) is a *cross-sectional*
+    effect: each asset is independently vol-targeted, then capital is split
+    equally and the per-asset net returns are averaged each bar. Because each leg
+    already targets the same vol, equal-weighting N imperfectly-correlated legs
+    cuts portfolio vol toward target/sqrt(N_eff) — the diversification that lifts
+    the risk-adjusted return (and the t-stat) above any single name.
+
+    `data` maps symbol -> OHLCV DataFrame. Legs are aligned on their common
+    (intersection) index so every bar averages the same set of assets. Returns
+    portfolio metrics plus the per-asset net-return frame.
+    """
+    p = params or TsmomParams()
+    rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
+            for sym, df in data.items()}
+    frame = pd.DataFrame(rets).dropna(how="all")
+    # Common index: average only bars where every leg has a value, so the weight
+    # per asset is constant (avoids a leg silently dropping in/out of the mix).
+    frame = frame.dropna(how="any")
+    if frame.empty:
+        return {"error": "no overlapping bars across assets"}
+
+    port = frame.mean(axis=1)   # equal-capital split -> mean of per-asset returns
+    equity = initial_equity * (1.0 + port).cumprod()
+
+    ann = p.bars_per_year
+    mean = port.mean()
+    std = port.std(ddof=0)
+    sharpe = (mean / std * np.sqrt(ann)) if std > 0 else 0.0
+    downside = port[port < 0].std(ddof=0)
+    sortino = (mean / downside * np.sqrt(ann)) if downside > 0 else 0.0
+
+    roll_max = equity.cummax()
+    max_dd = float(((equity - roll_max) / roll_max).min()) if len(equity) else 0.0
+    total_return = float(equity.iloc[-1] / initial_equity - 1.0) if len(equity) else 0.0
+    years = max(len(frame) / ann, 1e-9)
+    cagr = (1.0 + total_return) ** (1.0 / years) - 1.0 if total_return > -1 else -1.0
+
+    # Average pairwise correlation of the legs' returns — the diversification read.
+    corr = frame.corr()
+    n = len(corr)
+    avg_corr = ((corr.values.sum() - n) / (n * (n - 1))) if n > 1 else 1.0
+
+    return {
+        "total_return": total_return,
+        "cagr": cagr,
+        "sharpe": float(sharpe),
+        "sortino": float(sortino),
+        "max_drawdown": max_dd,
+        "calmar": float(cagr / abs(max_dd)) if max_dd < 0 else 0.0,
+        "n_assets": n,
+        "avg_pairwise_corr": float(avg_corr),
+        "total_bars": len(frame),
+        "final_equity": float(equity.iloc[-1]) if len(equity) else initial_equity,
+        "equity_curve": equity,
+        "per_asset_returns": frame,
+    }

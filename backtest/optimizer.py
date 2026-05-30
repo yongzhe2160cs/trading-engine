@@ -29,20 +29,67 @@ PARAM_GRID = {
     "atr_tp_mult": [2.5, 3.0],
 }
 
+# Focused grid for trailing-stop parameters
+TRAIL_GRID = {
+    "trail_be_r":     [0.5, 1.0, 1.5, 2.0],
+    "trail_atr_mult": [1.0, 1.5, 2.0, 2.5, 3.0],
+}
 
-def _sharpe(result) -> float:
+
+def _metric(result, key: str, default: float = -999.0) -> float:
+    """Parse a (possibly formatted) metric value from a BacktestResult."""
     m = result.metrics()
+    if "error" in m or key not in m:
+        return default
     try:
-        return float(m["sharpe"])
+        return float(str(m[key]).replace("%", "").replace("∞", "inf"))
     except Exception:
-        return -999.0
+        return default
 
 
-def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> tuple:
+# ── Named optimisation objectives ──────────────────────────────────────────
+# Default is the calendar-based daily Sharpe — the per-trade Sharpe ("sharpe")
+# massively overstates risk-adjusted return at low exposure, so optimising on
+# it selects params that look great on a handful of lucky trades. All metrics
+# are already net of fees + funding.
+
+def sharpe_daily_obj(result) -> float:
+    return _metric(result, "sharpe_daily")
+
+def sharpe_obj(result) -> float:
+    return _metric(result, "sharpe")
+
+def calmar_obj(result) -> float:
+    return _metric(result, "calmar")
+
+def return_obj(result) -> float:
+    return _metric(result, "total_return")
+
+OBJECTIVES = {
+    "sharpe_daily": sharpe_daily_obj,
+    "sharpe":       sharpe_obj,
+    "calmar":       calmar_obj,
+    "return":       return_obj,
+}
+
+# Default objective used throughout the optimiser.
+_sharpe = sharpe_daily_obj   # name kept for backward compatibility
+
+
+def grid_search(
+    df: pd.DataFrame,
+    symbol: str,
+    score_fn: Callable = _sharpe,
+    base_params: StrategyParams | None = None,
+) -> tuple:
     """
-    Exhaustive grid search over PARAM_GRID.
+    Exhaustive grid search over PARAM_GRID, starting from base_params.
+    Pass base_params to fix feature flags (e.g. adx_filter=False for
+    synthetic-data WFO where ADX > 25 is rarely satisfied).
     Returns (best_params, best_score, results_df).
     """
+    from dataclasses import replace as dc_replace
+    base   = base_params or StrategyParams()
     keys   = list(PARAM_GRID.keys())
     values = list(PARAM_GRID.values())
     combos = list(itertools.product(*values))
@@ -56,7 +103,7 @@ def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> 
         # Guard: ema_fast must be < ema_slow
         if kw["ema_fast"] >= kw["ema_slow"]:
             continue
-        params = StrategyParams(**{**vars(StrategyParams()), **kw})
+        params = dc_replace(base, **kw)
         try:
             result = run_backtest(df, symbol, params=params)
             score  = score_fn(result)
@@ -70,7 +117,46 @@ def grid_search(df: pd.DataFrame, symbol: str, score_fn: Callable = _sharpe) -> 
             best_params = params
 
     results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
-    log.info(f"Grid search: {len(rows)} combos tested. Best Sharpe: {best_score:.2f}")
+    log.info(f"Grid search: {len(rows)} combos tested. Best score: {best_score:.2f}")
+    return best_params, best_score, results_df
+
+
+def optimize_trail_params(
+    df: pd.DataFrame,
+    symbol: str,
+    base_params=None,
+    score_fn: Callable = _sharpe,
+) -> tuple:
+    """
+    Grid search over TRAIL_GRID holding all other strategy params fixed.
+    Returns (best_params, best_score, results_df).
+    """
+    from dataclasses import replace as dc_replace
+    base = base_params or StrategyParams()
+    keys   = list(TRAIL_GRID.keys())
+    values = list(TRAIL_GRID.values())
+    combos = list(itertools.product(*values))
+
+    rows = []
+    best_score  = -np.inf
+    best_params = None
+
+    for combo in combos:
+        kw = dict(zip(keys, combo))
+        params = dc_replace(base, **kw)
+        try:
+            result = run_backtest(df, symbol, params=params)
+            score  = score_fn(result)
+        except Exception as e:
+            log.debug(f"Trail combo {kw} failed: {e}")
+            continue
+        rows.append({**kw, "score": score, "n_trades": len(result.trades)})
+        if score > best_score and len(result.trades) >= 3:
+            best_score  = score
+            best_params = params
+
+    results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
+    log.info(f"Trail grid: {len(rows)} combos. Best score: {best_score:.2f}")
     return best_params, best_score, results_df
 
 
@@ -79,6 +165,7 @@ def walk_forward(
     symbol: str,
     n_splits: int = 5,
     train_frac: float = 0.7,
+    base_params: StrategyParams | None = None,
 ) -> list[dict]:
     """
     Split df into n_splits rolling windows, optimise in-sample,
@@ -103,7 +190,7 @@ def walk_forward(
                  f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
                  f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}")
 
-        best_p, best_s, _ = grid_search(train_df, symbol)
+        best_p, best_s, _ = grid_search(train_df, symbol, base_params=base_params)
         if best_p is None:
             log.warning(f"No valid params found for fold {i+1}")
             continue
