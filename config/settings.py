@@ -109,6 +109,26 @@ class StrategyParams:
 STRATEGY = StrategyParams()
 
 # ---------------------------------------------------------------------------
+# TSMOM deployable parameters (the validated survivor — see run_monthly_reopt.py)
+# ---------------------------------------------------------------------------
+# Single source of truth for the live TSMOM book. Every consumer
+# (analysis.tsmom_gate, run_tsmom_holdout, the dashboard endpoints) builds its
+# TsmomParams from it, so changing it here changes what the engine deploys.
+#
+# run_monthly_reopt.py rewrites the dict literal between the sentinel markers
+# once a month when a new config clears OOS Sharpe > 0.5 and the deploy gate.
+# KEEP THE MARKERS INTACT — the rewriter replaces that exact span.
+# >>> TSMOM_REOPT_PARAMS_START
+TSMOM_DEPLOY_PARAMS = {
+    "lookback": 720,
+    "vol_window": 336,
+    "target_vol": 0.2,
+    "max_leverage": 1.0,
+    "rebalance": 24,
+}
+# <<< TSMOM_REOPT_PARAMS_END
+
+# ---------------------------------------------------------------------------
 # Risk management
 # ---------------------------------------------------------------------------
 @dataclass

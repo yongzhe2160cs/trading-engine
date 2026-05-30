@@ -52,6 +52,8 @@ function switchTab(tabName) {
             resizeChart(backtestCandleChart, 'backtest-candle-chart');
         }
     }, 100);
+
+    if (tabName === 'tsmom') loadReoptHistory();
 }
 
 function resizeChart(chartInstance, containerId) {
@@ -1028,4 +1030,83 @@ async function loadTsmomGate() {
     } finally {
         btn.textContent = original; btn.disabled = false;
     }
+}
+
+// ── Walk-forward re-optimisation: parameter drift chart ──────────────────────
+
+let reoptDriftChart = null;
+
+async function loadReoptHistory() {
+    try {
+        const res = await fetch("/api/tsmom/reopt/history");
+        if (!res.ok) return;
+        const d = await res.json();
+        const live = d.live || {};
+        const liveEl = document.getElementById("reopt-live");
+        if (liveEl) liveEl.textContent =
+            `live: lb=${live.lookback} · vol-tgt ${(live.target_vol * 100).toFixed(0)}%`;
+
+        const hist = d.history || [];
+        const tbody = document.getElementById("reopt-tbody");
+        if (!hist.length) {
+            if (tbody) tbody.innerHTML =
+                `<tr><td colspan="7" class="empty-row">No runs yet — run <code>python3 run_monthly_reopt.py</code>.</td></tr>`;
+            return;
+        }
+
+        if (tbody) tbody.innerHTML = hist.slice().reverse().map(r => {
+            const status = r.applied ? '<span class="txt-profit">applied</span>'
+                : r.flagged ? '<span class="txt-loss">⚠ flagged</span>'
+                : '<span>held</span>';
+            const gate = r.gate_passed
+                ? '<span class="txt-profit">PASS</span>'
+                : '<span class="txt-loss">FAIL</span>';
+            const oosClass = (r.oos_sharpe ?? 0) > 0.5 ? "txt-profit" : "txt-loss";
+            return `<tr>
+                <td>${r.run_date}</td>
+                <td>${r.lookback ?? "--"}</td>
+                <td>${r.target_vol != null ? (r.target_vol * 100).toFixed(0) + "%" : "--"}</td>
+                <td>${r.is_sharpe != null ? r.is_sharpe.toFixed(2) : "--"}</td>
+                <td class="${oosClass}">${r.oos_sharpe != null ? r.oos_sharpe.toFixed(2) : "--"}</td>
+                <td>${gate}</td>
+                <td>${status}</td>
+            </tr>`;
+        }).join("");
+
+        const labels    = hist.map(r => r.run_date);
+        const lookbacks = hist.map(r => r.lookback);
+        const volTgts   = hist.map(r => r.target_vol != null ? r.target_vol * 100 : null);
+        const ctx = document.getElementById("reopt-drift-chart").getContext("2d");
+        if (reoptDriftChart) {
+            reoptDriftChart.data.labels = labels;
+            reoptDriftChart.data.datasets[0].data = lookbacks;
+            reoptDriftChart.data.datasets[1].data = volTgts;
+            reoptDriftChart.update();
+        } else {
+            reoptDriftChart = new Chart(ctx, {
+                type: "line",
+                data: { labels, datasets: [
+                    { label: "Lookback (bars)", data: lookbacks, yAxisID: "y",
+                      borderColor: "#00f2fe", backgroundColor: "rgba(0,242,254,0.05)",
+                      borderWidth: 2, tension: 0.1, pointRadius: 3, fill: false },
+                    { label: "Vol target (%)", data: volTgts, yAxisID: "y1",
+                      borderColor: "#f5a623", backgroundColor: "rgba(245,166,35,0.05)",
+                      borderWidth: 2, tension: 0.1, pointRadius: 3, fill: false }
+                ]},
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { labels: { color: "#909bb4" } } },
+                    scales: {
+                        x:  { grid: { color: "rgba(255,255,255,0.02)" }, ticks: { color: "#5c667e" } },
+                        y:  { position: "left",  grid: { color: "rgba(255,255,255,0.02)" },
+                              title: { display: true, text: "Lookback", color: "#00f2fe" },
+                              ticks: { color: "#5c667e" } },
+                        y1: { position: "right", grid: { drawOnChartArea: false },
+                              title: { display: true, text: "Vol tgt %", color: "#f5a623" },
+                              ticks: { color: "#5c667e" } }
+                    }
+                }
+            });
+        }
+    } catch (_) { /* chart is best-effort */ }
 }

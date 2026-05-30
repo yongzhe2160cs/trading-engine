@@ -34,6 +34,9 @@ results/*.csv
 data/cache/*.csv
 data/cache/*.parquet
 
+# Walk-forward re-optimisation audit trail — small, tracked despite *.csv ignore.
+!reopt_history.csv
+
 # OS-specific
 .DS_Store
 .DS_Store?

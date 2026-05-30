@@ -568,6 +568,30 @@
                         <canvas id="tsmom-equity-chart"></canvas>
                     </div>
                 </div>
+
+                <!-- Walk-forward re-optimisation: parameter drift over time -->
+                <div class="panel glass">
+                    <div class="panel-header">
+                        <h3>Parameter Drift <span class="chart-legend" id="reopt-live">--</span></h3>
+                        <span class="metric-detail">monthly walk-forward re-opt history (reopt_history.csv)</span>
+                    </div>
+                    <div style="position: relative; height: 280px;">
+                        <canvas id="reopt-drift-chart"></canvas>
+                    </div>
+                    <div class="table-wrapper" style="margin-top: 1rem;">
+                        <table id="reopt-table" class="styled-table">
+                            <thead>
+                                <tr>
+                                    <th>Run</th><th>Lookback</th><th>Vol Tgt</th>
+                                    <th>IS Sharpe</th><th>OOS Sharpe</th><th>Gate</th><th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reopt-tbody">
+                                <tr><td colspan="7" class="empty-row">No runs yet — run <code>python3 run_monthly_reopt.py</code>.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </section>
 
             <!-- SECTION 4: SETTINGS & BROKER -->
