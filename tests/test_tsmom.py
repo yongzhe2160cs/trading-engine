@@ -14,6 +14,8 @@ from strategy.tsmom import (
     tsmom_signals,
     realised_vol,
     backtest_tsmom,
+    latest_target_position,
+    latest_target_positions,
 )
 
 
@@ -210,6 +212,50 @@ def test_rebalance_is_leak_free():
                        fee_bps=0.0, slippage_bps=0.0)
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
+
+
+# ── live target position ─────────────────────────────────────────────────────
+
+def test_latest_target_matches_last_signal_bar():
+    rng = np.random.default_rng(30)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1000)))
+    df = _series_df(close)
+    p = TsmomParams(lookback=100, vol_window=100, rebalance=24)
+    sig = tsmom_signals(df, p)
+    t = latest_target_position(df, p)
+    assert t["position"] == pytest.approx(sig["position"].iloc[-1])
+    assert t["direction"] == pytest.approx(sig["direction"].iloc[-1])
+    assert t["asof"] == df.index[-1]
+
+
+def test_latest_target_long_in_uptrend():
+    close = np.linspace(100, 300, 1000)
+    t = latest_target_position(_series_df(close),
+                               TsmomParams(lookback=48, vol_window=48))
+    assert t["direction"] > 0 and t["position"] > 0
+
+
+def test_latest_target_short_in_downtrend():
+    close = np.linspace(300, 100, 1000)
+    t = latest_target_position(_series_df(close),
+                               TsmomParams(lookback=48, vol_window=48))
+    assert t["direction"] < 0 and t["position"] < 0
+
+
+def test_latest_target_respects_leverage_cap():
+    close = 100 + np.arange(1000) * 0.001  # near-zero vol
+    t = latest_target_position(_series_df(close),
+                               TsmomParams(lookback=48, vol_window=48, max_leverage=2.0))
+    assert abs(t["position"]) <= 2.0 + 1e-9
+
+
+def test_latest_target_positions_covers_all_assets():
+    up = _series_df(np.linspace(100, 300, 800))
+    down = _series_df(np.linspace(300, 100, 800))
+    out = latest_target_positions({"UP": up, "DOWN": down},
+                                  TsmomParams(lookback=48, vol_window=48))
+    assert set(out) == {"UP", "DOWN"}
+    assert out["UP"]["position"] > 0 and out["DOWN"]["position"] < 0
 
 
 # ── funding cost ─────────────────────────────────────────────────────────────

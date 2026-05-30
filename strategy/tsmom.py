@@ -208,6 +208,41 @@ def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
     return (gross - turnover * cost_rate - funding).fillna(0.0)
 
 
+def latest_target_position(df: pd.DataFrame, params: TsmomParams | None = None) -> dict:
+    """
+    The live decision for a single asset: the signed target position weight at the
+    most recent bar, ready to execute. Because `tsmom_signals` already applies the
+    rebalance forward-fill, the last value IS the correctly-held position — on a
+    non-rebalance bar it returns the position carried from the last rebalance bar,
+    so a live loop can call this every bar and only trades when the target moves.
+
+    Returns a dict with the decision and the diagnostics behind it:
+        direction : signed momentum conviction in [-1, +1]
+        weight    : vol-targeted, leverage-capped sizing factor (>= 0)
+        position  : direction * weight = the target exposure (fraction of equity)
+        vol       : annualised realised vol used for the vol-target
+        asof      : timestamp of the decision bar
+    """
+    p = params or TsmomParams()
+    sig = tsmom_signals(df, p)
+    last = sig.iloc[-1]
+    return {
+        "direction": float(last["direction"]),
+        "weight": float(last["weight"]),
+        "position": float(last["position"]),
+        "vol": float(last["vol"]) if pd.notna(last["vol"]) else float("nan"),
+        "asof": df.index[-1],
+    }
+
+
+def latest_target_positions(data: dict, params: TsmomParams | None = None) -> dict:
+    """Live target position weight per asset — the operational daily-rebalance
+    decision for the whole book. Maps symbol -> the `latest_target_position` dict.
+    Equal-capital sizing means each asset's notional = (equity / n_assets) *
+    position (the caller applies the capital split)."""
+    return {sym: latest_target_position(df, params) for sym, df in data.items()}
+
+
 def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
                              fee_bps: float = 5.5, slippage_bps: float = 5.0,
                              funding_bps: float = 0.0,
