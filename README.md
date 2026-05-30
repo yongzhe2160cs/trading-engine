@@ -112,12 +112,28 @@ Verdicts at a glance (all net of realistic costs + funding):
   ranking names against each other does not. (`run_xsmom_compare.py`,
   `results/XSMOM_FINDINGS.md`.)
 
+- **Alternative data beyond price bars (`NEW_DATA_SOURCES_FINDINGS.md`) — one
+  small signal, two refutations.** Three free/keyless feeds, same HAC/bootstrap/
+  holdout discipline. **Implied vol (Deribit DVOL, `data/download_dvol.py`)** is
+  the one *genuine* signal — high/rising IV predicts a positive next-day BTC
+  return (HAC t≈2.5–2.9, p<0.02; the crypto VIX-spike-rebound effect), but folding
+  it into TSMOM (`strategy/iv_overlay.py`, `run_iv_overlay_compare.py`) is
+  Sharpe-neutral (±0.04): r²<1% is too small to lift a book already vol-targeting
+  on the correlated realised vol. **Funding-as-sentiment** (multi-year history via
+  keyless Binance Vision dumps, `data/download_funding_history.py`) has zero
+  next-day predictive power (all p>0.5) — refuted. **On-chain** (Coin Metrics
+  community API, `data/download_onchain.py`; Glassnode needs a key) — MVRV and
+  exchange net-flow do not survive once a one-day on-chain look-ahead is removed
+  (the leak had manufactured a wrong-signed "alpha"). The deploy gate PASSES with
+  or without the DVOL overlay (`analysis/tsmom_gate.py --iv-overlay`).
+
 The recurring lesson: high-turnover strategies on 1h crypto bars are
 cost-dominated. The one survivor (TSMOM) is directional and only becomes
 significant once turnover is cut to a realistic *daily* rebalance — the same
 cost discipline that killed the others is what reveals its edge. Even then,
 naive breadth (more coins) adds cost faster than alpha; the edge lives in the
-3 majors at a long lookback.
+3 majors at a long lookback. Richer data (implied vol, funding, on-chain) adds at
+most a small, non-additive tilt — price-based trend timing remains the edge.
 
 ### Forward test on Bybit testnet, then go live
 ```bash

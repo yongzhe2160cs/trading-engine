@@ -14,6 +14,7 @@ import pytest
 from analysis.significance import (
     nw_auto_lags,
     newey_west_se_mean,
+    newey_west_se_slope,
     mean_tstat,
     normal_two_sided_p,
     annualised_sharpe,
@@ -154,3 +155,56 @@ def test_significance_report_noise_not_significant():
     x = rng.normal(0.0, 0.01, 2000)  # zero-mean noise
     rep = significance_report(x, 365, label="noise", n_boot=300, seed=0)
     assert rep["significant_5pct"] is False
+
+
+# ── HAC predictive-regression slope ──────────────────────────────────────────
+
+def test_nw_slope_recovers_known_coefficient():
+    # y = 2 + 1.5 x + noise → slope estimate ~1.5, highly significant.
+    rng = np.random.default_rng(20)
+    x = rng.normal(0, 1, 2000)
+    y = 2.0 + 1.5 * x + rng.normal(0, 1, 2000)
+    r = newey_west_se_slope(x, y)
+    assert r["slope"] == pytest.approx(1.5, abs=0.1)
+    assert abs(r["t"]) > 10
+    assert r["p"] < 1e-6
+    assert 0.0 <= r["r2"] <= 1.0
+
+
+def test_nw_slope_zero_for_unrelated_series():
+    rng = np.random.default_rng(21)
+    x = rng.normal(0, 1, 3000)
+    y = rng.normal(0, 1, 3000)  # independent of x
+    r = newey_west_se_slope(x, y)
+    assert abs(r["t"]) < 3  # almost surely insignificant
+
+
+def test_nw_slope_hac_widens_se_under_autocorrelated_residuals():
+    # The slope's HAC correction bites when the regression *scores* x_t*u_t are
+    # serially correlated — i.e. BOTH the regressor and the residual are
+    # autocorrelated and INDEPENDENT (so x does not span u and the residual stays
+    # autocorrelated). Build independent AR(1) x and AR(1) u, y = 0.2 x + u.
+    rng = np.random.default_rng(22)
+    n, phi = 4000, 0.7
+
+    def ar1(seed):
+        r = np.random.default_rng(seed)
+        a = np.empty(n); a[0] = r.normal()
+        for t in range(1, n):
+            a[t] = phi * a[t - 1] + r.normal(0, 1)
+        return a
+
+    x = ar1(101)
+    u = ar1(202)                      # residual: autocorrelated, independent of x
+    y = 0.2 * x + u
+    hac = newey_west_se_slope(x, y)          # auto lags
+    ols = newey_west_se_slope(x, y, lags=0)  # IID
+    assert hac["se"] > ols["se"]
+    assert abs(hac["t"]) < abs(ols["t"])
+
+
+def test_nw_slope_degenerate_inputs():
+    r = newey_west_se_slope([1.0, 1.0, 1.0, 1.0, 1.0], [1.0, 2.0, 3.0, 4.0, 5.0])
+    assert r["t"] == 0.0 and r["slope"] == 0.0  # zero-variance regressor
+    short = newey_west_se_slope([1.0, 2.0], [1.0, 2.0])
+    assert short["t"] == 0.0  # too few points
