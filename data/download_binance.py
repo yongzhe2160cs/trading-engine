@@ -25,10 +25,19 @@ from pathlib import Path
 
 BASE = "https://data-api.binance.vision/api/v3/klines"
 # Bybit-style perp symbol label that config.SYMBOLS uses, keyed by spot symbol.
+# Majors plus the wider liquid-altcoin universe used by run_tsmom_universe.py.
 PERP_LABEL = {
     "BTCUSDT": "BTC_USDT_USDT",
     "ETHUSDT": "ETH_USDT_USDT",
     "SOLUSDT": "SOL_USDT_USDT",
+    "BNBUSDT": "BNB_USDT_USDT",
+    "XRPUSDT": "XRP_USDT_USDT",
+    "ADAUSDT": "ADA_USDT_USDT",
+    "DOGEUSDT": "DOGE_USDT_USDT",
+    "LTCUSDT": "LTC_USDT_USDT",
+    "LINKUSDT": "LINK_USDT_USDT",
+    "DOTUSDT": "DOT_USDT_USDT",
+    "AVAXUSDT": "AVAX_USDT_USDT",
 }
 _INTERVAL_MS = {
     "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
