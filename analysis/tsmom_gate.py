@@ -46,9 +46,28 @@ def _daily(net: pd.Series) -> pd.Series:
     return net.resample("1D").apply(lambda r: (1.0 + r).prod() - 1.0)
 
 
-def book_return_level(data, params, fee_bps, slippage_bps, funding_bps, n_boot, seed=0):
-    """Return-level significance of the equal-capital majors book (daily returns)."""
-    daily = {s: _daily(tsmom_net_returns(df, params, fee_bps, slippage_bps, funding_bps))
+def _net(s, df, params, fee_bps, slippage_bps, funding_bps, iv_overlay):
+    """Per-leg net returns, optionally with the DVOL implied-vol overlay applied
+    to legs that have a DVOL index (BTC/ETH; SOL passes through baseline)."""
+    if iv_overlay and iv_overlay != "none":
+        from data.download_dvol import load_dvol_csv
+        from strategy.iv_overlay import tsmom_net_returns_iv
+        cur = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}.get(s)
+        if cur:
+            try:
+                dvol = load_dvol_csv(cur, "1h")["dvol_close"]
+                return tsmom_net_returns_iv(df, dvol, params, iv_overlay,
+                                            fee_bps, slippage_bps, funding_bps)
+            except FileNotFoundError:
+                pass
+    return tsmom_net_returns(df, params, fee_bps, slippage_bps, funding_bps)
+
+
+def book_return_level(data, params, fee_bps, slippage_bps, funding_bps, n_boot,
+                      seed=0, iv_overlay="none"):
+    """Return-level significance of the equal-capital majors book (daily returns).
+    ``iv_overlay`` in {none,derisk,tilt} optionally folds in the DVOL signal."""
+    daily = {s: _daily(_net(s, df, params, fee_bps, slippage_bps, funding_bps, iv_overlay))
              for s, df in data.items()}
     book = pd.DataFrame(daily).dropna(how="any").mean(axis=1)
     rep = significance_report(book.to_numpy(), 365, label="MAJORS book",
@@ -74,10 +93,12 @@ def sol_fold_verdict(df, params, fee_bps, slippage_bps, funding_bps, folds):
 
 def deploy_gate(data, params=DEPLOY, fee_bps=TAKER_FEE_BPS,
                 slippage_bps=float(SLIPPAGE_BPS), funding_bps=float(FUNDING_BPS),
-                folds=12, n_boot=5000) -> dict:
+                folds=12, n_boot=5000, iv_overlay="none") -> dict:
     """Combined go/no-go. PASS iff the book is return-level significant AND SOL
-    clears the fold bar. Returns both verdicts and the overall decision."""
-    book = book_return_level(data, params, fee_bps, slippage_bps, funding_bps, n_boot)
+    clears the fold bar. Returns both verdicts and the overall decision.
+    ``iv_overlay`` optionally folds the DVOL signal into the BTC/ETH legs."""
+    book = book_return_level(data, params, fee_bps, slippage_bps, funding_bps,
+                             n_boot, iv_overlay=iv_overlay)
     sol = sol_fold_verdict(data[SOL], params, fee_bps, slippage_bps, funding_bps, folds) \
         if SOL in data else {"verdict": "INSUFFICIENT", "t": None}
     fold_pass = sol.get("verdict") == "PASS"
@@ -98,6 +119,8 @@ def main():
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS))
     ap.add_argument("--n-boot", type=int, default=5000)
+    ap.add_argument("--iv-overlay", default="none", choices=["none", "derisk", "tilt"],
+                    help="fold the DVOL implied-vol signal into the BTC/ETH legs")
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
@@ -106,12 +129,12 @@ def main():
         return 1
 
     r = deploy_gate(data, DEPLOY, args.fee_bps, args.slippage_bps,
-                    args.funding_bps, args.folds, args.n_boot)
+                    args.funding_bps, args.folds, args.n_boot, args.iv_overlay)
     b, s = r["book_return_level"], r["sol_fold"]
 
     print(f"\nTSMOM DEPLOY GATE — config lb={DEPLOY.lookback}, rebalance "
           f"{DEPLOY.rebalance} bars, lev cap {DEPLOY.max_leverage}, funding "
-          f"{args.funding_bps} bps/8h\n" + "=" * 78)
+          f"{args.funding_bps} bps/8h, iv-overlay={args.iv_overlay}\n" + "=" * 78)
     print(f"  [1] return-level (book)  Sharpe={b['sharpe_ann']:+.2f}  "
           f"HAC p={b['nw_p']:.3f}  boot CI=[{b['boot_ci_low']:+.2f},"
           f"{b['boot_ci_high']:+.2f}]  -> {'PASS' if b['passes'] else 'FAIL'}")

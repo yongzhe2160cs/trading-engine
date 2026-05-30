@@ -151,6 +151,49 @@ def significance_report(returns, periods_per_year: float, label: str = "",
     }
 
 
+def newey_west_se_slope(x, y, lags: int | None = None) -> dict:
+    """Newey-West (HAC) standard error and t-stat for the OLS slope of a single
+    predictor in  y = a + b*x + e.
+
+    This is the rigorous test for "does signal x predict outcome y" when both the
+    regressor and the residuals can be serially correlated (overlapping windows,
+    persistent signals). The HAC covariance is the Bartlett-kernel sandwich
+    estimator with auto-bandwidth, matching the mean-test in this module.
+
+    Returns {slope, t, se, p, n, lags, r2}. Pure numpy.
+    """
+    xa = np.asarray(x, dtype=float)
+    ya = np.asarray(y, dtype=float)
+    m = np.isfinite(xa) & np.isfinite(ya)
+    xa, ya = xa[m], ya[m]
+    n = len(xa)
+    if n < 5 or xa.std() == 0.0:
+        return {"slope": 0.0, "t": 0.0, "se": float("nan"), "p": 1.0,
+                "n": n, "lags": 0, "r2": 0.0}
+    X = np.column_stack([np.ones(n), xa])          # [1, x]
+    XtX_inv = np.linalg.inv(X.T @ X)
+    beta = XtX_inv @ (X.T @ ya)
+    resid = ya - X @ beta
+    if lags is None:
+        lags = nw_auto_lags(n)
+    # HAC meat: S = sum_l w_l * (G_l + G_l'),  G_l = sum_t u_t u_{t-l} x_t x_{t-l}'
+    u = resid.reshape(-1, 1)
+    Xu = X * u                                      # n x 2 score contributions
+    S = (Xu.T @ Xu)                                 # gamma_0
+    for l in range(1, min(lags, n - 1) + 1):
+        w = 1.0 - l / (lags + 1.0)
+        G = Xu[l:].T @ Xu[:-l]
+        S += w * (G + G.T)
+    cov = XtX_inv @ S @ XtX_inv                     # sandwich
+    se_b = math.sqrt(max(cov[1, 1], 0.0))
+    t = beta[1] / se_b if se_b > 0 else 0.0
+    ss_res = float(resid @ resid)
+    ss_tot = float(((ya - ya.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    return {"slope": float(beta[1]), "t": float(t), "se": float(se_b),
+            "p": float(normal_two_sided_p(t)), "n": n, "lags": lags, "r2": r2}
+
+
 def format_report(rep: dict) -> str:
     sig = "SIGNIFICANT" if rep["significant_5pct"] else "not significant"
     return (
