@@ -31,6 +31,19 @@ import pandas as pd
 
 @dataclass
 class XsmomParams:
+    """Configuration for the cross-sectional momentum strategy.
+
+    Ranks the universe by trailing return each rebalance and holds the top
+    ``n_long`` names long / bottom ``n_short`` short. (Refuted on crypto — just
+    beta, no selection edge; see results/XSMOM_FINDINGS.md.)
+
+    Attributes:
+        lookback: Ranking window in bars (720h = 30d on 1h).
+        n_long: Number of top-momentum names to hold long.
+        n_short: Number of bottom-momentum names to short.
+        rebalance: Bars between re-ranks (24 = daily on 1h).
+        bars_per_year: Bars per year, for annualising vol (1h → 24*365).
+    """
     lookback: int = 720          # ranking window (bars). 720h = 30d on 1h.
     n_long: int = 3              # number of top-momentum names to hold long.
     n_short: int = 3             # number of bottom-momentum names to short.
