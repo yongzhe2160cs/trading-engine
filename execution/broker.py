@@ -52,6 +52,17 @@ class Broker:
     def _load_markets(self):
         self.ex.load_markets()
 
+    def normalize_amount(self, symbol: str, size: float) -> float:
+        """Round an order amount with exchange metadata and reject dust orders."""
+        amount = float(self.ex.amount_to_precision(symbol, size))
+        market = self.ex.market(symbol)
+        min_amount = float(((market.get("limits") or {}).get("amount") or {}).get("min") or 0)
+        return amount if amount > 0 and amount >= min_amount else 0.0
+
+    def normalize_price(self, symbol: str, price: float) -> str:
+        """Format an order price using exchange tick-size metadata."""
+        return str(self.ex.price_to_precision(symbol, price))
+
     # ------------------------------------------------------------------
 
     def get_equity(self) -> float:
@@ -109,20 +120,24 @@ class Broker:
         Place an entry order with attached SL and TP.
         Bybit supports SL/TP in the same order via params.
         """
-        params = {
-            "stopLoss":   str(round(sl_price, 4)),
-            "takeProfit": str(round(tp_price, 4)),
-            "timeInForce": "GoodTillCancel",
-            "reduceOnly": False,
-        }
-        price = limit_price if order_type == "limit" else None
-
         try:
+            amount = self.normalize_amount(symbol, size)
+            if amount <= 0:
+                log.warning(f"place_order skipped dust amount {size} {symbol}")
+                return None
+            params = {
+                "stopLoss":   self.normalize_price(symbol, sl_price),
+                "takeProfit": self.normalize_price(symbol, tp_price),
+                "timeInForce": "GoodTillCancel",
+                "reduceOnly": False,
+            }
+            price = self.normalize_price(symbol, limit_price) \
+                if order_type == "limit" and limit_price is not None else None
             order = self.ex.create_order(
                 symbol    = symbol,
                 type      = order_type,
                 side      = side,
-                amount    = round(size, 4),
+                amount    = amount,
                 price     = price,
                 params    = params,
             )
@@ -144,11 +159,15 @@ class Broker:
         """Market close an open position."""
         close_side = "sell" if side == "long" else "buy"
         try:
+            amount = self.normalize_amount(symbol, size)
+            if amount <= 0:
+                log.warning(f"close_position skipped dust amount {size} {symbol}")
+                return None
             order = self.ex.create_order(
                 symbol  = symbol,
                 type    = "market",
                 side    = close_side,
-                amount  = round(size, 4),
+                amount  = amount,
                 params  = {"reduceOnly": True},
             )
             log.info(f"[cyan]Closed {symbol} {side} {size:.4f}[/cyan]")
@@ -161,8 +180,12 @@ class Broker:
                            reduce_only: bool = False) -> dict | None:
         """Place a plain market order, used by continuous target rebalancers."""
         try:
+            amount = self.normalize_amount(symbol, size)
+            if amount <= 0:
+                log.info(f"place_market_order skipped dust amount {size} {symbol}")
+                return None
             return self.ex.create_order(
-                symbol=symbol, type="market", side=side, amount=round(size, 4),
+                symbol=symbol, type="market", side=side, amount=amount,
                 params={"reduceOnly": reduce_only},
             )
         except Exception as e:
@@ -179,7 +202,7 @@ class Broker:
             self.ex.private_post_v5_position_trading_stop({
                 "category": "linear",
                 "symbol":   raw_symbol,
-                "stopLoss": str(round(sl_price, 4)),
+                "stopLoss": self.normalize_price(symbol, sl_price),
             })
             log.debug(f"SL updated {symbol} → {sl_price:.4f}")
             return True

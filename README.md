@@ -149,6 +149,9 @@ python3 run_tsmom_live.py
 python3 run_tsmom_live.py --execute
 ```
 Mainnet TSMOM execution additionally requires `--mainnet --confirm-live YES`.
+TSMOM side flips are deliberately two-phase: the first invocation submits a
+reduce-only close, and a second invocation after exchange reconciliation opens
+the new side.
 
 ### Web dashboard (FastAPI)
 ```bash

@@ -54,7 +54,8 @@ def main() -> int:
     print(f"TSMOM {mode}: {len(orders)} rebalance order(s)")
     for order in orders:
         print(f"  {order.side.upper():4} {order.size:.4f} {order.symbol} "
-              f"(current={order.current_contracts:+.4f}, target={order.target_contracts:+.4f})")
+              f"(current={order.current_contracts:+.4f}, target={order.target_contracts:+.4f}, "
+              f"reduce_only={order.reduce_only})")
     return 0
 
 
