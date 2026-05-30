@@ -1,4 +1,8 @@
 """Failure-mode tests for explicit broker position states."""
+import sys
+from types import SimpleNamespace
+
+import execution.broker as broker_mod
 from execution.broker import Broker, PositionStatus
 
 
@@ -48,3 +52,29 @@ def test_normalize_amount_uses_exchange_precision_and_rejects_dust():
 
 def test_normalize_price_uses_exchange_tick_size():
     assert _broker(FakeExchange()).normalize_price("BTC", 123.456) == "123.46"
+
+
+def test_make_exchange_reads_current_settings(monkeypatch):
+    created = []
+
+    class Exchange:
+        def __init__(self, config):
+            self.config = config
+            self.sandbox = False
+            created.append(self)
+
+        def set_sandbox_mode(self, enabled):
+            self.sandbox = enabled
+
+    monkeypatch.setitem(sys.modules, "ccxt", SimpleNamespace(bybit=Exchange))
+    monkeypatch.setattr(broker_mod.settings, "EXCHANGE_ID", "bybit")
+    monkeypatch.setattr(broker_mod.settings, "API_KEY", "reloaded-key")
+    monkeypatch.setattr(broker_mod.settings, "API_SECRET", "reloaded-secret")
+    monkeypatch.setattr(broker_mod.settings, "TESTNET", True)
+
+    ex = broker_mod.make_exchange()
+
+    assert ex is created[0]
+    assert ex.config["apiKey"] == "reloaded-key"
+    assert ex.config["secret"] == "reloaded-secret"
+    assert ex.sandbox is True

@@ -9,9 +9,7 @@ in environments where ccxt is not installed.
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
-from config.settings import (
-    EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
-)
+import config.settings as settings
 from utils.logger import get_logger
 
 log = get_logger("broker")
@@ -30,11 +28,13 @@ class PositionQuery:
     error: str | None = None
 
 
-def make_exchange(testnet: bool = TESTNET):
+def make_exchange(testnet: bool | None = None):
     import ccxt
-    ex = getattr(ccxt, EXCHANGE_ID)({
-        "apiKey": API_KEY,
-        "secret": API_SECRET,
+    if testnet is None:
+        testnet = settings.TESTNET
+    ex = getattr(ccxt, settings.EXCHANGE_ID)({
+        "apiKey": settings.API_KEY,
+        "secret": settings.API_SECRET,
         "enableRateLimit": True,
         "options": {"defaultType": "linear"},
     })
@@ -45,7 +45,7 @@ def make_exchange(testnet: bool = TESTNET):
 
 
 class Broker:
-    def __init__(self, testnet: bool = TESTNET):
+    def __init__(self, testnet: bool | None = None):
         self.ex = make_exchange(testnet)
         self._load_markets()
 
@@ -113,7 +113,7 @@ class Broker:
         size: float,
         sl_price: float,
         tp_price: float,
-        order_type: str = ORDER_TYPE,
+        order_type: str | None = None,
         limit_price: float = None,
     ) -> dict | None:
         """
@@ -121,6 +121,7 @@ class Broker:
         Bybit supports SL/TP in the same order via params.
         """
         try:
+            order_type = order_type or settings.ORDER_TYPE
             amount = self.normalize_amount(symbol, size)
             if amount <= 0:
                 log.warning(f"place_order skipped dust amount {size} {symbol}")
