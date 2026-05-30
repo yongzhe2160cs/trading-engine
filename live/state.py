@@ -27,8 +27,9 @@ STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "live_state.json")))
 
 
 def save_state(risk: "RiskManager", pending_entries: dict | None = None,
-               pending_closes: dict | None = None) -> None:
+               pending_closes: dict | None = None) -> bool:
     """Serialise positions, pending orders, and durable risk controls to JSON."""
+    tmp = STATE_FILE.with_suffix(".tmp")
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         positions_raw = {}
@@ -47,12 +48,25 @@ def save_state(risk: "RiskManager", pending_entries: dict | None = None,
             "pending_entries": pending_entries or {},
             "pending_closes": pending_closes or {},
         }
-        tmp = STATE_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as target:
+            json.dump(payload, target, indent=2)
+            target.flush()
+            os.fsync(target.fileno())
         tmp.replace(STATE_FILE)   # atomic rename
+        dir_fd = os.open(STATE_FILE.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
         log.debug(f"State saved: {len(positions_raw)} positions → {STATE_FILE}")
+        return True
     except Exception as e:
         log.error(f"save_state failed: {e}")
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
 
 
 def load_snapshot(path: Path | None = None) -> dict:

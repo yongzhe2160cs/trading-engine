@@ -54,6 +54,7 @@ class LiveTrader:
         self.risk      = RiskManager(equity=equity)
         self.pending_entries: dict[str, dict] = {}
         self.pending_closes: dict[str, dict] = {}
+        self._state_save_alerted = False
 
         # Restore position state from previous run
         saved = load_snapshot()
@@ -120,7 +121,14 @@ class LiveTrader:
         self._sync_pending_entries()
 
     def _save_state(self) -> None:
-        save_state(self.risk, self.pending_entries, self.pending_closes)
+        if save_state(self.risk, self.pending_entries, self.pending_closes):
+            return
+        self.risk._halted = True
+        if not self._state_save_alerted:
+            self._state_save_alerted = True
+            notify("Live state persistence failed. Trading halted; check disk and permissions.",
+                   level="critical")
+            log.error("Live state persistence failed; trading halted")
 
     def _position_state(self, symbol: str) -> PositionQuery:
         """Use explicit broker states, with compatibility for simple test brokers."""

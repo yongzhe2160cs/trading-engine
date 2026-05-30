@@ -256,3 +256,13 @@ class TestLiveBlocksOnRisk:
         monkeypatch.setattr(lt, "generate_signals", lambda df, p: sig)
         trader._process_symbol("BTC/USDT:USDT")
         assert trader.broker.orders == []
+
+    def test_state_save_failure_halts_and_alerts_once(self, trader, monkeypatch):
+        alerts = []
+        monkeypatch.setattr(lt, "save_state", lambda *args, **kwargs: False)
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader._save_state()
+        trader._save_state()
+        assert trader.risk._halted is True
+        assert len(alerts) == 1
+        assert alerts[0][1] == "critical"

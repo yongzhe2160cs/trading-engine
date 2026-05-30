@@ -107,7 +107,7 @@ class TestSaveLoadRoundTrip:
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
         try:
-            save_state(rm)
+            assert save_state(rm) is True
         finally:
             state_mod.STATE_FILE = orig
 
@@ -116,6 +116,20 @@ class TestSaveLoadRoundTrip:
         assert "positions" in data
         assert "equity" in data
         assert "saved_at" in data
+
+    def test_save_failure_returns_false_and_removes_temp_file(self, tmp_path):
+        rm = _make_rm_with_positions()
+        import live.state as state_mod
+        blocked_parent = tmp_path / "not-a-directory"
+        blocked_parent.write_text("file", encoding="utf-8")
+        path = blocked_parent / "state.json"
+        orig = state_mod.STATE_FILE
+        state_mod.STATE_FILE = path
+        try:
+            assert save_state(rm) is False
+            assert not path.with_suffix(".tmp").exists()
+        finally:
+            state_mod.STATE_FILE = orig
 
     def test_clear_state_removes_file(self, tmp_path):
         rm = _make_rm_with_positions()
