@@ -71,8 +71,11 @@ real data. Each has its own module, runner, and findings write-up in `results/`:
     (all bootstrap CIs exclude zero, net of 1 bp/8h funding); fold test SOL
     (t=2.18) and BTC (t=2.02) pass at 12 folds where hourly passed *none*
     (`TSMOM_REBALANCE_FINDINGS.md`).
-  - **Deployable config: lb=720, vol-target 20%, leverage cap 2.0, rebalance
+  - **Deployable config: lb=720, vol-target 20%, leverage cap 1.0, rebalance
     daily, on the 3 majors** (SOL strongest, ETH significant, BTC the laggard) —
+    the cap barely binds (avg exposure ~0.32×, so 1.0 keeps Sharpe 1.14 vs 1.15
+    at 2.0 with no liquidation risk; the −19% max-DD is leverage-invariant,
+    `TSMOM_SIZING_FINDINGS.md`) —
     the first config to clear the project's bars on the *pooled* book. Deploy
     stance: measured size, monitor realised funding against the ~0.7 bp/8h
     break-even. Multi-horizon blending (`TsmomParams.lookbacks`) is available but

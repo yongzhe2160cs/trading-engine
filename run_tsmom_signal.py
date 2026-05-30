@@ -28,8 +28,11 @@ from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, latest_target_positions
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
+# Validated at lev cap 2.0; deploy at 1.0 — the cap barely binds (avg exposure
+# ~0.32x) so 1.0 keeps the edge (Sharpe 1.14 vs 1.15) with no liquidation risk.
+# See results/TSMOM_SIZING_FINDINGS.md.
 DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=2.0, rebalance=24)
+                     max_leverage=1.0, rebalance=24)
 
 
 def main():
