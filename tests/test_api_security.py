@@ -1,0 +1,39 @@
+"""Dashboard admin-gate and .env persistence regression tests."""
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient  # noqa: E402
+
+import app as appmod  # noqa: E402
+
+
+client = TestClient(appmod.app)
+
+
+def test_sensitive_controls_disabled_without_admin_token(monkeypatch):
+    monkeypatch.delenv("DASHBOARD_ADMIN_TOKEN", raising=False)
+    assert client.post("/api/forward/start", json={}).status_code == 503
+    assert client.post("/api/forward/stop").status_code == 503
+    assert client.post("/api/settings/save", json={}).status_code == 503
+
+
+def test_sensitive_controls_reject_wrong_admin_token(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ADMIN_TOKEN", "correct-token")
+    r = client.post("/api/forward/start", json={}, headers={"X-Admin-Token": "wrong-token"})
+    assert r.status_code == 403
+
+
+def test_env_update_preserves_unrelated_settings(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("# alerts\nTELEGRAM_CHAT_ID=abc\nBYBIT_API_KEY=old\n", encoding="utf-8")
+    appmod._update_env_file(str(path), {"BYBIT_API_KEY": "new", "TESTNET": "true"})
+    text = path.read_text(encoding="utf-8")
+    assert "TELEGRAM_CHAT_ID=abc" in text
+    assert "BYBIT_API_KEY=new" in text
+    assert "TESTNET=true" in text
+
+
+def test_env_update_rejects_newline_injection(tmp_path):
+    with pytest.raises(ValueError, match="newlines"):
+        appmod._update_env_file(str(tmp_path / ".env"), {"BYBIT_API_KEY": "bad\nKEY=oops"})

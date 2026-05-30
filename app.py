@@ -1,7 +1,8 @@
 import os
 import asyncio
 import importlib
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+import secrets
+from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
@@ -40,6 +41,40 @@ def format_symbol(symbol: str) -> str:
     if EXCHANGE_ID == "bybit" and ":" not in symbol:
         return f"{symbol}:{symbol.split('/')[-1]}"
     return symbol
+
+
+def require_admin(x_admin_token: Optional[str] = Header(default=None)) -> None:
+    """Disable sensitive dashboard controls unless an explicit token is configured."""
+    expected = os.getenv("DASHBOARD_ADMIN_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Dashboard admin controls are disabled")
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, expected):
+        raise HTTPException(status_code=403, detail="Invalid dashboard admin token")
+
+
+def _update_env_file(path: str, updates: dict[str, str]) -> None:
+    """Update selected .env keys while preserving unrelated configuration."""
+    for value in updates.values():
+        if "\n" in value or "\r" in value:
+            raise ValueError("Environment values must not contain newlines")
+    lines = []
+    seen = set()
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as existing:
+            lines = existing.read().splitlines()
+    out = []
+    for line in lines:
+        key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
+        if key in updates:
+            out.append(f"{key}={updates[key]}")
+            seen.add(key)
+        else:
+            out.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            out.append(f"{key}={value}")
+    with open(path, "w", encoding="utf-8") as target:
+        target.write("\n".join(out) + "\n")
 
 # ── API Models ────────────────────────────────────────────────────────────────
 
@@ -746,7 +781,7 @@ def run_api_optimize(req: OptimizationRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/forward/start")
-def api_start_forward(req: ForwardStartRequest):
+def api_start_forward(req: ForwardStartRequest, _: None = Depends(require_admin)):
     global live_engine
     if live_engine is not None and live_engine.status == "RUNNING":
         raise HTTPException(status_code=400, detail="Forward trader is already active.")
@@ -763,7 +798,7 @@ def api_start_forward(req: ForwardStartRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/forward/stop")
-async def api_stop_forward():
+async def api_stop_forward(_: None = Depends(require_admin)):
     global live_engine
     if live_engine is None or live_engine.status != "RUNNING":
         return {"status": "SUCCESS", "message": "Forward trader was already idle."}
@@ -802,24 +837,30 @@ def api_get_status():
     return live_engine.get_status()
 
 @app.post("/api/settings/save")
-def api_save_settings(req: SettingsSaveRequest):
+def api_save_settings(req: SettingsSaveRequest, _: None = Depends(require_admin)):
     try:
+        if req.exchange != "bybit":
+            raise HTTPException(status_code=400, detail="Dashboard supports Bybit only")
+        if req.environment not in {"paper", "testnet"}:
+            raise HTTPException(status_code=400, detail="Dashboard supports paper or testnet only")
         # Save to environment variables
         os.environ["BYBIT_API_KEY"] = req.api_key
         os.environ["BYBIT_API_SECRET"] = req.api_secret
         
         # Write to .env file for persistence (repo-relative)
         env_path = os.path.join(PROJECT_ROOT, ".env")
-        with open(env_path, "w") as f:
-            f.write(f"BYBIT_API_KEY={req.api_key}\n")
-            f.write(f"BYBIT_API_SECRET={req.api_secret}\n")
-            f.write(f"TESTNET=true\n")
-            f.write(f"EXCHANGE_ID={req.exchange}\n")
+        _update_env_file(env_path, {
+            "BYBIT_API_KEY": req.api_key,
+            "BYBIT_API_SECRET": req.api_secret,
+            "TESTNET": "true",
+        })
             
         # Hot-reload central settings
         importlib.reload(settings)
         
         return {"status": "SUCCESS", "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved."}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

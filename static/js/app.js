@@ -382,7 +382,10 @@ async function toggleForwardTesting() {
         btn.textContent = "Stopping...";
         btn.disabled = true;
         try {
-            const res = await fetch("/api/forward/stop", { method: 'POST' });
+            const res = await fetch("/api/forward/stop", {
+                method: 'POST',
+                headers: adminHeaders()
+            });
             const data = await res.json();
             btn.disabled = false;
             pollLiveStatus();
@@ -401,7 +404,7 @@ async function toggleForwardTesting() {
         try {
             const res = await fetch("/api/forward/start", {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: adminHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     symbol: symbol,
                     timeframe: timeframe,
@@ -885,7 +888,7 @@ async function saveSettings() {
     try {
         const response = await fetch("/api/settings/save", {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: adminHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 exchange: exchange,
                 environment: env,
@@ -904,6 +907,15 @@ async function saveSettings() {
         saveBtn.textContent = originalText;
         saveBtn.disabled = false;
     }
+}
+
+function adminHeaders(extra = {}) {
+    let token = sessionStorage.getItem("dashboardAdminToken");
+    if (!token) {
+        token = prompt("Dashboard admin token:");
+        if (token) sessionStorage.setItem("dashboardAdminToken", token);
+    }
+    return token ? { ...extra, "X-Admin-Token": token } : extra;
 }
 
 // ── TSMOM signal & deploy gate ──────────────────────────────────────────────
