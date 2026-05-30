@@ -136,3 +136,85 @@ def backtest_tsmom(
         "final_equity": float(equity.iloc[-1]) if len(equity) else initial_equity,
         "equity_curve": equity,
     }
+
+
+def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
+                      fee_bps: float = 5.5, slippage_bps: float = 5.0) -> pd.Series:
+    """
+    Per-bar net return series of a single-asset TSMOM book (gross − costs),
+    indexed by df.index. This is the building block for a pooled portfolio:
+    position decided at close of t earns over t→t+1, costs charged on turnover.
+    """
+    p = params or TsmomParams()
+    sig = tsmom_signals(df, p)
+    close = df["close"].astype(float)
+    fwd_ret = close.shift(-1) / close - 1.0
+    pos = sig["position"]
+    gross = pos * fwd_ret
+    cost_rate = (fee_bps + slippage_bps) / 10_000.0
+    turnover = pos.diff().abs().fillna(pos.abs())
+    return (gross - turnover * cost_rate).fillna(0.0)
+
+
+def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
+                             fee_bps: float = 5.5, slippage_bps: float = 5.0,
+                             initial_equity: float = 10_000.0) -> dict:
+    """
+    Diversified, equal-capital TSMOM portfolio across several assets.
+
+    TSMOM's documented edge (Moskowitz-Ooi-Pedersen 2012) is a *cross-sectional*
+    effect: each asset is independently vol-targeted, then capital is split
+    equally and the per-asset net returns are averaged each bar. Because each leg
+    already targets the same vol, equal-weighting N imperfectly-correlated legs
+    cuts portfolio vol toward target/sqrt(N_eff) — the diversification that lifts
+    the risk-adjusted return (and the t-stat) above any single name.
+
+    `data` maps symbol -> OHLCV DataFrame. Legs are aligned on their common
+    (intersection) index so every bar averages the same set of assets. Returns
+    portfolio metrics plus the per-asset net-return frame.
+    """
+    p = params or TsmomParams()
+    rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps)
+            for sym, df in data.items()}
+    frame = pd.DataFrame(rets).dropna(how="all")
+    # Common index: average only bars where every leg has a value, so the weight
+    # per asset is constant (avoids a leg silently dropping in/out of the mix).
+    frame = frame.dropna(how="any")
+    if frame.empty:
+        return {"error": "no overlapping bars across assets"}
+
+    port = frame.mean(axis=1)   # equal-capital split -> mean of per-asset returns
+    equity = initial_equity * (1.0 + port).cumprod()
+
+    ann = p.bars_per_year
+    mean = port.mean()
+    std = port.std(ddof=0)
+    sharpe = (mean / std * np.sqrt(ann)) if std > 0 else 0.0
+    downside = port[port < 0].std(ddof=0)
+    sortino = (mean / downside * np.sqrt(ann)) if downside > 0 else 0.0
+
+    roll_max = equity.cummax()
+    max_dd = float(((equity - roll_max) / roll_max).min()) if len(equity) else 0.0
+    total_return = float(equity.iloc[-1] / initial_equity - 1.0) if len(equity) else 0.0
+    years = max(len(frame) / ann, 1e-9)
+    cagr = (1.0 + total_return) ** (1.0 / years) - 1.0 if total_return > -1 else -1.0
+
+    # Average pairwise correlation of the legs' returns — the diversification read.
+    corr = frame.corr()
+    n = len(corr)
+    avg_corr = ((corr.values.sum() - n) / (n * (n - 1))) if n > 1 else 1.0
+
+    return {
+        "total_return": total_return,
+        "cagr": cagr,
+        "sharpe": float(sharpe),
+        "sortino": float(sortino),
+        "max_drawdown": max_dd,
+        "calmar": float(cagr / abs(max_dd)) if max_dd < 0 else 0.0,
+        "n_assets": n,
+        "avg_pairwise_corr": float(avg_corr),
+        "total_bars": len(frame),
+        "final_equity": float(equity.iloc[-1]) if len(equity) else initial_equity,
+        "equity_curve": equity,
+        "per_asset_returns": frame,
+    }

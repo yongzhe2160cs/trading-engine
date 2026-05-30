@@ -1,11 +1,13 @@
 # TSMOM (Time-Series Momentum) — Real-Data Findings
 
-> **UPDATE — read `TSMOM_VALIDATION.md` first.** The single 70/30 split below
-> shows ETH OOS Sharpe ~1.2, but a rolling 6-fold walk-forward does NOT clear
-> the project's |t|>=2 significance gate (ETH lb=720: mean fold Sharpe +0.62,
-> t=0.99). The per-config numbers here are correct; the "deploy on ETH" call is
-> downgraded to **promising but unproven — do not deploy real size yet.**
-
+> **READ `TSMOM_VALIDATION.md` FIRST — it supersedes the deploy recommendation
+> below.** The "deploy on ETH only / exclude SOL" call here is based on a single
+> 70/30 split. A rolling walk-forward (the project's |t|>=2 edge_gate bar) tells a
+> different, more robust story: under strict multi-fold validation the one config
+> that passes at BOTH 6 and 12 folds is **SOL lb=720** (t=2.21 / t=2.18), while
+> ETH is fold-count-sensitive (passes at 6, fails at 12) and BTC never passes.
+> The per-split numbers below are correct for that split; treat the conclusion as
+> **borderline — small size at most, no clean deploy.**
 
 Strategy: Moskowitz, Ooi, Pedersen (2012). Direction = sign of trailing N-bar
 return; position sized by inverse realised volatility (vol-targeting), leverage
