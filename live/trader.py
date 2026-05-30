@@ -24,6 +24,7 @@ from risk.manager import RiskManager, Position
 from execution.broker import Broker, PositionQuery, PositionStatus
 from live.state import save_state, load_snapshot
 from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
+from live.alerter import get_alerter
 from utils.logger import get_logger
 
 log = get_logger("live_trader")
@@ -50,6 +51,7 @@ class LiveTrader:
         self.broker    = broker if broker is not None else Broker(testnet=testnet)
         equity         = self.broker.get_equity() or 10_000.0
         self.risk      = RiskManager(equity=equity)
+        self.alerter   = get_alerter()
         self.pending_entries: dict[str, dict] = {}
         self.pending_closes: dict[str, dict] = {}
 
@@ -148,6 +150,8 @@ class LiveTrader:
         self._save_state()
         alert_order_placed(symbol, pending["side"], size, entry,
                            float(pending["sl"]), float(pending["tp"]))
+        self.alerter.alert_position_opened(symbol, pending["side"], size, entry,
+                                           float(pending["sl"]), float(pending["tp"]))
         log.info(f"[green]{symbol}: entry fill confirmed at {entry:.4f}[/green]")
 
     def _sync_pending_entries(self) -> None:
@@ -205,14 +209,24 @@ class LiveTrader:
         _running = False
 
     def _tick(self):
+        now = datetime.now(timezone.utc)
+        # Snapshot the day's P&L BEFORE update_equity resets the daily baseline.
+        day_pnl_pct = self.risk.daily_pnl_pct
+        day_pnl_abs = self.risk.equity - self.risk._daily_start
+
         # Update equity
         equity = self.broker.get_equity()
         if equity > 0:
             self.risk.update_equity(equity)
             self._save_state()
 
-        log.info(f"Tick @ {datetime.now(timezone.utc).isoformat()} | "
+        log.info(f"Tick @ {now.isoformat()} | "
                  f"equity={self.risk.equity:.2f} | dd={self.risk.drawdown:.2%}")
+
+        # Drawdown threshold alerts (5/10/15%) and the daily P&L summary.
+        self.alerter.alert_drawdown(self.risk.drawdown)
+        self.alerter.maybe_daily_summary(now, day_pnl_abs, day_pnl_pct,
+                                         self.risk.equity)
 
         for sym in self.symbols:
             self._process_symbol(sym)
@@ -228,11 +242,15 @@ class LiveTrader:
         """
         direction = 1 if pos.side == "long" else -1
         pnl = direction * (exit_price - pos.entry) * pos.size
+        notional = pos.entry * pos.size
+        pnl_pct = pnl / notional if notional else 0.0
         self.risk.record_trade_result(pnl)
         self.risk.record_trade_pnl(symbol, pnl)
         self.risk.close_position(symbol)
         self.pending_closes.pop(symbol, None)
         self._save_state()
+        self.alerter.alert_position_closed(symbol, pos.side, pnl, pnl_pct,
+                                           reason="exchange/exit")
 
     def _process_symbol(self, symbol: str):
         # Fetch recent candles
@@ -322,6 +340,12 @@ class LiveTrader:
             return
 
         side      = "long" if sig_val == 1 else "short"
+        # New signal alert (throttled per symbol+direction).
+        adx_strength = last.get("adx")
+        self.alerter.alert_signal(
+            symbol, side,
+            float(adx_strength) if adx_strength is not None and not pd.isna(adx_strength) else 0.0,
+        )
         entry_est = current["open"]        # next candle open estimate
         sl        = last["sl_price"]
         tp        = last["tp_price"]

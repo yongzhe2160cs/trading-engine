@@ -931,6 +931,15 @@ def tsmom_deploy_gate(folds: int = 12, funding_bps: float = 1.0, n_boot: int = 1
     }
 
 
+@app.get("/api/alerts")
+def get_alerts(limit: int = 100):
+    """Return the most-recent alerts (newest first) from the alert history DB."""
+    from live.alerter import get_alerter, HISTORY_LIMIT
+    limit = max(1, min(int(limit), HISTORY_LIMIT))
+    alerts = get_alerter().get_history(limit=limit)
+    return {"count": len(alerts), "alerts": alerts}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app:app", host="127.0.0.1", port=8080, reload=True)
