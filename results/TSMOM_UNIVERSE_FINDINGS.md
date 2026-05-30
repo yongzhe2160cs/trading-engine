@@ -76,6 +76,16 @@ overfit; the leak-free filter is the honest version and it isn't enough.
    an option (it reduces single-lookback overfit risk) but is **not** the
    portfolio-level improvement the literature promised here.
 
+## Confirmed at the deployable daily-rebalance cadence
+
+This study was first run at hourly rebalance. Re-run at the deployable config
+(rebalance daily + 1 bp/8h funding, see `TSMOM_REBALANCE_FINDINGS.md`) the
+conclusion **holds and sharpens**: the 3-major book goes to **t=3.98, sign test
+10/12 (p=0.019)** while the naive 11-asset pool only reaches t=1.41 (still fails).
+Daily rebalancing lifts both — but the majors-vs-universe gap is preserved, and
+the majors book now clears the sign test too. Widening stays refuted at the
+cadence we would actually trade.
+
 ## Verdict
 
 **The 3-major (BTC/ETH/SOL) long-short lb=720 book remains the best TSMOM
