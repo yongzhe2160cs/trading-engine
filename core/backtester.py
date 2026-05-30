@@ -127,14 +127,6 @@ class Backtester:
                     fee = realized_exit * p['size'] * self.fee_rate
                     net_pnl = gross_pnl - fee
                     
-                    self.cash += (p['entry_price'] * p['size']) + net_pnl if p['type'] == 'long' else (p['entry_price'] * p['size'] * 2) - (realized_exit * p['size']) - fee - p['entry_cost']
-                    # Wait, simple math for cash tracking:
-                    # When entering long, we spend: position_size * entry_price * (1 + fee + slippage).
-                    # When exiting long, we receive: position_size * exit_price * (1 - fee - slippage).
-                    # Net cash change = cash_exit - cash_entry.
-                    # Let's do the cash bookkeeping cleanly.
-                    
-                    # Bookkeeping:
                     if p['type'] == 'long':
                         cash_received = p['size'] * realized_exit
                         exit_fee = cash_received * self.fee_rate
