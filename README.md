@@ -45,25 +45,39 @@ real data. Each has its own module, runner, and findings write-up in `results/`:
 
 - **Time-Series Momentum — TSMOM (`strategy/tsmom.py`).** Direction = sign of the
   trailing N-bar return; position vol-targeted (Moskowitz-Ooi-Pedersen 2012).
-  **The one survivor — a real, statistically significant edge, concentrated in
-  SOL at the long lookback.** Across four independent screens the picture
-  converged: a single 70/30 split first flagged an ETH edge (`TSMOM_FINDINGS.md`),
-  but rigorous validation downgraded it to *borderline* and isolated **SOL
-  lb=720** as the one config that clears the project's |t|>=2 fold bar at both 6
-  and 12 folds (`TSMOM_VALIDATION.md`). The higher-power **return-level test**
-  (Newey-West HAC t-stat + stationary-bootstrap Sharpe CI, `analysis/significance.py`)
-  then confirms **SOL lb=720 is genuinely significant** (HAC p=0.032, bootstrap
-  95% Sharpe CI [+0.09, +1.84] excludes zero) — the same config two independent
-  frameworks agree on. The **universe study** (`run_tsmom_universe.py`) refutes
-  the textbook "just add more assets" fix: on an 11-coin universe the naive pool
-  (t=0.54) is far weaker than the 3-major book (t=2.19), because crypto momentum
-  is asset-heterogeneous (SOL/ETH/AVAX carry it; LTC is *anti*-momentum, wf
-  t=-2.74). **Deploy stance: SOL lb=720 is the defensible single-name candidate
-  (small size, keep validating); the 3-major book is a boundary diversifier.**
-  Multi-horizon signal blending (`TsmomParams.lookbacks`) is available but
-  dilutes the clean-momentum winners. (`run_tsmom_compare.py`,
-  `run_tsmom_validate.py`, `run_tsmom_universe.py`, `run_tsmom_significance.py`;
-  `results/TSMOM_*_FINDINGS.md` + `TSMOM_VALIDATION.md`.)
+  **The one survivor — and, with realistic *daily* rebalancing, a genuinely
+  significant edge on the whole 3-major (BTC/ETH/SOL) book, net of conservative
+  funding.** The story arc, each step a separate findings doc:
+  - A single 70/30 split first flagged an ETH edge (`TSMOM_FINDINGS.md`);
+    rigorous multi-fold validation downgraded it to *borderline* and isolated
+    **SOL lb=720** as the only config clearing the |t|>=2 fold bar at 6 *and* 12
+    folds (`TSMOM_VALIDATION.md`).
+  - A higher-power **return-level test** — Newey-West HAC t-stat +
+    stationary-bootstrap Sharpe CI (`analysis/significance.py`) — agreed SOL
+    lb=720 was the genuine name (`TSMOM_SIGNIFICANCE_FINDINGS.md`).
+  - The **universe study** (`run_tsmom_universe.py`) *refuted* the textbook
+    "just add more assets" fix: on 11 coins the naive pool (t=0.54) is far weaker
+    than the 3-major book (t=2.19) — crypto momentum is asset-heterogeneous
+    (SOL/ETH/AVAX carry it; LTC is *anti*-momentum, wf t=-2.74)
+    (`TSMOM_UNIVERSE_FINDINGS.md`).
+  - **Funding** (the holding cost the turnover-only screen missed for a ~97%-in
+    book) is now modelled (`funding_bps`); SOL survives realistic funding,
+    breaking only near a worst-case ~0.7 bp/8h (`TSMOM_FUNDING_FINDINGS.md`).
+  - **The breakthrough — rebalance cadence.** The screen re-targeted *hourly*
+    (~66× turnover/yr), churning the book on vol noise. Rebalancing **daily**
+    (`TsmomParams.rebalance`) — the only economically sane choice live — roughly
+    *doubles* net Sharpe and flips the verdict to **significant on both
+    frameworks**: return-level ETH p=0.015, SOL p=0.007, **3-major book p=0.008**
+    (all bootstrap CIs exclude zero, net of 1 bp/8h funding); fold test SOL
+    (t=2.18) and BTC (t=2.02) pass at 12 folds where hourly passed *none*
+    (`TSMOM_REBALANCE_FINDINGS.md`).
+  - **Deployable config: lb=720, vol-target 20%, leverage cap 2.0, rebalance
+    daily, on the 3 majors** (SOL strongest, ETH significant, BTC the laggard) —
+    the first config to clear the project's bars on the *pooled* book. Deploy
+    stance: measured size, monitor realised funding against the ~0.7 bp/8h
+    break-even. Multi-horizon blending (`TsmomParams.lookbacks`) is available but
+    dilutes the clean-momentum winners. (`run_tsmom_compare.py`,
+    `run_tsmom_validate.py`, `run_tsmom_universe.py`, `run_tsmom_significance.py`.)
 - **Delta-neutral funding-rate arb (`strategy/funding_arb.py`) — refuted at real
   costs.** Mean funding (~0.14-0.23 bp/interval on OKX BTC/ETH/SOL) is far below
   the ~30 bp two-leg round-trip cost, so threshold entry churns and bleeds ~-12%
@@ -77,9 +91,11 @@ real data. Each has its own module, runner, and findings write-up in `results/`:
   (`run_statarb_compare.py`, `results/STATARB_FINDINGS.md`.)
 
 The recurring lesson: high-turnover strategies on 1h crypto bars are
-cost-dominated. The one survivor (SOL/majors TSMOM) is low-turnover and
-directional — and its edge is concentrated in a single name, not spread across
-the universe (naive breadth adds cost faster than alpha).
+cost-dominated. The one survivor (TSMOM) is directional and only becomes
+significant once turnover is cut to a realistic *daily* rebalance — the same
+cost discipline that killed the others is what reveals its edge. Even then,
+naive breadth (more coins) adds cost faster than alpha; the edge lives in the
+3 majors at a long lookback.
 
 ### Forward test on Bybit testnet, then go live
 ```bash
