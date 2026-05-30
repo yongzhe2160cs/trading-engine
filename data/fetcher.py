@@ -13,9 +13,8 @@ import pandas as pd
 from pathlib import Path
 from datetime import datetime, timezone
 
-from config.settings import (
-    EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, DATA_DIR, LOOKBACK_DAYS
-)
+import config.settings as settings
+from config.settings import DATA_DIR, LOOKBACK_DAYS
 from utils.logger import get_logger
 
 log = get_logger("fetcher")
@@ -69,11 +68,13 @@ def _cache_file(exchange_id: str, symbol: str, timeframe: str, market_type: str)
     return DATA_DIR / f"{exchange_id}_{market_type}_{safe_symbol}_{timeframe}.parquet"
 
 
-def _make_exchange(testnet: bool = TESTNET):
+def _make_exchange(testnet: bool | None = None):
     import ccxt
-    ex = getattr(ccxt, EXCHANGE_ID)({
-        "apiKey": API_KEY,
-        "secret": API_SECRET,
+    if testnet is None:
+        testnet = settings.TESTNET
+    ex = getattr(ccxt, settings.EXCHANGE_ID)({
+        "apiKey": settings.API_KEY,
+        "secret": settings.API_SECRET,
         "enableRateLimit": True,
         "options": {"defaultType": "linear"},  # USDT-margined perpetuals
     })

@@ -1,4 +1,7 @@
 """Pure and bounded-retry tests for the live OHLCV fetcher."""
+import sys
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
@@ -102,3 +105,23 @@ def test_fetch_ohlcv_rejects_invalid_exchange_candles(tmp_path, monkeypatch, can
 def test_fetch_ohlcv_rejects_invalid_arguments(kwargs):
     with pytest.raises(ValueError):
         fetcher.fetch_ohlcv("BTC/USDT", exchange=object(), **kwargs)
+
+
+def test_make_exchange_reads_current_settings(monkeypatch):
+    class Exchange:
+        def __init__(self, config):
+            self.config = config
+            self.sandbox = False
+
+        def set_sandbox_mode(self, enabled):
+            self.sandbox = enabled
+
+    monkeypatch.setitem(sys.modules, "ccxt", SimpleNamespace(bybit=Exchange))
+    monkeypatch.setattr(fetcher.settings, "EXCHANGE_ID", "bybit")
+    monkeypatch.setattr(fetcher.settings, "API_KEY", "reloaded-key")
+    monkeypatch.setattr(fetcher.settings, "API_SECRET", "reloaded-secret")
+    monkeypatch.setattr(fetcher.settings, "TESTNET", True)
+    ex = fetcher._make_exchange()
+    assert ex.config["apiKey"] == "reloaded-key"
+    assert ex.config["secret"] == "reloaded-secret"
+    assert ex.sandbox is True
