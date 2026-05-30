@@ -5,8 +5,8 @@ import secrets
 from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
-from pydantic import BaseModel
-from typing import Optional, List, Dict
+from pydantic import BaseModel, Field
+from typing import Optional, List, Dict, Literal
 import pandas as pd
 import numpy as np
 from datetime import datetime, timezone
@@ -79,45 +79,84 @@ def _update_env_file(path: str, updates: dict[str, str]) -> None:
 # ── API Models ────────────────────────────────────────────────────────────────
 
 class BacktestRequest(BaseModel):
-    symbol: str = "BTC/USDT"
-    timeframe: str = "1h"
+    symbol: Literal["BTC/USDT", "ETH/USDT", "SOL/USDT", "DOGE/USDT"] = "BTC/USDT"
+    timeframe: Literal["15m", "1h", "4h", "1d"] = "1h"
     start_date: str = "2025-01-01"
     end_date: str = "2026-05-01"
-    initial_capital: float = 10000.0
-    ema_fast: int = 20
-    ema_slow: int = 50
-    atr_multiplier: float = 2.0
-    rsi_oversold: int = 35
-    rsi_overbought: int = 65
-    risk_pc: float = 0.01
+    initial_capital: float = Field(10000.0, gt=0, le=1_000_000_000)
+    ema_fast: int = Field(20, ge=2, le=500)
+    ema_slow: int = Field(50, ge=3, le=1000)
+    atr_multiplier: float = Field(2.0, gt=0, le=20)
+    rsi_oversold: int = Field(35, ge=0, le=100)
+    rsi_overbought: int = Field(65, ge=0, le=100)
+    risk_pc: float = Field(0.01, gt=0, le=0.10)
     enable_shorting: bool = True
 
 class OptimizationRequest(BaseModel):
-    symbol: str = "BTC/USDT"
-    timeframe: str = "1h"
+    symbol: Literal["BTC/USDT", "ETH/USDT", "SOL/USDT", "DOGE/USDT"] = "BTC/USDT"
+    timeframe: Literal["15m", "1h", "4h", "1d"] = "1h"
     start_date: str = "2025-01-01"
     end_date: str = "2026-05-01"
-    initial_capital: float = 10000.0
-    ema_fast_range: List[int] = [15, 20]
-    ema_slow_range: List[int] = [40, 50]
-    atr_mult_range: List[float] = [1.5, 2.0]
-    rsi_low_range: List[int] = [30, 40]
-    rsi_high_range: List[int] = [60, 70]
+    initial_capital: float = Field(10000.0, gt=0, le=1_000_000_000)
+    ema_fast_range: List[int] = Field(default_factory=lambda: [15, 20], min_items=1, max_items=3)
+    ema_slow_range: List[int] = Field(default_factory=lambda: [40, 50], min_items=1, max_items=3)
+    atr_mult_range: List[float] = Field(default_factory=lambda: [1.5, 2.0], min_items=1, max_items=3)
+    rsi_low_range: List[int] = Field(default_factory=lambda: [30, 40], min_items=1, max_items=3)
+    rsi_high_range: List[int] = Field(default_factory=lambda: [60, 70], min_items=1, max_items=3)
     enable_shorting: bool = True
 
 class ForwardStartRequest(BaseModel):
-    symbol: str = "BTC/USDT"
-    timeframe: str = "1m"
-    initial_capital: float = 10000.0
+    symbol: Literal["BTC/USDT", "ETH/USDT", "SOL/USDT", "DOGE/USDT"] = "BTC/USDT"
+    timeframe: Literal["1m", "5m", "15m", "1h", "4h", "1d"] = "1m"
+    initial_capital: float = Field(10000.0, gt=0, le=1_000_000_000)
 
 class SettingsSaveRequest(BaseModel):
-    exchange: str = "bybit"
-    environment: str = "paper"
-    api_key: str = ""
-    api_secret: str = ""
-    risk_ratio: float = 0.01
-    default_fee: float = 0.0015
-    slippage: float = 0.0005
+    exchange: Literal["bybit"] = "bybit"
+    environment: Literal["paper", "testnet"] = "paper"
+    api_key: str = Field("", max_length=512)
+    api_secret: str = Field("", max_length=512)
+    risk_ratio: float = Field(0.01, gt=0, le=0.10)
+    default_fee: float = Field(0.0015, ge=0, le=0.10)
+    slippage: float = Field(0.0005, ge=0, le=0.10)
+
+
+def _slice_requested_dates(df: pd.DataFrame, start_date: str, end_date: str) -> pd.DataFrame:
+    try:
+        start_ts = pd.to_datetime(start_date, utc=True)
+        end_ts = pd.to_datetime(end_date, utc=True)
+    except (TypeError, ValueError) as e:
+        raise HTTPException(status_code=422, detail=f"Invalid date range: {e}") from e
+    if start_ts >= end_ts:
+        raise HTTPException(status_code=422, detail="start_date must be before end_date")
+    return df.loc[start_ts:end_ts]
+
+
+def _validate_backtest_params(req: BacktestRequest) -> None:
+    if req.ema_fast >= req.ema_slow:
+        raise HTTPException(status_code=422, detail="ema_fast must be less than ema_slow")
+    if req.rsi_oversold >= req.rsi_overbought:
+        raise HTTPException(status_code=422, detail="rsi_oversold must be less than rsi_overbought")
+
+
+def _optimizer_grid(req: OptimizationRequest) -> dict[str, list]:
+    ranges = {
+        "ema_fast": req.ema_fast_range,
+        "ema_slow": req.ema_slow_range,
+        "atr_sl_mult": req.atr_mult_range,
+        "atr_tp_mult": [value * 1.5 for value in req.atr_mult_range],
+        "rsi_os": req.rsi_low_range,
+        "rsi_ob": req.rsi_high_range,
+    }
+    limits = {
+        "ema_fast": (2, 500), "ema_slow": (3, 1000),
+        "atr_sl_mult": (0, 20), "rsi_os": (0, 100), "rsi_ob": (0, 100),
+    }
+    for name, (low, high) in limits.items():
+        if any(value <= low if name == "atr_sl_mult" else value < low
+               for value in ranges[name]) or any(value > high for value in ranges[name]):
+            raise HTTPException(status_code=422, detail=f"{name} range contains an invalid value")
+    return ranges
+
 
 # ── Live Web Trader Engine (Paper/Testnet Dual Mode) ──────────────────────────
 
@@ -590,14 +629,13 @@ def get_symbols():
 def run_api_backtest(req: BacktestRequest):
     try:
         symbol = format_symbol(req.symbol)
+        _validate_backtest_params(req)
         
         # Load historical candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
         
         # Split by custom date bounds if requested
-        start_ts = pd.to_datetime(req.start_date, utc=True)
-        end_ts = pd.to_datetime(req.end_date, utc=True)
-        df = df.loc[start_ts:end_ts]
+        df = _slice_requested_dates(df, req.start_date, req.end_date)
         
         if df.empty or len(df) < 50:
             raise HTTPException(status_code=400, detail=f"Insufficient candle count for symbol {symbol} in the requested date range.")
@@ -689,6 +727,8 @@ def run_api_backtest(req: BacktestRequest):
                 'price': price_chart
             }
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -696,12 +736,11 @@ def run_api_backtest(req: BacktestRequest):
 def run_api_optimize(req: OptimizationRequest):
     try:
         symbol = format_symbol(req.symbol)
+        param_grid = _optimizer_grid(req)
         
         # Load candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
-        start_ts = pd.to_datetime(req.start_date, utc=True)
-        end_ts = pd.to_datetime(req.end_date, utc=True)
-        df = df.loc[start_ts:end_ts]
+        df = _slice_requested_dates(df, req.start_date, req.end_date)
         
         if df.empty or len(df) < 100:
             raise HTTPException(status_code=400, detail="Insufficient candles for optimizer split. Require > 100 bars.")
@@ -712,8 +751,7 @@ def run_api_optimize(req: OptimizationRequest):
         test_df = df.iloc[split_idx:]
         
         # Grid Search on In-Sample
-        from backtest.optimizer import grid_search
-        best_params, best_score, results_df = grid_search(train_df, symbol)
+        best_params, best_score, results_df = grid_search(train_df, symbol, param_grid=param_grid)
         
         if best_params is None:
             raise HTTPException(status_code=500, detail="Optimizer failed to find a profitable parameters combo.")
@@ -777,6 +815,8 @@ def run_api_optimize(req: OptimizationRequest):
                 'equity': equity_chart
             }
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

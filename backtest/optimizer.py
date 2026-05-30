@@ -81,6 +81,7 @@ def grid_search(
     symbol: str,
     score_fn: Callable = _sharpe,
     base_params: StrategyParams | None = None,
+    param_grid: dict[str, list] | None = None,
 ) -> tuple:
     """
     Exhaustive grid search over PARAM_GRID, starting from base_params.
@@ -90,8 +91,9 @@ def grid_search(
     """
     from dataclasses import replace as dc_replace
     base   = base_params or StrategyParams()
-    keys   = list(PARAM_GRID.keys())
-    values = list(PARAM_GRID.values())
+    grid = param_grid or PARAM_GRID
+    keys   = list(grid.keys())
+    values = list(grid.values())
     combos = list(itertools.product(*values))
 
     rows = []
