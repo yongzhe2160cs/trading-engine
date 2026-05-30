@@ -1,6 +1,7 @@
 import os
 import asyncio
 import importlib
+import re
 import secrets
 from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
@@ -54,9 +55,16 @@ def require_admin(x_admin_token: Optional[str] = Header(default=None)) -> None:
 
 def _update_env_file(path: str, updates: dict[str, str]) -> None:
     """Update selected .env keys while preserving unrelated configuration."""
+    for key in updates:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            raise ValueError(f"Invalid environment key: {key!r}")
     for value in updates.values():
         if "\n" in value or "\r" in value:
             raise ValueError("Environment values must not contain newlines")
+    def format_value(value: str) -> str:
+        if value.strip() != value or any(char in value for char in "#'\"\\=$"):
+            return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+        return value
     lines = []
     seen = set()
     if os.path.exists(path):
@@ -66,13 +74,13 @@ def _update_env_file(path: str, updates: dict[str, str]) -> None:
     for line in lines:
         key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
         if key in updates:
-            out.append(f"{key}={updates[key]}")
+            out.append(f"{key}={format_value(updates[key])}")
             seen.add(key)
         else:
             out.append(line)
     for key, value in updates.items():
         if key not in seen:
-            out.append(f"{key}={value}")
+            out.append(f"{key}={format_value(value)}")
     with open(path, "w", encoding="utf-8") as target:
         target.write("\n".join(out) + "\n")
 
@@ -883,10 +891,6 @@ def api_save_settings(req: SettingsSaveRequest, _: None = Depends(require_admin)
             raise HTTPException(status_code=400, detail="Dashboard supports Bybit only")
         if req.environment not in {"paper", "testnet"}:
             raise HTTPException(status_code=400, detail="Dashboard supports paper or testnet only")
-        # Save to environment variables
-        os.environ["BYBIT_API_KEY"] = req.api_key
-        os.environ["BYBIT_API_SECRET"] = req.api_secret
-        
         # Write to .env file for persistence (repo-relative)
         env_path = os.path.join(PROJECT_ROOT, ".env")
         _update_env_file(env_path, {
@@ -894,10 +898,14 @@ def api_save_settings(req: SettingsSaveRequest, _: None = Depends(require_admin)
             "BYBIT_API_SECRET": req.api_secret,
             "TESTNET": "true",
         })
-            
+
+        # Update this process only after durable validation succeeds.
+        os.environ["BYBIT_API_KEY"] = req.api_key
+        os.environ["BYBIT_API_SECRET"] = req.api_secret
+
         # Hot-reload central settings
         importlib.reload(settings)
-        
+
         return {"status": "SUCCESS", "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved."}
     except HTTPException:
         raise

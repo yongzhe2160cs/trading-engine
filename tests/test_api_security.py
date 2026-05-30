@@ -37,3 +37,14 @@ def test_env_update_preserves_unrelated_settings(tmp_path):
 def test_env_update_rejects_newline_injection(tmp_path):
     with pytest.raises(ValueError, match="newlines"):
         appmod._update_env_file(str(tmp_path / ".env"), {"BYBIT_API_KEY": "bad\nKEY=oops"})
+
+
+def test_env_update_quotes_values_that_dotenv_could_reinterpret(tmp_path):
+    path = tmp_path / ".env"
+    appmod._update_env_file(str(path), {"BYBIT_API_KEY": " key#with$chars "})
+    assert path.read_text(encoding="utf-8") == "BYBIT_API_KEY=' key#with$chars '\n"
+
+
+def test_env_update_rejects_invalid_key(tmp_path):
+    with pytest.raises(ValueError, match="Invalid environment key"):
+        appmod._update_env_file(str(tmp_path / ".env"), {"GOOD\nINJECTED": "value"})
