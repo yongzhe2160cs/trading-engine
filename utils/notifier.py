@@ -16,18 +16,13 @@ from __future__ import annotations
 
 import os
 import threading
+from html import escape
 from urllib.request import urlopen, Request
-from urllib.parse import urlencode
-from urllib.error import URLError
 import json
 
 from utils.logger import get_logger
 
 log = get_logger("notifier")
-
-_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-_CHAT_ID   = os.getenv("TELEGRAM_CHAT_ID", "")
-_ENABLED   = bool(_BOT_TOKEN and _CHAT_ID)
 
 _LEVELS = {
     "info":     "ℹ️",
@@ -38,11 +33,15 @@ _LEVELS = {
 }
 
 
-def _send_sync(text: str) -> bool:
+def _telegram_config() -> tuple[str, str]:
+    return os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", "")
+
+
+def _send_sync(text: str, bot_token: str, chat_id: str) -> bool:
     """Blocking Telegram sendMessage call (no external deps)."""
-    url = f"https://api.telegram.org/bot{_BOT_TOKEN}/sendMessage"
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     payload = json.dumps({
-        "chat_id":    _CHAT_ID,
+        "chat_id":    chat_id,
         "text":       text,
         "parse_mode": "HTML",
     }).encode()
@@ -50,7 +49,7 @@ def _send_sync(text: str) -> bool:
     try:
         with urlopen(req, timeout=10) as resp:
             return resp.status == 200
-    except (URLError, Exception) as e:
+    except Exception as e:
         log.debug(f"Telegram send failed: {e}")
         return False
 
@@ -66,17 +65,21 @@ def notify(
     Uses a background thread by default so it never blocks the trading loop.
     """
     emoji  = _LEVELS.get(level, "•")
-    full   = f"{emoji} <b>Trader Alert</b>\n{message}"
+    full   = f"{emoji} <b>Trader Alert</b>\n{escape(message)}"
+    bot_token, chat_id = _telegram_config()
 
-    if not _ENABLED:
+    if not bot_token or not chat_id:
         log.warning(f"[ALERT/{level.upper()}] {message}")
         return
 
     if blocking:
-        _send_sync(full)
+        _send_sync(full, bot_token, chat_id)
     else:
-        t = threading.Thread(target=_send_sync, args=(full,), daemon=True)
-        t.start()
+        try:
+            t = threading.Thread(target=_send_sync, args=(full, bot_token, chat_id), daemon=True)
+            t.start()
+        except RuntimeError as e:
+            log.warning(f"Telegram alert thread could not start: {e}")
 
 
 # ── Pre-built alert helpers ───────────────────────────────────────────────────
