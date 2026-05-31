@@ -245,6 +245,9 @@ class RiskManager:
 
     def restore_snapshot(self, snapshot: dict) -> bool:
         """Restore persisted circuit-breaker state without discarding defaults."""
+        if not isinstance(snapshot, dict):
+            log.error("Risk snapshot rejected: expected a mapping")
+            return False
         if not snapshot:
             return True
         try:

@@ -238,6 +238,13 @@ class TestUpdateEquity:
 
 
 class TestSnapshotRestore:
+    @pytest.mark.parametrize("snapshot", [[], ["bad"], "bad"])
+    def test_rejects_non_mapping_snapshot_transactionally(self, snapshot):
+        rm = RiskManager(equity=10_000)
+        rm._consec_losses = 2
+        assert rm.restore_snapshot(snapshot) is False
+        assert rm._consec_losses == 2
+
     def test_rejects_invalid_equity_values_transactionally(self):
         rm = RiskManager(equity=10_000)
         assert rm.restore_snapshot({"equity": 0, "peak_equity": 0, "daily_start": 0}) is False
