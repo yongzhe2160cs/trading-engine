@@ -1,0 +1,74 @@
+name: Image security scan
+
+# Scan the production image for known vulnerabilities. Complements the existing
+# pip-audit gate (which only sees requirements.txt) by scanning the actual
+# image — OS packages plus installed Python libs. A weekly run catches CVEs
+# disclosed after an unchanged image was built.
+#
+# A standalone workflow (not part of docker.yml) so it stays decoupled.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "Dockerfile"
+      - "requirements.txt"
+      - ".github/workflows/trivy.yml"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - "Dockerfile"
+      - "requirements.txt"
+      - ".github/workflows/trivy.yml"
+  schedule:
+    # Mondays 06:00 UTC — re-scan main for newly-disclosed CVEs.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: trivy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Trivy (Dockerfile + image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      # Fast static scan of the Dockerfile for misconfigurations (no build).
+      - name: Trivy — Dockerfile misconfig
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: config
+          scan-ref: Dockerfile
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build the image (reusing the shared GHA layer cache from docker.yml).
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: trading-engine:scan
+          cache-from: type=gha
+
+      # Fail only on FIXABLE high/critical vulns — actionable, low-noise (an
+      # unfixed base-image CVE shouldn't block a deploy you can't remediate).
+      - name: Trivy — image vulnerabilities
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: image
+          image-ref: trading-engine:scan
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          exit-code: "1"
