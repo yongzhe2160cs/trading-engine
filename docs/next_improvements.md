@@ -3955,3 +3955,115 @@ Report how often the switching rule activates (what fraction of bars are in
 - Statistical power / Cohen (1988) Statistical Power Analysis for the Behavioral Sciences
 - Lo (2002) "The Statistics of Sharpe Ratios": <https://www.pm-research.com/content/iijfandd/18/4/36>
 - Correlation-regime-adaptive allocation (practitioner): AQR multi-asset trend following
+
+---
+
+## Study HHH — Minimum viable historical backtest length for reliable Sharpe estimation
+
+### Why (research grounding)
+Study BB produces bootstrap CIs on backtest statistics for the *observed* sample
+length. Study FFF produces the minimum *live* history for reliable monitoring.
+This study completes the triangle by asking the *retrospective* question:
+**how many months of historical data are needed for the backtest Sharpe CI to
+have width < 0.5** (i.e., Sharpe ± 0.25, narrow enough to distinguish a
+Sharpe-1 strategy from a Sharpe-0 strategy)?
+
+For fat-tailed returns (kurtosis=25), the CI width for a fixed sample N is
+proportional to `√((1 + SR²/4·(κ−1) + ...) / N)` (Lo 2002, equation 4), which
+is substantially wider than the Gaussian `√(1/N)`. If the current 4-year backtest
+does not meet the < 0.5 CI width criterion, additional historical data (going back
+further than the cache covers) or a stronger asset universe would be needed.
+
+This study closes the statistical completeness picture: BB (how wide is the CI for
+the given sample?) + FFF (how long to trust live data?) + HHH (how much backtest
+history is needed?).
+
+### Hypothesis
+Under the fitted fat-tailed distribution, the current ~4-year backtest achieves
+a 90% CI width of approximately 0.6–0.8 (wider than the 0.5 target). Extending
+to 6 years would achieve width < 0.5. **Prior:** Lo (2002) shows that for a fat-
+tailed return process with kurtosis 25, the required sample is ~3–4× the Gaussian
+estimate, so 4 years → 12-16 years (Gaussian) → ~4-6 years (fat-tail adjusted)
+for the CI width target. The result will show whether the current data is adequate.
+
+### Mechanism
+Using the same fitted Student-t distribution from Study FF:
+1. For sample lengths N ∈ {6, 12, 18, 24, 36, 48, 60} months, simulate 10,000
+   paths of length N.
+2. For each path, compute the sample Sharpe ratio.
+3. Report the 90% CI width (95th − 5th percentile of the Sharpe distribution)
+   as a function of N.
+4. Find `N*` = the minimum N where the 90% CI width < 0.5.
+5. Compare to the Gaussian prediction: `N_gauss* = (z_{0.95} × √(1 + SR²/4) / 0.25)²`.
+
+Report the result as a single sentence: "The strategy requires at least N* months
+of historical data for a Sharpe estimate with 90% CI width < 0.5; the current
+X-month backtest achieves a CI width of Y."
+
+### Files (research only)
+- `analysis/research/research_backtest_length.py` — Monte Carlo CI width vs. N,
+  fat-tail vs. Gaussian comparison; writeup `analysis/research_backtest_length.md`.
+
+### Falsification / acceptance bar
+- **Coverage test:** simulate 1,000 paths of the *actual* backtest length; the
+  90% CI must contain the true Sharpe (1.35) in ≥ 90% of paths. Assert this
+  before reporting results.
+- **Deliverable:** a single table with N vs. CI width and a clear statement of
+  whether the current backtest length is sufficient.
+
+---
+
+## Study III — Omega ratio and gain-to-pain ratio for fat-tailed return characterisation
+
+### Why (research grounding)
+The Sharpe ratio characterises mean/variance but is meaningless for
+fat-tailed returns as a *complete* risk-adjusted return measure — it cannot
+distinguish between a strategy with symmetric fat tails (kurtosis=25 from both
+large gains and losses) and one with asymmetric fat tails (kurtosis=25 from large
+losses only). The Session-12 finding of kurtosis=25 deserves a more complete
+distributional performance measure.
+
+Two widely-used alternatives:
+1. **Omega ratio** (Shadwick & Keating 2002): `Ω(τ) = ∫_{τ}^∞ [1−F(r)] dr / ∫_{-∞}^{τ} F(r) dr`
+   where F is the empirical CDF and τ is the threshold return (usually 0).
+   The Omega ratio uses the full distribution without assuming normality.
+2. **Gain-to-pain ratio** (Jack Schwager): `GPR = sum(positive monthly returns) / |sum(negative monthly returns)|`.
+   A simpler metric in the same spirit as the profit factor (Study XX) but at
+   monthly rather than daily granularity.
+
+For the TSMOM book: if Omega(0) > 1, the strategy is profitable (which we know);
+the useful question is whether Omega(0) is materially higher than the passive
+benchmark (Study WW's comparison), and whether the gain-to-pain ratio is in
+the range typical for trend followers (GPR > 1.5 is strong).
+
+### Mechanism
+Compute for the TSMOM backtest and all three passive benchmarks from Study WW:
+- `Omega(0)`: integrate the empirical CDF above and below 0.
+- `Gain-to-pain ratio` (monthly): compute from the monthly aggregated returns.
+- `Sortino ratio` (downside deviation Sharpe): `return / downside_vol` where
+  downside_vol = `std(negative returns only)`.
+- `Calmar ratio` (already in Study BB): for completeness in the comparison table.
+
+Produce a single four-row (TSMOM + 3 benchmarks) × five-column (Sharpe, Omega,
+GPR, Sortino, Calmar) comparison table.
+
+### Files (research only)
+- `analysis/research/research_alt_metrics.py` — Omega ratio, GPR, Sortino, five-
+  way comparison table; writeup `analysis/research_alt_metrics.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — this is a reporting study. The acceptance bar is:
+  report all five metrics for all four series; cross-reference with Study BB
+  (which provides bootstrap CIs for Sharpe and Calmar already — the Omega and
+  GPR CIs should be added here using the same bootstrap).
+- **Industry context required:** include a reference point: "A typical trend
+  following CTA has Omega(0) ≈ 1.3–1.8 and GPR ≈ 1.2–2.0." If TSMOM falls
+  materially outside this range, investigate.
+- **Kurtosis context:** if the Omega ratio is low despite a positive Sharpe,
+  the strategy has unusually fat *negative* tails; if high, it has fat
+  *positive* tails. State this interpretation explicitly.
+
+## Sources (this round)
+- Omega ratio / Shadwick & Keating (2002): <https://www.tandfonline.com/doi/abs/10.1080/713702324>
+- Gain-to-pain ratio / Schwager (practitioner): Hedge Fund Market Wizards
+- Sortino ratio / Sortino & van der Meer (1991): <https://www.pm-research.com/content/iijpormgmt/17/4/27>
