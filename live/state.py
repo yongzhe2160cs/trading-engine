@@ -90,8 +90,21 @@ def load_snapshot(path: Path | None = None) -> dict:
 
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("state snapshot must be a mapping")
+        positions_raw = raw.get("positions", {})
+        pending_entries = raw.get("pending_entries", {})
+        pending_closes = raw.get("pending_closes", {})
+        if not isinstance(positions_raw, dict):
+            raise ValueError("positions snapshot must be a mapping")
+        if not isinstance(pending_entries, dict):
+            raise ValueError("pending_entries snapshot must be a mapping")
+        if not isinstance(pending_closes, dict):
+            raise ValueError("pending_closes snapshot must be a mapping")
         positions = {}
-        for sym, d in raw.get("positions", {}).items():
+        for sym, d in positions_raw.items():
+            if not isinstance(d, dict):
+                raise ValueError(f"{sym}: position snapshot must be a mapping")
             # Parse ISO entry_time back to datetime if present
             et = d.get("entry_time")
             if isinstance(et, str):
@@ -120,8 +133,8 @@ def load_snapshot(path: Path | None = None) -> dict:
         return {
             "positions": positions,
             "risk": raw.get("risk", {"equity": raw.get("equity")}),
-            "pending_entries": raw.get("pending_entries", {}),
-            "pending_closes": raw.get("pending_closes", {}),
+            "pending_entries": pending_entries,
+            "pending_closes": pending_closes,
         }
     except Exception as e:
         log.error(f"load_state failed: {e} — returning flagged empty snapshot")

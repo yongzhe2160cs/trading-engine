@@ -187,6 +187,23 @@ class TestSaveLoadRoundTrip:
         assert snapshot["load_error"]
 
     @pytest.mark.parametrize(
+        "payload",
+        [
+            [],
+            {"positions": []},
+            {"pending_entries": []},
+            {"pending_closes": []},
+            {"positions": {"BTC/USDT:USDT": []}},
+        ],
+    )
+    def test_load_rejects_malformed_snapshot_containers(self, tmp_path, payload):
+        path = tmp_path / "state.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        snapshot = load_snapshot(path)
+        assert snapshot["positions"] == {}
+        assert snapshot["load_error"]
+
+    @pytest.mark.parametrize(
         ("field", "value"),
         [
             ("side", "sideways"),
