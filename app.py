@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import threading
 
 # Load central configuration & dependencies from the cloned Bybit engine
-from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
+from config.settings import StrategyParams, RiskParams, EXCHANGE_ID, DASHBOARD_HOST, DASHBOARD_PORT
 import config.settings as settings
 from data.fetcher import fetch_ohlcv
 from backtest.engine import run_backtest
@@ -1407,4 +1407,4 @@ def api_export_trades(source: str = "tsmom", lookback: int = 720, rebalance: int
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app:app", host="127.0.0.1", port=8080, reload=True)
+    uvicorn.run("app:app", host=DASHBOARD_HOST, port=DASHBOARD_PORT, reload=True)

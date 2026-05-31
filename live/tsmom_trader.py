@@ -36,19 +36,23 @@ import dataclasses
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable, cast
 
 import pandas as pd
 
 from analysis.portfolio_opt import build_weights, sleeve_returns
-from config.settings import CORR_GROUP, RiskParams
+from config.settings import CORR_GROUP, TSMOM_DEPLOY_PARAMS, RiskParams
 from execution.broker import Broker, PositionStatus
 from risk.manager import RiskManager, historical_var
 from strategy.tsmom import TsmomParams, latest_target_positions
 
 log = logging.getLogger(__name__)
 
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+# Single source of truth: the live momentum book reads its parameters from
+# config.settings.TSMOM_DEPLOY_PARAMS (and any active profile override) rather
+# than hardcoding them here. cast() keeps the typed TsmomParams happy with the
+# loosely-typed config dict (see analysis.tsmom_gate for the same pattern).
+DEPLOY = TsmomParams(**cast("dict[str, Any]", TSMOM_DEPLOY_PARAMS))
 
 # --sizing-mode value → analysis.portfolio_opt weighting scheme.
 SIZING_MODES = ("equal", "mvo", "risk-parity")
