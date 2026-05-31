@@ -7,18 +7,19 @@ Produces the same DataFrame shape as data.fetcher.fetch_ohlcv:
     index = tz-aware UTC DatetimeIndex (name "timestamp")
     columns = [open, high, low, close, volume]
 """
+
 from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
 
 # Accepted source names for each canonical column (lower-cased on lookup).
-_TS_ALIASES  = ("timestamp", "time", "date", "datetime", "open_time", "ts", "unix")
+_TS_ALIASES = ("timestamp", "time", "date", "datetime", "open_time", "ts", "unix")
 _COL_ALIASES = {
-    "open":   ("open", "o", "open_price"),
-    "high":   ("high", "h", "high_price"),
-    "low":    ("low", "l", "low_price"),
-    "close":  ("close", "c", "close_price", "last"),
+    "open": ("open", "o", "open_price"),
+    "high": ("high", "h", "high_price"),
+    "low": ("low", "l", "low_price"),
+    "close": ("close", "c", "close_price", "last"),
     "volume": ("volume", "v", "vol", "base_volume", "volume_base"),
 }
 _REQUIRED = ("open", "high", "low", "close", "volume")
@@ -30,10 +31,14 @@ def _parse_timestamp(s: pd.Series) -> pd.DatetimeIndex:
         v = s.astype("int64")
         med = v.abs().median()
         # Heuristic by magnitude: ns > ms > µs > s
-        if   med > 1e17: unit = "ns"
-        elif med > 1e14: unit = "us"
-        elif med > 1e11: unit = "ms"
-        else:            unit = "s"
+        if med > 1e17:
+            unit = "ns"
+        elif med > 1e14:
+            unit = "us"
+        elif med > 1e11:
+            unit = "ms"
+        else:
+            unit = "s"
         return pd.to_datetime(v, unit=unit, utc=True)
     return pd.to_datetime(s, utc=True)
 
@@ -99,8 +104,9 @@ def load_ohlcv_csv(path: str | Path) -> pd.DataFrame:
     return out
 
 
-def load_multiple_csv(directory: str | Path, symbols: list[str],
-                      timeframe: str = "1h") -> dict[str, pd.DataFrame]:
+def load_multiple_csv(
+    directory: str | Path, symbols: list[str], timeframe: str = "1h"
+) -> dict[str, pd.DataFrame]:
     """
     Load several symbols from a directory. Looks for files named like
     ``{SANITISED_SYMBOL}_{timeframe}.csv`` (or .parquet), matching the cache

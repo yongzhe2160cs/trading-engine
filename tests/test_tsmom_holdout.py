@@ -4,6 +4,7 @@ Tests for the TSMOM recent-holdout helpers (run_tsmom_holdout.py).
 Covers the window-slicing / return / drawdown math on synthetic series (no real
 data dependency). The TSMOM backtest itself is covered in test_tsmom.py.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -38,7 +39,7 @@ def test_window_stats_respects_start_cutoff():
     # Start at the 6th bar → only 5 bars counted.
     ret, dd, w = H._window_stats(s, s.index[5])
     assert len(w) == 5
-    assert ret == pytest.approx((1.1 ** 5) - 1, rel=1e-9)
+    assert ret == pytest.approx((1.1**5) - 1, rel=1e-9)
 
 
 def test_book_and_bh_shapes_align():
@@ -47,8 +48,12 @@ def test_book_and_bh_shapes_align():
     idx = pd.date_range("2021-01-01", periods=n, freq="1h", tz="UTC")
     rng = np.random.default_rng(0)
     data = {
-        "BTC_USDT_USDT": pd.DataFrame({"close": 100 * np.exp(np.cumsum(rng.normal(0.0002, 0.01, n)))}, index=idx),
-        "ETH_USDT_USDT": pd.DataFrame({"close": 100 * np.exp(np.cumsum(rng.normal(0.0001, 0.012, n)))}, index=idx),
+        "BTC_USDT_USDT": pd.DataFrame(
+            {"close": 100 * np.exp(np.cumsum(rng.normal(0.0002, 0.01, n)))}, index=idx
+        ),
+        "ETH_USDT_USDT": pd.DataFrame(
+            {"close": 100 * np.exp(np.cumsum(rng.normal(0.0001, 0.012, n)))}, index=idx
+        ),
     }
     book, bh = H._book_and_bh(data, 5.5, 5.0, 1.0)
     assert book.index.equals(bh.index)

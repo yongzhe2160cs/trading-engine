@@ -6,6 +6,7 @@ in LiveTrader so the file always reflects current in-memory position state.
 
 File location: data/cache/live_state.json (configurable via STATE_FILE env var).
 """
+
 from __future__ import annotations
 
 import json
@@ -26,8 +27,9 @@ log = get_logger("state")
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "live_state.json")))
 
 
-def save_state(risk: "RiskManager", pending_entries: dict | None = None,
-               pending_closes: dict | None = None) -> None:
+def save_state(
+    risk: "RiskManager", pending_entries: dict | None = None, pending_closes: dict | None = None
+) -> None:
     """Serialise positions, pending orders, and durable risk controls to JSON."""
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -41,7 +43,7 @@ def save_state(risk: "RiskManager", pending_entries: dict | None = None,
 
         payload = {
             "saved_at": datetime.now(timezone.utc).isoformat(),
-            "equity":   risk.equity,
+            "equity": risk.equity,
             "risk": risk.snapshot(),
             "positions": positions_raw,
             "pending_entries": pending_entries or {},
@@ -49,7 +51,7 @@ def save_state(risk: "RiskManager", pending_entries: dict | None = None,
         }
         tmp = STATE_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.replace(STATE_FILE)   # atomic rename
+        tmp.replace(STATE_FILE)  # atomic rename
         log.debug(f"State saved: {len(positions_raw)} positions → {STATE_FILE}")
     except Exception as e:
         log.error(f"save_state failed: {e}")
@@ -80,8 +82,7 @@ def load_snapshot(path: Path | None = None) -> dict:
             positions[sym] = Position(**d)
 
         saved_at = raw.get("saved_at", "unknown")
-        log.info(f"Restored {len(positions)} position(s) from state "
-                 f"(saved {saved_at})")
+        log.info(f"Restored {len(positions)} position(s) from state " f"(saved {saved_at})")
         return {
             "positions": positions,
             "risk": raw.get("risk", {"equity": raw.get("equity")}),

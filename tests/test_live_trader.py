@@ -5,12 +5,10 @@ Verifies the live entry path matches the backtest engine on the things that
 affect real-money sizing — notably ADX-strength position scaling, which the
 live trader previously failed to apply.
 """
-import numpy as np
-import pandas as pd
+
 import pytest
 
-from dataclasses import replace
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from data.synthetic import make_gbm_series
@@ -23,21 +21,30 @@ P = StrategyParams(adx_filter=False)
 
 class MockBroker:
     """Minimal stand-in for execution.broker.Broker."""
+
     def __init__(self, equity=10_000.0):
         self._equity = equity
         self.orders = []
         self.closed = []
         self.sl_updates = []
 
-    def get_equity(self):          return self._equity
-    def get_position(self, sym):   return None          # always flat
+    def get_equity(self):
+        return self._equity
+
+    def get_position(self, sym):
+        return None  # always flat
+
     def place_order(self, **kw):
         self.orders.append(kw)
         return {"id": f"MOCK-{len(self.orders)}", **kw}
+
     def close_position(self, sym, side, size):
-        self.closed.append((sym, side, size)); return {"id": "C"}
+        self.closed.append((sym, side, size))
+        return {"id": "C"}
+
     def update_stop_loss(self, sym, sl):
-        self.sl_updates.append((sym, sl)); return True
+        self.sl_updates.append((sym, sl))
+        return True
 
 
 class UnknownPositionBroker(MockBroker):
@@ -48,18 +55,18 @@ class UnknownPositionBroker(MockBroker):
 def _find_long_signal_slice(seed=44, days=200):
     """Return (raw_slice, signal_ts) such that the slice's last CLOSED bar
     (iloc[-2] after re-indicatoring) carries a long entry signal."""
-    raw  = make_gbm_series(days=days, seed=seed)
+    raw = make_gbm_series(days=days, seed=seed)
     proc = generate_signals(add_indicators(raw, P), P)
     cand = proc[(proc["signal"] == 1) & proc["sl_price"].notna() & proc["tp_price"].notna()]
     assert len(cand) > 0, "no long signals generated for test"
-    ts  = cand.index[len(cand) // 2]           # a mid-series signal (well past warmup)
+    ts = cand.index[len(cand) // 2]  # a mid-series signal (well past warmup)
     loc = raw.index.get_loc(ts)
-    return raw.iloc[: loc + 2], ts             # ts at position -2, next bar at -1
+    return raw.iloc[: loc + 2], ts  # ts at position -2, next bar at -1
 
 
 def _proc_frame(raw_slice):
     """Reproduce _process_symbol's joined frame: indicators + signal columns."""
-    df  = add_indicators(raw_slice, P)
+    df = add_indicators(raw_slice, P)
     sig = generate_signals(df, P)
     return df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
 
@@ -67,8 +74,9 @@ def _proc_frame(raw_slice):
 @pytest.fixture
 def trader(monkeypatch):
     from live.state import clear_state
-    clear_state()                              # isolate from any prior state file
-    monkeypatch.setattr(lt, "STRATEGY", P)     # use adx-off params in the live path
+
+    clear_state()  # isolate from any prior state file
+    monkeypatch.setattr(lt, "STRATEGY", P)  # use adx-off params in the live path
     return LiveTrader(symbols=["BTC/USDT:USDT"], broker=MockBroker())
 
 
@@ -114,6 +122,7 @@ class TestLiveCloseRecordsResult:
         """When the exchange closes a losing position, the live trader must
         update the consecutive-loss counter (else that breaker is dead)."""
         from risk.manager import Position
+
         raw = make_gbm_series(days=60, seed=7)
         monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw)
         proc = _proc_frame(raw)
@@ -121,11 +130,16 @@ class TestLiveCloseRecordsResult:
 
         # Open a long entered ABOVE the current price → a loss on close
         trader.risk.open_positions["BTC/USDT:USDT"] = Position(
-            symbol="BTC/USDT:USDT", side="long", entry=last_close * 1.1,
-            sl=last_close * 1.0, tp=last_close * 1.3, size=0.01,
-            sl_dist=last_close * 0.1, best_price=last_close * 1.1,
+            symbol="BTC/USDT:USDT",
+            side="long",
+            entry=last_close * 1.1,
+            sl=last_close * 1.0,
+            tp=last_close * 1.3,
+            size=0.01,
+            sl_dist=last_close * 0.1,
+            best_price=last_close * 1.1,
         )
-        trader.broker = MockBroker()             # get_position → None (closed)
+        trader.broker = MockBroker()  # get_position → None (closed)
         assert trader.risk._consec_losses == 0
         trader._process_symbol("BTC/USDT:USDT")
         assert trader.risk._consec_losses == 1
@@ -135,11 +149,18 @@ class TestLiveCloseRecordsResult:
 
     def test_unknown_exchange_state_preserves_position(self, trader, monkeypatch):
         from risk.manager import Position
+
         raw = make_gbm_series(days=60, seed=7)
         monkeypatch.setattr(lt, "fetch_ohlcv", lambda *a, **k: raw)
         trader.risk.open_positions["BTC/USDT:USDT"] = Position(
-            symbol="BTC/USDT:USDT", side="long", entry=100, sl=90, tp=120,
-            size=1, sl_dist=10, best_price=100,
+            symbol="BTC/USDT:USDT",
+            side="long",
+            entry=100,
+            sl=90,
+            tp=120,
+            size=1,
+            sl_dist=10,
+            best_price=100,
         )
         trader.broker = UnknownPositionBroker()
         trader._process_symbol("BTC/USDT:USDT")

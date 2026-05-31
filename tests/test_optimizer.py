@@ -1,17 +1,21 @@
 """
 Tests for backtest/optimizer.py — objectives, grid search, walk-forward.
 """
+
 import numpy as np
 import pytest
-from dataclasses import replace
 
 from data.synthetic import make_gbm_series
 from config.settings import StrategyParams
 from backtest.engine import run_backtest
 import backtest.optimizer as opt
 from backtest.optimizer import (
-    grid_search, optimize_trail_params, walk_forward,
-    OBJECTIVES, sharpe_daily_obj, _metric,
+    grid_search,
+    optimize_trail_params,
+    walk_forward,
+    OBJECTIVES,
+    sharpe_daily_obj,
+    _metric,
 )
 
 # ADX off so synthetic data actually trades during optimisation
@@ -29,22 +33,31 @@ def df():
 def _tiny_grids(monkeypatch):
     """Shrink the grids so the optimiser machinery is tested fast, not
     exhaustively (full grids are exercised in the offline run scripts)."""
-    monkeypatch.setattr(opt, "PARAM_GRID", {
-        "ema_fast":    [20, 25],
-        "ema_slow":    [50, 60],
-        "atr_sl_mult": [2.0],
-    })
-    monkeypatch.setattr(opt, "TRAIL_GRID", {
-        "trail_be_r":     [1.0, 2.0],
-        "trail_atr_mult": [1.0, 2.0],
-    })
+    monkeypatch.setattr(
+        opt,
+        "PARAM_GRID",
+        {
+            "ema_fast": [20, 25],
+            "ema_slow": [50, 60],
+            "atr_sl_mult": [2.0],
+        },
+    )
+    monkeypatch.setattr(
+        opt,
+        "TRAIL_GRID",
+        {
+            "trail_be_r": [1.0, 2.0],
+            "trail_atr_mult": [1.0, 2.0],
+        },
+    )
 
 
 class TestObjectives:
     def test_metric_parses_formatted_values(self, df):
         r = run_backtest(df, "X", params=BASE)
         assert _metric(r, "total_return") == pytest.approx(
-            float(r.metrics()["total_return"].replace("%", "")))
+            float(r.metrics()["total_return"].replace("%", ""))
+        )
         assert np.isfinite(_metric(r, "sharpe_daily"))
 
     def test_metric_missing_key_returns_default(self, df):
@@ -68,7 +81,7 @@ class TestGridSearch:
     def test_returns_valid_params(self, df):
         best_p, best_s, results = grid_search(df, "X", base_params=BASE)
         assert best_p is not None
-        assert best_p.ema_fast < best_p.ema_slow      # guard respected
+        assert best_p.ema_fast < best_p.ema_slow  # guard respected
         assert np.isfinite(best_s)
         assert not results.empty
 
@@ -79,8 +92,7 @@ class TestGridSearch:
 
     def test_objective_changes_selection_metric(self, df):
         """The reported best score matches the chosen objective."""
-        best_p, best_s, _ = grid_search(df, "X", base_params=BASE,
-                                        score_fn=OBJECTIVES["return"])
+        best_p, best_s, _ = grid_search(df, "X", base_params=BASE, score_fn=OBJECTIVES["return"])
         # Re-run the winner and confirm its return ≈ the reported best score
         r = run_backtest(df, "X", params=best_p)
         assert _metric(r, "total_return") == pytest.approx(best_s, abs=1e-6)

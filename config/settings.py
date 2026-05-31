@@ -2,8 +2,9 @@
 Central configuration for the trading engine.
 Copy .env.example to .env and fill in your Bybit API keys.
 """
+
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -14,85 +15,86 @@ ROOT = Path(__file__).parent.parent
 # ---------------------------------------------------------------------------
 # Exchange
 # ---------------------------------------------------------------------------
-EXCHANGE_ID       = "bybit"
-API_KEY           = os.getenv("BYBIT_API_KEY", "")
-API_SECRET        = os.getenv("BYBIT_API_SECRET", "")
-TESTNET           = os.getenv("TESTNET", "true").lower() == "true"
+EXCHANGE_ID = "bybit"
+API_KEY = os.getenv("BYBIT_API_KEY", "")
+API_SECRET = os.getenv("BYBIT_API_SECRET", "")
+TESTNET = os.getenv("TESTNET", "true").lower() == "true"
 
 # ---------------------------------------------------------------------------
 # Universe
 # ---------------------------------------------------------------------------
-SYMBOLS           = ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]
-TIMEFRAME         = "1h"          # primary candle TF
-HIGHER_TF         = "4h"          # higher-TF trend filter
-LOOKBACK_DAYS     = 365           # history to fetch for backtest
+SYMBOLS = ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]
+TIMEFRAME = "1h"  # primary candle TF
+HIGHER_TF = "4h"  # higher-TF trend filter
+LOOKBACK_DAYS = 365  # history to fetch for backtest
+
 
 # ---------------------------------------------------------------------------
 # Strategy parameters (tuned via walk-forward optimisation)
 # ---------------------------------------------------------------------------
 @dataclass
 class StrategyParams:
-    ema_fast:   int   = 20
-    ema_slow:   int   = 50
-    ema_trend:  int   = 200        # higher-TF trend filter (only go long above, short below)
-    rsi_period: int   = 14
-    rsi_ob:     float = 65         # overbought — avoid longs above
-    rsi_os:     float = 35         # oversold   — avoid shorts below
-    atr_period: int   = 14
-    atr_sl_mult: float = 2.0       # stop-loss = entry ± atr_sl_mult * ATR
-    atr_tp_mult: float = 3.0       # take-profit = entry ± atr_tp_mult * ATR (R:R = 1.5)
-    volume_ma:  int   = 20         # volume confirmation period
+    ema_fast: int = 20
+    ema_slow: int = 50
+    ema_trend: int = 200  # higher-TF trend filter (only go long above, short below)
+    rsi_period: int = 14
+    rsi_ob: float = 65  # overbought — avoid longs above
+    rsi_os: float = 35  # oversold   — avoid shorts below
+    atr_period: int = 14
+    atr_sl_mult: float = 2.0  # stop-loss = entry ± atr_sl_mult * ATR
+    atr_tp_mult: float = 3.0  # take-profit = entry ± atr_tp_mult * ATR (R:R = 1.5)
+    volume_ma: int = 20  # volume confirmation period
     # ADX trend-strength filter
-    htf_adx:          bool  = False   # compute ADX on resampled HTF (smoother, less noise)
-    adx_period:       int   = 14
-    adx_threshold:    float = 25.0    # only trade when ADX > this (trending market)
-    adx_filter:       bool  = True    # set False to disable
-    adx_strong_mult:  float = 0.8     # ADX * mult = "strong trend" threshold for RSI relaxation
-                                       # effective threshold = 25 * 0.8 = 20; sweep shows this optimal
+    htf_adx: bool = False  # compute ADX on resampled HTF (smoother, less noise)
+    adx_period: int = 14
+    adx_threshold: float = 25.0  # only trade when ADX > this (trending market)
+    adx_filter: bool = True  # set False to disable
+    adx_strong_mult: float = 0.8  # ADX * mult = "strong trend" threshold for RSI relaxation
+    # effective threshold = 25 * 0.8 = 20; sweep shows this optimal
     # RSI regime adaptation: relax OB/OS thresholds in strongly trending markets
-    rsi_ob_trending:  float = 75.0    # RSI OB threshold when ADX > adx_threshold * adx_strong_mult
-    rsi_os_trending:  float = 25.0    # RSI OS threshold in strong trend
+    rsi_ob_trending: float = 75.0  # RSI OB threshold when ADX > adx_threshold * adx_strong_mult
+    rsi_os_trending: float = 25.0  # RSI OS threshold in strong trend
     # Multi-timeframe trend filter
-    htf_resample: str = "4h"       # resample timeframe for ema_trend ("" = use 1h)
+    htf_resample: str = "4h"  # resample timeframe for ema_trend ("" = use 1h)
     # Trailing stop
-    trail_enable:   bool  = True
-    trail_be_r:     float = 2.0    # move SL to breakeven after 2R of unrealised profit (WFO result)
-    trail_atr_mult: float = 1.0    # once BE triggered, trail SL at 1*ATR from best price (WFO result)
+    trail_enable: bool = True
+    trail_be_r: float = 2.0  # move SL to breakeven after 2R of unrealised profit (WFO result)
+    trail_atr_mult: float = 1.0  # once BE triggered, trail SL at 1*ATR from best price (WFO result)
     # Volatility percentile filter: skip entries during peak-ATR periods
-    vol_filter:          bool  = True
-    vol_filter_pct:      float = 0.80   # block entries when ATR/price is in top 20%
-    vol_filter_lookback: int   = 200    # rolling window for percentile rank
+    vol_filter: bool = True
+    vol_filter_pct: float = 0.80  # block entries when ATR/price is in top 20%
+    vol_filter_lookback: int = 200  # rolling window for percentile rank
     # Adaptive ATR stop multiplier: widen/tighten based on vol regime
-    atr_sl_adaptive: bool  = True
-    atr_sl_lo_pct:   float = 0.33  # below this vol rank → tight stop
-    atr_sl_hi_pct:   float = 0.67  # above this vol rank → wide stop
-    atr_sl_lo_mult:  float = 1.5   # SL multiplier in low-vol regime
-    atr_sl_hi_mult:  float = 2.5   # SL multiplier in high-vol regime
+    atr_sl_adaptive: bool = True
+    atr_sl_lo_pct: float = 0.33  # below this vol rank → tight stop
+    atr_sl_hi_pct: float = 0.67  # above this vol rank → wide stop
+    atr_sl_lo_mult: float = 1.5  # SL multiplier in low-vol regime
+    atr_sl_hi_mult: float = 2.5  # SL multiplier in high-vol regime
     # (atr_sl_mult is used in the middle regime and as the TP reference ratio)
     # Trend consensus regime filter (effective on real trending markets; off by default
     # because GBM synthetic data lacks persistent regimes and it reduces Sharpe there)
-    regime_filter:    bool  = False
-    regime_lookback:  int   = 48      # bars for regime determination (48h = 2 days)
-    regime_consensus: float = 0.80    # fraction of lookback bars that must agree on direction
+    regime_filter: bool = False
+    regime_lookback: int = 48  # bars for regime determination (48h = 2 days)
+    regime_consensus: float = 0.80  # fraction of lookback bars that must agree on direction
     # Minimum net-edge filter: skip entries whose take-profit move is too small
     # to clear round-trip trading costs (fees + slippage). Every round trip costs
     # ~2×taker + 2×slippage ≈ 12 bps of notional; a low-vol trade with a tiny TP
     # target has negative expectancy before it starts.
-    min_edge_filter:        bool  = True
-    min_edge_cost_mult:     float = 6.0    # TP move must be ≥ this × round-trip cost
+    min_edge_filter: bool = True
+    min_edge_cost_mult: float = 6.0  # TP move must be ≥ this × round-trip cost
     est_round_trip_cost_bps: float = 12.0  # estimate: 2×5.5 taker + 2×0.5 slippage
     # Max-hold time stop: force-close a position open longer than this many
     # bars (0 = disabled). Frees idle capital and caps exposure to tail moves
     # while sitting in a stale trade.
-    max_hold_bars:     int   = 0
+    max_hold_bars: int = 0
     # Re-entry cooldown: bars to wait after a trade closes before entering again
-    cooldown_bars:     int   = 2       # 0 = no cooldown; sweep shows 2 maximises Sharpe
+    cooldown_bars: int = 2  # 0 = no cooldown; sweep shows 2 maximises Sharpe
     # Directional bias: crypto carries a structural long drift and shorts pay
     # funding while fighting it. Real-data breakdown (5.4y BTC/ETH/SOL) shows
     # shorts net-negative on BTC (-635) and catastrophic on SOL (-953); long-only
     # is far more robust in aggregate (+999 vs -276). Default long-only.
-    long_only:  bool = True    # ignore short signals
-    short_only: bool = False   # ignore long signals (for completeness/testing)
+    long_only: bool = True  # ignore short signals
+    short_only: bool = False  # ignore long signals (for completeness/testing)
     # Entry mode: "cross" fires only on the EMA-crossover bar (event-driven);
     # "state" fires on any bar where the trend regime holds (fast>slow for longs)
     # while flat. Real-data diagnosis showed "cross" massively under-participates
@@ -101,10 +103,11 @@ class StrategyParams:
     # stop-out while the trend persists, capturing far more of the move.
     entry_mode: str = "cross"  # "cross" | "state"
     # Partial take-profit
-    partial_tp_enable: bool  = True
-    partial_tp1_r:     float = 1.5  # first exit at 1.5R (locks in 50% position)
-    partial_tp1_pct:   float = 0.5  # fraction to close at TP1
-    partial_tp2_r:     float = 2.0  # second exit at 2R — sweep shows this maximises TP2 reach
+    partial_tp_enable: bool = True
+    partial_tp1_r: float = 1.5  # first exit at 1.5R (locks in 50% position)
+    partial_tp1_pct: float = 0.5  # fraction to close at TP1
+    partial_tp2_r: float = 2.0  # second exit at 2R — sweep shows this maximises TP2 reach
+
 
 STRATEGY = StrategyParams()
 
@@ -128,57 +131,67 @@ TSMOM_DEPLOY_PARAMS = {
 }
 # <<< TSMOM_REOPT_PARAMS_END
 
+
 # ---------------------------------------------------------------------------
 # Risk management
 # ---------------------------------------------------------------------------
 @dataclass
 class RiskParams:
-    risk_per_trade:         float = 0.01   # 1 % of equity per trade
-    max_open_trades:        int   = 3      # concurrent positions across all symbols
-    max_daily_loss:         float = 0.03   # portfolio circuit-breaker: halt if daily PnL < -3 %
-    max_total_dd:           float = 0.10   # portfolio circuit-breaker: halt if drawdown > 10 %
-    min_rrr:                float = 1.5    # minimum risk-reward ratio to enter
-    max_symbol_daily_loss:  float = 0.02   # per-symbol: block new entries if symbol lost > 2 % today
-    corr_discount:          float = 0.50   # reduce size by this fraction when a correlated asset is open
-    max_portfolio_heat:     float = 0.03   # max total open risk (sum sl_dist*size / equity)
-    max_consec_losses:      int   = 4      # pause after N consecutive losses (0 = disabled)
-    consec_loss_cooldown:   int   = 168    # bars to wait after hitting the limit (168 = 7 days on 1h)
-    adx_size_scale:         bool  = True   # scale position size proportionally to ADX strength
-    adx_size_scale_max:     float = 1.50   # cap: at most 1.5× normal size (at ADX = 2× threshold)
-    adx_threshold_ref:      float = 25.0   # ADX reference for scaling (mirrors StrategyParams.adx_threshold)
+    risk_per_trade: float = 0.01  # 1 % of equity per trade
+    max_open_trades: int = 3  # concurrent positions across all symbols
+    max_daily_loss: float = 0.03  # portfolio circuit-breaker: halt if daily PnL < -3 %
+    max_total_dd: float = 0.10  # portfolio circuit-breaker: halt if drawdown > 10 %
+    min_rrr: float = 1.5  # minimum risk-reward ratio to enter
+    max_symbol_daily_loss: float = 0.02  # per-symbol: block new entries if symbol lost > 2 % today
+    corr_discount: float = 0.50  # reduce size by this fraction when a correlated asset is open
+    max_portfolio_heat: float = 0.03  # max total open risk (sum sl_dist*size / equity)
+    max_consec_losses: int = 4  # pause after N consecutive losses (0 = disabled)
+    consec_loss_cooldown: int = 168  # bars to wait after hitting the limit (168 = 7 days on 1h)
+    adx_size_scale: bool = True  # scale position size proportionally to ADX strength
+    adx_size_scale_max: float = 1.50  # cap: at most 1.5× normal size (at ADX = 2× threshold)
+    adx_threshold_ref: float = (
+        25.0  # ADX reference for scaling (mirrors StrategyParams.adx_threshold)
+    )
+
 
 # Symbols treated as a single correlation cluster (all highly correlated to BTC)
-CORR_GROUP: frozenset = frozenset({
-    "BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT",
-    "BTC/USDT",       "ETH/USDT",       "SOL/USDT",
-})
+CORR_GROUP: frozenset = frozenset(
+    {
+        "BTC/USDT:USDT",
+        "ETH/USDT:USDT",
+        "SOL/USDT:USDT",
+        "BTC/USDT",
+        "ETH/USDT",
+        "SOL/USDT",
+    }
+)
 
 RISK = RiskParams()
 
 # ---------------------------------------------------------------------------
 # Execution
 # ---------------------------------------------------------------------------
-POLL_INTERVAL_SEC  = 60            # seconds between candle checks (live mode)
-ORDER_TYPE         = "limit"       # "market" or "limit"
-ENTRY_ORDER_TTL_SEC = 300          # cancel unfilled GTC entries after 5 minutes
-SLIPPAGE_BPS       = 5            # assumed slippage in basis points for backtest
+POLL_INTERVAL_SEC = 60  # seconds between candle checks (live mode)
+ORDER_TYPE = "limit"  # "market" or "limit"
+ENTRY_ORDER_TTL_SEC = 300  # cancel unfilled GTC entries after 5 minutes
+SLIPPAGE_BPS = 5  # assumed slippage in basis points for backtest
 # Trading fees (Bybit USDT-perp linear contracts, standard non-VIP tier).
 # Taker = 0.055%, maker = 0.02%. Backtest exits (SL/TP/signal/eod) execute at
 # market → taker; entries also assumed taker for a conservative cost estimate.
-TAKER_FEE_BPS      = 5.5           # 0.055 % per fill
-MAKER_FEE_BPS      = 2.0           # 0.02 % per fill (limit maker orders)
+TAKER_FEE_BPS = 5.5  # 0.055 % per fill
+MAKER_FEE_BPS = 2.0  # 0.02 % per fill (limit maker orders)
 # Funding: Bybit charges/credits funding every 8h (00:00/08:00/16:00 UTC) on
 # the position notional. Modeled conservatively as a holding cost (drag) since
 # a trend-following strategy tends to sit on the crowded side that pays.
-FUNDING_BPS        = 1.0           # per-interval funding rate in bps (~0.01% per 8h)
-FUNDING_HOURS      = (0, 8, 16)    # UTC hours at which funding settles
+FUNDING_BPS = 1.0  # per-interval funding rate in bps (~0.01% per 8h)
+FUNDING_HOURS = (0, 8, 16)  # UTC hours at which funding settles
 
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-DATA_DIR           = ROOT / "data" / "cache"
-RESULTS_DIR        = ROOT / "results"
-LOG_DIR            = ROOT / "logs"
+DATA_DIR = ROOT / "data" / "cache"
+RESULTS_DIR = ROOT / "results"
+LOG_DIR = ROOT / "logs"
 
 for d in [DATA_DIR, RESULTS_DIR, LOG_DIR]:
     d.mkdir(parents=True, exist_ok=True)
@@ -189,15 +202,15 @@ for d in [DATA_DIR, RESULTS_DIR, LOG_DIR]:
 # Generic webhook (POST JSON). Compatible with Slack incoming webhooks,
 # Discord webhooks, and ntfy.sh — the payload carries both `text` and
 # `content` so the same URL works for either. Leave blank to disable.
-ALERT_WEBHOOK_URL  = os.getenv("ALERT_WEBHOOK_URL", "")
+ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "")
 # ntfy.sh push notifications (free, no signup for basic use). Set NTFY_TOPIC
 # to your chosen topic name and subscribe the ntfy app to it.
-NTFY_TOPIC         = os.getenv("NTFY_TOPIC", "")
-NTFY_SERVER        = os.getenv("NTFY_SERVER", "https://ntfy.sh")
+NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")
+NTFY_SERVER = os.getenv("NTFY_SERVER", "https://ntfy.sh")
 # If neither a webhook nor ntfy is configured, alerts append here instead.
-ALERT_LOG_FILE     = Path(os.getenv("ALERT_LOG_FILE", str(ROOT / "alerts.log")))
+ALERT_LOG_FILE = Path(os.getenv("ALERT_LOG_FILE", str(ROOT / "alerts.log")))
 # SQLite store for the last 100 alerts (exposed at GET /api/alerts).
-ALERT_DB_FILE      = Path(os.getenv("ALERT_DB_FILE", str(ROOT / "data" / "alerts.db")))
+ALERT_DB_FILE = Path(os.getenv("ALERT_DB_FILE", str(ROOT / "data" / "alerts.db")))
 # Throttle window: the same alert (by dedup key) is sent at most once per this
 # many seconds (default 1 hour) so a flapping condition can't spam the channel.
 ALERT_THROTTLE_SEC = float(os.getenv("ALERT_THROTTLE_SEC", "3600"))

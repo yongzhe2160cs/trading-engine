@@ -19,6 +19,7 @@ long lookbacks. Hourly net returns are compounded to daily before testing.
 
 Run: python3 run_tsmom_significance.py --dir data/cache --n-boot 5000
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -56,10 +57,18 @@ def main():
     ap.add_argument("--timeframe", default=TIMEFRAME)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
-    ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS),
-                    help="per-8h funding drag on |position| (0 to disable)")
-    ap.add_argument("--rebalance", type=int, default=24,
-                    help="bars between position updates (24 = daily on 1h data)")
+    ap.add_argument(
+        "--funding_bps",
+        type=float,
+        default=float(FUNDING_BPS),
+        help="per-8h funding drag on |position| (0 to disable)",
+    )
+    ap.add_argument(
+        "--rebalance",
+        type=int,
+        default=24,
+        help="bars between position updates (24 = daily on 1h data)",
+    )
     ap.add_argument("--n-boot", type=int, default=5000)
     args = ap.parse_args()
     configs = build_configs(args.rebalance)
@@ -69,11 +78,15 @@ def main():
         print("No data loaded.")
         return 1
 
-    print(f"\nTSMOM RETURN-LEVEL SIGNIFICANCE (daily returns, HAC t-stat + "
-          f"stationary bootstrap, {args.n_boot} resamples)\n" + "=" * 120)
-    print(f"costs: {args.fee_bps}+{args.slippage_bps} bps/turnover, "
-          f"funding {args.funding_bps} bps/8h on |position|, "
-          f"rebalance every {args.rebalance} bars")
+    print(
+        f"\nTSMOM RETURN-LEVEL SIGNIFICANCE (daily returns, HAC t-stat + "
+        f"stationary bootstrap, {args.n_boot} resamples)\n" + "=" * 120
+    )
+    print(
+        f"costs: {args.fee_bps}+{args.slippage_bps} bps/turnover, "
+        f"funding {args.funding_bps} bps/8h on |position|, "
+        f"rebalance every {args.rebalance} bars"
+    )
     print("PASS = HAC two-sided p < 0.05 AND bootstrap 95% Sharpe CI excludes 0.\n")
 
     for cfg_name, p in configs.items():
@@ -82,27 +95,30 @@ def main():
         # per-asset
         daily_by_sym = {}
         for sym, df in data.items():
-            net = tsmom_net_returns(df, p, args.fee_bps, args.slippage_bps,
-                                    args.funding_bps)
+            net = tsmom_net_returns(df, p, args.fee_bps, args.slippage_bps, args.funding_bps)
             daily = to_daily(net)
             daily_by_sym[sym] = daily
-            rep = significance_report(daily.to_numpy(), PERIODS_PER_YEAR,
-                                      label=sym, n_boot=args.n_boot, seed=0)
+            rep = significance_report(
+                daily.to_numpy(), PERIODS_PER_YEAR, label=sym, n_boot=args.n_boot, seed=0
+            )
             print("  " + format_report(rep))
 
         # equal-weight majors book: average the per-asset daily returns on the
         # common calendar (each leg already vol-targeted).
         book = pd.DataFrame(daily_by_sym).dropna(how="any").mean(axis=1)
-        rep = significance_report(book.to_numpy(), PERIODS_PER_YEAR,
-                                  label="MAJORS (equal wt)", n_boot=args.n_boot, seed=0)
+        rep = significance_report(
+            book.to_numpy(), PERIODS_PER_YEAR, label="MAJORS (equal wt)", n_boot=args.n_boot, seed=0
+        )
         print("  " + format_report(rep))
         print()
 
     print("=" * 120)
-    print("Read alongside run_tsmom_validate.py: the fold t-ratio is a conservative\n"
-          "robustness check; this is the powerful return-level test. A strategy that\n"
-          "passes here but is fold-count-sensitive there is real-but-regime-variable,\n"
-          "not noise — which is exactly the TSMOM picture.")
+    print(
+        "Read alongside run_tsmom_validate.py: the fold t-ratio is a conservative\n"
+        "robustness check; this is the powerful return-level test. A strategy that\n"
+        "passes here but is fold-count-sensitive there is real-but-regime-variable,\n"
+        "not noise — which is exactly the TSMOM picture."
+    )
     return 0
 
 

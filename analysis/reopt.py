@@ -26,6 +26,7 @@ Design choices that keep this honest:
     target); structural choices (vol window, leverage cap, daily rebalance) stay
     fixed at the live values unless the caller overrides the grid.
 """
+
 from __future__ import annotations
 
 import ast
@@ -58,9 +59,22 @@ DEFAULT_GRID: dict[str, list] = {
 
 # Columns of reopt_history.csv, in order. One row per monthly run.
 HISTORY_COLUMNS = [
-    "run_date", "is_start", "is_end", "oos_start", "oos_end",
-    "lookback", "vol_window", "target_vol", "max_leverage", "rebalance",
-    "is_sharpe", "oos_sharpe", "gate_passed", "flagged", "applied", "note",
+    "run_date",
+    "is_start",
+    "is_end",
+    "oos_start",
+    "oos_end",
+    "lookback",
+    "vol_window",
+    "target_vol",
+    "max_leverage",
+    "rebalance",
+    "is_sharpe",
+    "oos_sharpe",
+    "gate_passed",
+    "flagged",
+    "applied",
+    "note",
 ]
 
 
@@ -73,8 +87,7 @@ def book_last_timestamp(data: dict) -> pd.Timestamp:
     return min(df.index[-1] for df in data.values())
 
 
-def walk_forward_windows(last_ts: pd.Timestamp, is_months: int = 18,
-                         oos_months: int = 6) -> dict:
+def walk_forward_windows(last_ts: pd.Timestamp, is_months: int = 18, oos_months: int = 6) -> dict:
     """Carve the (non-overlapping) IS and OOS windows ending at ``last_ts``.
 
     OOS is the most recent ``oos_months``; IS is the ``is_months`` immediately
@@ -84,8 +97,7 @@ def walk_forward_windows(last_ts: pd.Timestamp, is_months: int = 18,
     oos_start = oos_end - pd.Timedelta(days=oos_months * DAYS_PER_MONTH)
     is_end = oos_start
     is_start = is_end - pd.Timedelta(days=is_months * DAYS_PER_MONTH)
-    return {"is_start": is_start, "is_end": is_end,
-            "oos_start": oos_start, "oos_end": oos_end}
+    return {"is_start": is_start, "is_end": is_end, "oos_start": oos_start, "oos_end": oos_end}
 
 
 def slice_book(data: dict, start: pd.Timestamp, end: pd.Timestamp) -> dict:
@@ -101,8 +113,8 @@ def slice_book(data: dict, start: pd.Timestamp, end: pd.Timestamp) -> dict:
 # ── scoring & optimisation ──────────────────────────────────────────────────
 @dataclass
 class OptimizeResult:
-    best_params: dict                 # full TsmomParams kwargs of the winner
-    best_sharpe: float                # IS portfolio Sharpe of the winner
+    best_params: dict  # full TsmomParams kwargs of the winner
+    best_sharpe: float  # IS portfolio Sharpe of the winner
     leaderboard: list = field(default_factory=list)  # [(params, sharpe), ...] desc
 
 
@@ -112,12 +124,18 @@ def _build_params(base: dict, overrides: dict) -> dict:
     return {k: merged[k] for k in PARAM_KEYS if k in merged}
 
 
-def score_book(data: dict, params: dict, fee_bps: float, slippage_bps: float,
-               funding_bps: float) -> float:
+def score_book(
+    data: dict, params: dict, fee_bps: float, slippage_bps: float, funding_bps: float
+) -> float:
     """Equal-capital 3-major portfolio Sharpe (net of costs) for one config.
     Returns -inf if the book can't be formed (no overlapping bars / too short)."""
-    m = backtest_tsmom_portfolio(data, TsmomParams(**params), fee_bps=fee_bps,
-                                 slippage_bps=slippage_bps, funding_bps=funding_bps)
+    m = backtest_tsmom_portfolio(
+        data,
+        TsmomParams(**params),
+        fee_bps=fee_bps,
+        slippage_bps=slippage_bps,
+        funding_bps=funding_bps,
+    )
     if "error" in m or m.get("total_bars", 0) < 2:
         return float("-inf")
     return float(m["sharpe"])
@@ -131,9 +149,14 @@ def grid_iter(grid: dict):
         yield dict(zip(keys, combo))
 
 
-def optimize_is(data: dict, base: dict, grid: dict | None = None,
-                fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                funding_bps: float = 1.0) -> OptimizeResult:
+def optimize_is(
+    data: dict,
+    base: dict,
+    grid: dict | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 1.0,
+) -> OptimizeResult:
     """Grid-search the swept params on the IS book; pick the highest-Sharpe
     config. ``base`` supplies the fixed structural params; ``grid`` (defaults to
     DEFAULT_GRID) supplies the swept values. Deterministic: ties break toward the
@@ -146,8 +169,7 @@ def optimize_is(data: dict, base: dict, grid: dict | None = None,
     board.sort(key=lambda x: x[1], reverse=True)
     if not board or board[0][1] == float("-inf"):
         raise ValueError("no viable parameter set on the in-sample window")
-    return OptimizeResult(best_params=board[0][0], best_sharpe=board[0][1],
-                          leaderboard=board)
+    return OptimizeResult(best_params=board[0][0], best_sharpe=board[0][1], leaderboard=board)
 
 
 # ── stability / alert ─────────────────────────────────────────────────────────
@@ -165,8 +187,12 @@ def param_drift(old: dict, new: dict, threshold: float = 0.20) -> dict:
         pct = abs(n - o) / abs(o) if o != 0 else (0.0 if n == 0 else float("inf"))
         changes[k] = {"old": old[k], "new": new[k], "pct_change": pct}
         max_change = max(max_change, pct)
-    return {"changes": changes, "max_change": max_change,
-            "flagged": max_change > threshold, "threshold": threshold}
+    return {
+        "changes": changes,
+        "max_change": max_change,
+        "flagged": max_change > threshold,
+        "threshold": threshold,
+    }
 
 
 # ── parameter-stability history ───────────────────────────────────────────────
@@ -222,7 +248,7 @@ def read_deploy_params(settings_path: str | Path) -> dict:
     (without importing it), so it can be diffed against a freshly tuned config."""
     lines = Path(settings_path).read_text().splitlines()
     start, end = _marker_span(lines)
-    block = "\n".join(lines[start + 1:end])
+    block = "\n".join(lines[start + 1 : end])
     expr = block.split("=", 1)[1].strip()
     return ast.literal_eval(expr)
 
@@ -238,7 +264,7 @@ def write_deploy_params(settings_path: str | Path, params: dict) -> dict:
     start, end = _marker_span(lines)
     old = read_deploy_params(settings_path)
     block = render_params_block(params).splitlines()
-    new_lines = lines[:start + 1] + block + lines[end:]
+    new_lines = lines[: start + 1] + block + lines[end:]
     out = "\n".join(new_lines)
     if trailing_nl:
         out += "\n"

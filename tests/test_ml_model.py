@@ -6,12 +6,12 @@ is tested without needing LightGBM installed. The end-to-end fit/predict test is
 skipped automatically when LightGBM is unavailable, so the suite stays green in a
 minimal environment while still exercising the real model when the lib is present.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from strategy.ml_model import (expanding_splits, MLParams,
-                               classification_metrics)
+from strategy.ml_model import expanding_splits, MLParams, classification_metrics
 
 lgb = pytest.importorskip  # alias for readability below
 
@@ -44,12 +44,14 @@ def test_expanding_splits_train_grows():
 
 def test_classification_metrics_basic():
     # Perfect predictor: p_up high exactly when y_ret>0.
-    oos = pd.DataFrame({
-        "y_ret": [0.01, -0.01, 0.02, -0.02, 0.0],
-        "p_up": [0.9, 0.1, 0.8, 0.2, 0.5],
-    })
+    oos = pd.DataFrame(
+        {
+            "y_ret": [0.01, -0.01, 0.02, -0.02, 0.0],
+            "p_up": [0.9, 0.1, 0.8, 0.2, 0.5],
+        }
+    )
     m = classification_metrics(oos, threshold=0.5)
-    assert m["n"] == 4            # zero-return row excluded
+    assert m["n"] == 4  # zero-return row excluded
     assert m["accuracy"] == 1.0
 
 
@@ -57,6 +59,7 @@ def _synth_stack(n=2500, seed=0):
     """A pooled panel where the label has a faint, learnable dependence on one
     feature, so the model should beat the base rate out-of-sample."""
     from strategy.ml_features import build_features, stack_panel
+
     rng = np.random.default_rng(seed)
     panels = {}
     for a in ("A", "B"):
@@ -64,9 +67,16 @@ def _synth_stack(n=2500, seed=0):
         drift = 0.0005 * np.sign(np.sin(np.arange(n) / 50.0))  # weak momentum
         ret = drift + rng.normal(0, 0.01, n)
         close = 100 * np.exp(np.cumsum(ret))
-        df = pd.DataFrame({"open": close, "high": close * 1.001,
-                           "low": close * 0.999, "close": close,
-                           "volume": rng.lognormal(5, 0.4, n)}, index=idx)
+        df = pd.DataFrame(
+            {
+                "open": close,
+                "high": close * 1.001,
+                "low": close * 0.999,
+                "close": close,
+                "volume": rng.lognormal(5, 0.4, n),
+            },
+            index=idx,
+        )
         panels[a] = build_features(df)
     return stack_panel(panels)
 
@@ -74,6 +84,7 @@ def _synth_stack(n=2500, seed=0):
 def test_walk_forward_predict_end_to_end():
     pytest.importorskip("lightgbm")
     from strategy.ml_model import walk_forward_predict
+
     stacked = _synth_stack()
     p = MLParams(n_splits=4, min_train_frac=0.5, n_estimators=60)
     oos, importance = walk_forward_predict(stacked, p)
@@ -82,8 +93,9 @@ def test_walk_forward_predict_end_to_end():
     assert oos["p_up"].between(0, 1).all()
     assert np.isclose(importance.sum(), 1.0, atol=1e-6)
     # Signal is the centred probability.
-    np.testing.assert_allclose(oos["signal"].to_numpy(),
-                               2.0 * oos["p_up"].to_numpy() - 1.0, rtol=1e-9)
+    np.testing.assert_allclose(
+        oos["signal"].to_numpy(), 2.0 * oos["p_up"].to_numpy() - 1.0, rtol=1e-9
+    )
     # OOS rows are a subset that starts at/after the first test fold.
     assert len(oos) > 0
     assert len(oos) < len(stacked)
@@ -94,6 +106,7 @@ def test_walk_forward_predictions_are_out_of_sample():
     a cheap guard that we never reported a training-region bar as OOS."""
     pytest.importorskip("lightgbm")
     from strategy.ml_model import walk_forward_predict
+
     stacked = _synth_stack(n=2000)
     p = MLParams(n_splits=4, min_train_frac=0.5, n_estimators=40)
     oos, _ = walk_forward_predict(stacked, p)

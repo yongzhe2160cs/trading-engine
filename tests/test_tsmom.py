@@ -5,6 +5,7 @@ Covers: signal correctness (sign of trailing return), vol-targeting behaviour,
 leverage cap, leak-free warmup, and basic backtest sanity (a clean trend should
 be profitable before costs, costs should reduce returns).
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -26,13 +27,14 @@ def _series_df(close: np.ndarray) -> pd.DataFrame:
 
 # ── signals ────────────────────────────────────────────────────────────────
 
+
 def test_direction_is_sign_of_trailing_return():
     # Strictly rising series → trailing return positive → direction +1.
     close = np.linspace(100, 200, 300)
     df = _series_df(close)
     p = TsmomParams(lookback=24, vol_window=24)
     sig = tsmom_signals(df, p)
-    active = sig["direction"].iloc[max(p.lookback, p.vol_window):]
+    active = sig["direction"].iloc[max(p.lookback, p.vol_window) :]
     assert (active == 1).all()
 
 
@@ -41,7 +43,7 @@ def test_direction_negative_on_downtrend():
     df = _series_df(close)
     p = TsmomParams(lookback=24, vol_window=24)
     sig = tsmom_signals(df, p)
-    active = sig["direction"].iloc[max(p.lookback, p.vol_window):]
+    active = sig["direction"].iloc[max(p.lookback, p.vol_window) :]
     assert (active == -1).all()
 
 
@@ -88,6 +90,7 @@ def test_realised_vol_positive_and_annualised():
 
 
 # ── multi-horizon blend ──────────────────────────────────────────────────────
+
 
 def test_horizons_single_vs_blend():
     assert TsmomParams(lookback=100).horizons() == (100,)
@@ -141,6 +144,7 @@ def test_blend_position_respects_leverage_cap():
 
 # ── backtest ────────────────────────────────────────────────────────────────
 
+
 def test_backtest_profits_on_clean_uptrend_before_costs():
     close = np.linspace(100, 300, 1000)
     df = _series_df(close)
@@ -169,6 +173,7 @@ def test_costs_reduce_returns():
 
 # ── rebalance throttle ───────────────────────────────────────────────────────
 
+
 def test_rebalance_one_is_unchanged():
     rng = np.random.default_rng(20)
     close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 1000)))
@@ -189,7 +194,7 @@ def test_rebalance_holds_position_between_grid_bars():
     warmup = 100
     # Within each 24-bar block past warmup, the position must be constant.
     for start in range(24 * ((warmup // 24) + 2), len(pos) - 24, 24):
-        block = pos[start:start + 24]
+        block = pos[start : start + 24]
         assert np.allclose(block, block[0])
 
 
@@ -197,24 +202,30 @@ def test_rebalance_reduces_turnover():
     rng = np.random.default_rng(22)
     close = 100 * np.exp(np.cumsum(rng.normal(0.0003, 0.015, 3000)))
     df = _series_df(close)
-    fast = backtest_tsmom(df, TsmomParams(lookback=200, vol_window=200, rebalance=1),
-                          fee_bps=5.5, slippage_bps=5.0)
-    slow = backtest_tsmom(df, TsmomParams(lookback=200, vol_window=200, rebalance=24),
-                          fee_bps=5.5, slippage_bps=5.0)
+    fast = backtest_tsmom(
+        df, TsmomParams(lookback=200, vol_window=200, rebalance=1), fee_bps=5.5, slippage_bps=5.0
+    )
+    slow = backtest_tsmom(
+        df, TsmomParams(lookback=200, vol_window=200, rebalance=24), fee_bps=5.5, slippage_bps=5.0
+    )
     assert slow["avg_turnover"] < fast["avg_turnover"]
 
 
 def test_rebalance_is_leak_free():
     # The last bar still has no next-bar return → no equity jump on the final bar.
     close = np.linspace(100, 300, 800)
-    m = backtest_tsmom(_series_df(close),
-                       TsmomParams(lookback=48, vol_window=48, rebalance=24),
-                       fee_bps=0.0, slippage_bps=0.0)
+    m = backtest_tsmom(
+        _series_df(close),
+        TsmomParams(lookback=48, vol_window=48, rebalance=24),
+        fee_bps=0.0,
+        slippage_bps=0.0,
+    )
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
 
 
 # ── live target position ─────────────────────────────────────────────────────
+
 
 def test_latest_target_matches_last_signal_bar():
     rng = np.random.default_rng(30)
@@ -230,35 +241,34 @@ def test_latest_target_matches_last_signal_bar():
 
 def test_latest_target_long_in_uptrend():
     close = np.linspace(100, 300, 1000)
-    t = latest_target_position(_series_df(close),
-                               TsmomParams(lookback=48, vol_window=48))
+    t = latest_target_position(_series_df(close), TsmomParams(lookback=48, vol_window=48))
     assert t["direction"] > 0 and t["position"] > 0
 
 
 def test_latest_target_short_in_downtrend():
     close = np.linspace(300, 100, 1000)
-    t = latest_target_position(_series_df(close),
-                               TsmomParams(lookback=48, vol_window=48))
+    t = latest_target_position(_series_df(close), TsmomParams(lookback=48, vol_window=48))
     assert t["direction"] < 0 and t["position"] < 0
 
 
 def test_latest_target_respects_leverage_cap():
     close = 100 + np.arange(1000) * 0.001  # near-zero vol
-    t = latest_target_position(_series_df(close),
-                               TsmomParams(lookback=48, vol_window=48, max_leverage=2.0))
+    t = latest_target_position(
+        _series_df(close), TsmomParams(lookback=48, vol_window=48, max_leverage=2.0)
+    )
     assert abs(t["position"]) <= 2.0 + 1e-9
 
 
 def test_latest_target_positions_covers_all_assets():
     up = _series_df(np.linspace(100, 300, 800))
     down = _series_df(np.linspace(300, 100, 800))
-    out = latest_target_positions({"UP": up, "DOWN": down},
-                                  TsmomParams(lookback=48, vol_window=48))
+    out = latest_target_positions({"UP": up, "DOWN": down}, TsmomParams(lookback=48, vol_window=48))
     assert set(out) == {"UP", "DOWN"}
     assert out["UP"]["position"] > 0 and out["DOWN"]["position"] < 0
 
 
 # ── funding cost ─────────────────────────────────────────────────────────────
+
 
 def test_funding_zero_is_noop():
     close = np.linspace(100, 300, 1000)
@@ -283,6 +293,7 @@ def test_funding_reduces_returns_for_held_book():
 
 def test_funding_only_charged_at_settlement_hours():
     from strategy.tsmom import funding_drag
+
     idx = pd.date_range("2024-01-01", periods=48, freq="1h", tz="UTC")
     pos = pd.Series(1.0, index=idx)
     drag = funding_drag(idx, pos, funding_bps=10.0)
@@ -295,6 +306,7 @@ def test_funding_only_charged_at_settlement_hours():
 
 def test_funding_scales_with_position_size():
     from strategy.tsmom import funding_drag
+
     idx = pd.date_range("2024-01-01", periods=24, freq="1h", tz="UTC")
     small = funding_drag(idx, pd.Series(0.5, index=idx), 10.0).sum()
     big = funding_drag(idx, pd.Series(2.0, index=idx), 10.0).sum()
@@ -304,8 +316,17 @@ def test_funding_scales_with_position_size():
 def test_metrics_keys_present():
     close = 100 * np.exp(np.cumsum(np.random.default_rng(3).normal(0, 0.01, 500)))
     m = backtest_tsmom(_series_df(close))
-    for k in ["total_return", "cagr", "sharpe", "sortino", "max_drawdown",
-              "calmar", "exposure", "final_equity", "equity_curve"]:
+    for k in [
+        "total_return",
+        "cagr",
+        "sharpe",
+        "sortino",
+        "max_drawdown",
+        "calmar",
+        "exposure",
+        "final_equity",
+        "equity_curve",
+    ]:
         assert k in m
 
 
@@ -313,7 +334,8 @@ def test_no_lookahead_position_uses_next_bar_return():
     # The last bar has no next-bar return; its contribution must be zero (NaN→0),
     # i.e. the equity curve does not jump on the final bar.
     close = np.linspace(100, 300, 500)
-    m = backtest_tsmom(_series_df(close), TsmomParams(lookback=24, vol_window=24),
-                       fee_bps=0.0, slippage_bps=0.0)
+    m = backtest_tsmom(
+        _series_df(close), TsmomParams(lookback=24, vol_window=24), fee_bps=0.0, slippage_bps=0.0
+    )
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)

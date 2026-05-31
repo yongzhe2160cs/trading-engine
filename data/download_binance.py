@@ -12,6 +12,7 @@ Examples:
   python -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT \
       --interval 1h --start 2021-01-01
 """
+
 from __future__ import annotations
 
 import argparse
@@ -40,8 +41,13 @@ PERP_LABEL = {
     "AVAXUSDT": "AVAX_USDT_USDT",
 }
 _INTERVAL_MS = {
-    "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000,
-    "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000,
+    "1m": 60_000,
+    "5m": 300_000,
+    "15m": 900_000,
+    "30m": 1_800_000,
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000,
 }
 
 
@@ -51,15 +57,15 @@ def _to_ms(date_str: str) -> int:
 
 
 def _fetch_page(symbol: str, interval: str, start_ms: int, limit: int = 1000):
-    url = (f"{BASE}?symbol={symbol}&interval={interval}"
-           f"&startTime={start_ms}&limit={limit}")
+    url = f"{BASE}?symbol={symbol}&interval={interval}" f"&startTime={start_ms}&limit={limit}"
     for attempt in range(5):
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
                 import json
+
                 return json.loads(r.read().decode())
         except (urllib.error.URLError, TimeoutError) as e:
-            wait = 2 ** attempt
+            wait = 2**attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
             time.sleep(wait)
     raise RuntimeError(f"failed to fetch {symbol} @ {start_ms}")
@@ -99,8 +105,10 @@ def download(symbol: str, interval: str, start_ms: int, out_dir: Path) -> Path:
             w.writerow([k[0], k[1], k[2], k[3], k[4], k[5]])
     span0 = datetime.fromtimestamp(rows[0][0] / 1000, timezone.utc)
     span1 = datetime.fromtimestamp(rows[-1][0] / 1000, timezone.utc)
-    print(f"{symbol:10s} → {out_path.name}: {len(rows)} candles "
-          f"({span0:%Y-%m-%d} → {span1:%Y-%m-%d})")
+    print(
+        f"{symbol:10s} → {out_path.name}: {len(rows)} candles "
+        f"({span0:%Y-%m-%d} → {span1:%Y-%m-%d})"
+    )
     return out_path
 
 

@@ -6,12 +6,11 @@ ccxt is imported lazily (inside make_exchange) so this module — and the live
 trader that imports it — can be imported and unit-tested with a mock broker
 in environments where ccxt is not installed.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
-from config.settings import (
-    EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
-)
+from config.settings import EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
 from utils.logger import get_logger
 
 log = get_logger("broker")
@@ -32,12 +31,15 @@ class PositionQuery:
 
 def make_exchange(testnet: bool = TESTNET):
     import ccxt
-    ex = getattr(ccxt, EXCHANGE_ID)({
-        "apiKey": API_KEY,
-        "secret": API_SECRET,
-        "enableRateLimit": True,
-        "options": {"defaultType": "linear"},
-    })
+
+    ex = getattr(ccxt, EXCHANGE_ID)(
+        {
+            "apiKey": API_KEY,
+            "secret": API_SECRET,
+            "enableRateLimit": True,
+            "options": {"defaultType": "linear"},
+        }
+    )
     if testnet:
         ex.set_sandbox_mode(True)
         log.info("[yellow]Using Bybit TESTNET[/yellow]")
@@ -98,7 +100,7 @@ class Broker:
     def place_order(
         self,
         symbol: str,
-        side: str,          # "buy" | "sell"
+        side: str,  # "buy" | "sell"
         size: float,
         sl_price: float,
         tp_price: float,
@@ -110,7 +112,7 @@ class Broker:
         Bybit supports SL/TP in the same order via params.
         """
         params = {
-            "stopLoss":   str(round(sl_price, 4)),
+            "stopLoss": str(round(sl_price, 4)),
             "takeProfit": str(round(tp_price, 4)),
             "timeInForce": "GoodTillCancel",
             "reduceOnly": False,
@@ -119,15 +121,17 @@ class Broker:
 
         try:
             order = self.ex.create_order(
-                symbol    = symbol,
-                type      = order_type,
-                side      = side,
-                amount    = round(size, 4),
-                price     = price,
-                params    = params,
+                symbol=symbol,
+                type=order_type,
+                side=side,
+                amount=round(size, 4),
+                price=price,
+                params=params,
             )
-            log.info(f"[green]Order placed: {side} {size:.4f} {symbol} "
-                     f"| SL {sl_price:.4f} | TP {tp_price:.4f} | id {order['id']}[/green]")
+            log.info(
+                f"[green]Order placed: {side} {size:.4f} {symbol} "
+                f"| SL {sl_price:.4f} | TP {tp_price:.4f} | id {order['id']}[/green]"
+            )
             return order
         except Exception as e:
             log.error(f"place_order failed {symbol}: {e}")
@@ -145,11 +149,11 @@ class Broker:
         close_side = "sell" if side == "long" else "buy"
         try:
             order = self.ex.create_order(
-                symbol  = symbol,
-                type    = "market",
-                side    = close_side,
-                amount  = round(size, 4),
-                params  = {"reduceOnly": True},
+                symbol=symbol,
+                type="market",
+                side=close_side,
+                amount=round(size, 4),
+                params={"reduceOnly": True},
             )
             log.info(f"[cyan]Closed {symbol} {side} {size:.4f}[/cyan]")
             return order
@@ -157,12 +161,16 @@ class Broker:
             log.error(f"close_position {symbol}: {e}")
             return None
 
-    def place_market_order(self, symbol: str, side: str, size: float,
-                           reduce_only: bool = False) -> dict | None:
+    def place_market_order(
+        self, symbol: str, side: str, size: float, reduce_only: bool = False
+    ) -> dict | None:
         """Place a plain market order, used by continuous target rebalancers."""
         try:
             return self.ex.create_order(
-                symbol=symbol, type="market", side=side, amount=round(size, 4),
+                symbol=symbol,
+                type="market",
+                side=side,
+                amount=round(size, 4),
                 params={"reduceOnly": reduce_only},
             )
         except Exception as e:
@@ -176,11 +184,13 @@ class Broker:
         """
         raw_symbol = symbol.replace("/", "").replace(":USDT", "")
         try:
-            self.ex.private_post_v5_position_trading_stop({
-                "category": "linear",
-                "symbol":   raw_symbol,
-                "stopLoss": str(round(sl_price, 4)),
-            })
+            self.ex.private_post_v5_position_trading_stop(
+                {
+                    "category": "linear",
+                    "symbol": raw_symbol,
+                    "stopLoss": str(round(sl_price, 4)),
+                }
+            )
             log.debug(f"SL updated {symbol} → {sl_price:.4f}")
             return True
         except Exception as e:

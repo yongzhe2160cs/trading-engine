@@ -7,6 +7,7 @@ Tests for the new alt-data downloaders' pure (non-network) helpers:
 Network fetches are intentionally NOT tested (they hit live public APIs); we test
 the parsing/IO that turns raw payloads into the engine's canonical shapes.
 """
+
 import io
 import zipfile
 
@@ -17,8 +18,8 @@ import data.download_funding_history as fh
 import data.download_dvol as dv
 import data.download_onchain as oc
 
-
 # ── funding ZIP parsing ──────────────────────────────────────────────────────
+
 
 def _make_funding_zip(rows):
     buf = io.BytesIO()
@@ -50,13 +51,20 @@ def test_list_months_regex_parses_keys():
         "BTCUSDT-fundingRate-2021-12.zip</Key>"
     )
     import re
+
     keys = re.findall(r"<Key>([^<]+)</Key>", sample)
-    months = sorted({m.group(1) for k in keys
-                     if (m := re.search(r"BTCUSDT-fundingRate-(\d{4}-\d{2})\.zip$", k))})
+    months = sorted(
+        {
+            m.group(1)
+            for k in keys
+            if (m := re.search(r"BTCUSDT-fundingRate-(\d{4}-\d{2})\.zip$", k))
+        }
+    )
     assert months == ["2020-01", "2021-12"]  # CHECKSUM rows excluded
 
 
 # ── loader round-trips ───────────────────────────────────────────────────────
+
 
 def test_load_funding_full_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(fh, "CACHE", tmp_path)
@@ -70,8 +78,10 @@ def test_load_funding_full_roundtrip(tmp_path, monkeypatch):
 def test_load_dvol_csv_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(dv, "CACHE", tmp_path)
     out = tmp_path / "BTC_dvol_1h.csv"
-    out.write_text("timestamp,dvol_open,dvol_high,dvol_low,dvol_close\n"
-                   "1704067200000,60,61,59,60.5\n1704070800000,60.5,62,60,61.0\n")
+    out.write_text(
+        "timestamp,dvol_open,dvol_high,dvol_low,dvol_close\n"
+        "1704067200000,60,61,59,60.5\n1704070800000,60.5,62,60,61.0\n"
+    )
     df = dv.load_dvol_csv("BTC", "1h")
     assert list(df.columns) == ["dvol_open", "dvol_high", "dvol_low", "dvol_close"]
     assert df["dvol_close"].iloc[-1] == pytest.approx(61.0)
@@ -81,8 +91,10 @@ def test_load_dvol_csv_roundtrip(tmp_path, monkeypatch):
 def test_load_onchain_csv_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(oc, "CACHE", tmp_path)
     out = tmp_path / "btc_onchain.csv"
-    out.write_text("timestamp,mvrv,flow_in,flow_out,net_flow,active_addr,tx_cnt\n"
-                   "1704067200000,2.1,1000,800,200,900000,400000\n")
+    out.write_text(
+        "timestamp,mvrv,flow_in,flow_out,net_flow,active_addr,tx_cnt\n"
+        "1704067200000,2.1,1000,800,200,900000,400000\n"
+    )
     df = oc.load_onchain_csv("btc")
     assert df["mvrv"].iloc[0] == pytest.approx(2.1)
     assert df["net_flow"].iloc[0] == pytest.approx(200)
@@ -91,5 +103,4 @@ def test_load_onchain_csv_roundtrip(tmp_path, monkeypatch):
 
 def test_onchain_metrics_map_has_expected_columns():
     # the community-tier metric set we committed to
-    assert set(oc.METRICS.values()) == {
-        "mvrv", "flow_in", "flow_out", "active_addr", "tx_cnt"}
+    assert set(oc.METRICS.values()) == {"mvrv", "flow_in", "flow_out", "active_addr", "tx_cnt"}

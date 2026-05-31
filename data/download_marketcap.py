@@ -30,6 +30,7 @@ alt_mcap = total - btc, n_assets = how many basket members had data that day.
 Usage:  python3 data/download_marketcap.py --start 2019-01-01
 Exits non-zero if nothing downloaded.
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -50,8 +51,26 @@ _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 # simply skipped (the denominator self-adjusts), so the series is robust to a coin
 # not yet existing early in the sample. BTC is always first.
 BASKET = [
-    "btc", "eth", "sol", "bnb", "xrp", "ada", "doge", "ltc", "link", "dot",
-    "avax", "trx", "bch", "xlm", "etc", "fil", "atom", "uni", "aave", "algo",
+    "btc",
+    "eth",
+    "sol",
+    "bnb",
+    "xrp",
+    "ada",
+    "doge",
+    "ltc",
+    "link",
+    "dot",
+    "avax",
+    "trx",
+    "bch",
+    "xlm",
+    "etc",
+    "fil",
+    "atom",
+    "uni",
+    "aave",
+    "algo",
 ]
 
 
@@ -60,9 +79,11 @@ def _fetch_metric(asset: str, metric: str, start: str, end: str) -> dict[str, fl
     out: dict[str, float] = {}
     next_url = None
     while True:
-        url = next_url or (f"{API}?assets={asset}&metrics={metric}"
-                           f"&frequency=1d&start_time={start}&end_time={end}"
-                           f"&page_size=10000")
+        url = next_url or (
+            f"{API}?assets={asset}&metrics={metric}"
+            f"&frequency=1d&start_time={start}&end_time={end}"
+            f"&page_size=10000"
+        )
         payload = None
         for attempt in range(5):
             try:
@@ -74,11 +95,11 @@ def _fetch_metric(asset: str, metric: str, start: str, end: str) -> dict[str, fl
                 if e.code in (400, 403):
                     # asset/metric not covered on community tier — skip this asset
                     return out
-                wait = 2 ** attempt
+                wait = 2**attempt
                 print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
                 time.sleep(wait)
             except (urllib.error.URLError, TimeoutError) as e:
-                wait = 2 ** attempt
+                wait = 2**attempt
                 print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
                 time.sleep(wait)
         if payload is None:
@@ -114,8 +135,7 @@ def download(basket: list[str], start: str, end: str, out_dir: Path) -> int:
     written = 0
     with out.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["timestamp", "btc_mcap", "alt_mcap", "total_mcap",
-                    "btc_dom", "n_assets"])
+        w.writerow(["timestamp", "btc_mcap", "alt_mcap", "total_mcap", "btc_dom", "n_assets"])
         for t in all_times:
             btc = caps["btc"].get(t)
             if btc is None:
@@ -124,10 +144,17 @@ def download(basket: list[str], start: str, end: str, out_dir: Path) -> int:
             total = sum(members)
             if total <= 0:
                 continue
-            ts_ms = int(datetime.fromisoformat(t.replace("Z", "+00:00"))
-                        .timestamp() * 1000)
-            w.writerow([ts_ms, f"{btc:.2f}", f"{total - btc:.2f}",
-                        f"{total:.2f}", f"{btc / total:.6f}", len(members)])
+            ts_ms = int(datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() * 1000)
+            w.writerow(
+                [
+                    ts_ms,
+                    f"{btc:.2f}",
+                    f"{total - btc:.2f}",
+                    f"{total:.2f}",
+                    f"{btc / total:.6f}",
+                    len(members),
+                ]
+            )
             written += 1
     span = f"{all_times[0][:10]} → {all_times[-1][:10]}"
     print(f"BTC dominance: wrote {written} daily rows ({span}) -> {out.name}")
@@ -138,6 +165,7 @@ def load_btc_dominance():
     """Load the saved BTC-dominance CSV → DataFrame indexed by UTC timestamp.
     ``btc_dom`` is BTC market cap / basket total in [0,1]."""
     import pandas as pd
+
     path = CACHE / "btc_dominance.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)

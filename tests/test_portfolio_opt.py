@@ -6,19 +6,24 @@ the turnover penalty, Kelly formulae, the weighted-backtest cost model, and —
 most importantly — that every weighting scheme is LEAK-FREE (a future return
 cannot change a past weight).
 """
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from analysis.portfolio_opt import (
-    sleeve_returns, build_weights, backtest_weighted,
-    kelly_fraction, kelly_leverage_series, book_metrics,
-    _inverse_vol, _min_variance,
+    sleeve_returns,
+    build_weights,
+    backtest_weighted,
+    kelly_fraction,
+    kelly_leverage_series,
+    book_metrics,
+    _inverse_vol,
 )
 from strategy.tsmom import TsmomParams
 
-
 # ── fixtures: synthetic multi-asset return frame ────────────────────────────
+
 
 def _ret_frame(n=3000, seed=0):
     """Three return streams with deliberately different vols and a positive
@@ -26,17 +31,17 @@ def _ret_frame(n=3000, seed=0):
     rng = np.random.default_rng(seed)
     idx = pd.date_range("2022-01-01", periods=n, freq="1h", tz="UTC")
     cols = {
-        "A": 0.0002 + 0.004 * rng.standard_normal(n),   # low vol
-        "B": 0.0002 + 0.010 * rng.standard_normal(n),   # mid vol
-        "C": 0.0002 + 0.020 * rng.standard_normal(n),   # high vol
+        "A": 0.0002 + 0.004 * rng.standard_normal(n),  # low vol
+        "B": 0.0002 + 0.010 * rng.standard_normal(n),  # mid vol
+        "C": 0.0002 + 0.020 * rng.standard_normal(n),  # high vol
     }
     return pd.DataFrame(cols, index=idx)
 
 
 # ── weight validity ─────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("scheme", ["equal", "inverse_vol", "risk_parity",
-                                    "min_variance", "mvo"])
+
+@pytest.mark.parametrize("scheme", ["equal", "inverse_vol", "risk_parity", "min_variance", "mvo"])
 def test_weights_sum_to_one_and_nonneg(scheme):
     rets = _ret_frame()
     W = build_weights(rets, scheme, window=500, rebalance=24, w_max=0.6)
@@ -62,6 +67,7 @@ def test_unknown_scheme_raises():
 
 # ── risk parity / min variance behaviour ────────────────────────────────────
 
+
 def test_inverse_vol_overweights_low_vol():
     rets = _ret_frame()
     W = build_weights(rets, "inverse_vol", window=500, rebalance=24)
@@ -72,11 +78,13 @@ def test_inverse_vol_overweights_low_vol():
 
 def test_inverse_vol_unit():
     # window with vols ~ [1, 2, 4] → inverse-vol weights ~ [4,2,1]/7
-    win = np.column_stack([
-        np.array([1.0, -1.0, 1.0, -1.0]),     # std 1
-        np.array([2.0, -2.0, 2.0, -2.0]),     # std 2
-        np.array([4.0, -4.0, 4.0, -4.0]),     # std 4
-    ])
+    win = np.column_stack(
+        [
+            np.array([1.0, -1.0, 1.0, -1.0]),  # std 1
+            np.array([2.0, -2.0, 2.0, -2.0]),  # std 2
+            np.array([4.0, -4.0, 4.0, -4.0]),  # std 4
+        ]
+    )
     w = _inverse_vol(win, last=None)
     assert np.isclose(w.sum(), 1.0)
     assert w[0] > w[1] > w[2]
@@ -97,16 +105,18 @@ def test_min_variance_tilts_to_low_vol_asset():
     rets = _ret_frame()
     W = build_weights(rets, "min_variance", window=500, rebalance=24, w_max=1.0)
     avg = W.mean()
-    assert avg["A"] > avg["C"]   # lowest-vol asset gets the most weight
+    assert avg["A"] > avg["C"]  # lowest-vol asset gets the most weight
 
 
 # ── turnover penalty ────────────────────────────────────────────────────────
 
+
 def test_turnover_penalty_reduces_weight_turnover():
     rets = _ret_frame()
     W_mv = build_weights(rets, "min_variance", window=500, rebalance=24, w_max=0.6)
-    W_to = build_weights(rets, "min_variance", window=500, rebalance=24,
-                         w_max=0.6, turnover_lambda=0.05)
+    W_to = build_weights(
+        rets, "min_variance", window=500, rebalance=24, w_max=0.6, turnover_lambda=0.05
+    )
     t_mv = W_mv.diff().abs().sum(axis=1).mean()
     t_to = W_to.diff().abs().sum(axis=1).mean()
     assert t_to <= t_mv  # penalty should not INCREASE turnover
@@ -114,6 +124,7 @@ def test_turnover_penalty_reduces_weight_turnover():
 
 
 # ── Kelly ───────────────────────────────────────────────────────────────────
+
 
 def test_kelly_bernoulli_known_case():
     # Construct returns with win rate 0.6 and payoff ratio 2.0:
@@ -148,6 +159,7 @@ def test_kelly_leverage_series_causal_and_capped():
 
 # ── weighted backtest / cost model ──────────────────────────────────────────
 
+
 def test_equal_weight_reproduces_mean_no_cost():
     rets = _ret_frame()
     W = build_weights(rets, "equal", window=500, rebalance=24)
@@ -174,6 +186,7 @@ def test_book_metrics_keys():
 
 # ── LEAK-FREE property (the load-bearing test) ──────────────────────────────
 
+
 @pytest.mark.parametrize("scheme", ["inverse_vol", "min_variance"])
 def test_weights_are_leak_free(scheme):
     """Perturbing a FUTURE return must not change any weight at or before that
@@ -183,7 +196,7 @@ def test_weights_are_leak_free(scheme):
 
     t_break = 1500
     perturbed = rets.copy()
-    perturbed.iloc[t_break:] *= 5.0          # blow up everything from t_break on
+    perturbed.iloc[t_break:] *= 5.0  # blow up everything from t_break on
     W2 = build_weights(perturbed, scheme, window=400, rebalance=24, w_max=0.6)
 
     # All weights strictly BEFORE t_break must be identical (a weight at bar t is
@@ -203,16 +216,26 @@ def test_kelly_leverage_is_leak_free():
 
 # ── integration with real-shaped OHLCV via tsmom sleeves ────────────────────
 
+
 def test_sleeve_returns_aligns(monkeypatch):
     # Build two tiny OHLCV frames and confirm sleeve_returns aligns them.
     idx = pd.date_range("2023-01-01", periods=2000, freq="1h", tz="UTC")
     rng = np.random.default_rng(3)
+
     def ohlcv(seed):
         r = rng.standard_normal(2000) * 0.01
         close = 100 * np.exp(np.cumsum(r))
-        return pd.DataFrame({"open": close, "high": close * 1.001,
-                             "low": close * 0.999, "close": close,
-                             "volume": 1000.0}, index=idx)
+        return pd.DataFrame(
+            {
+                "open": close,
+                "high": close * 1.001,
+                "low": close * 0.999,
+                "close": close,
+                "volume": 1000.0,
+            },
+            index=idx,
+        )
+
     data = {"X": ohlcv(1), "Y": ohlcv(2)}
     frame = sleeve_returns(data, TsmomParams(lookback=168, vol_window=168, rebalance=24))
     assert list(frame.columns) == ["X", "Y"]

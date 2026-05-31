@@ -13,6 +13,7 @@ exact failure mode real-data testing exposed for the 1h EMA-crossover strategy.
 CLI: python -m analysis.edge_gate --dir data/cache --folds 6
 Returns exit code 0 if any symbol passes, 1 if none do (CI-friendly).
 """
+
 from __future__ import annotations
 import argparse
 import statistics
@@ -25,7 +26,7 @@ from config.settings import STRATEGY, RISK, SYMBOLS, TIMEFRAME
 from data.csv_loader import load_multiple_csv
 from backtest.engine import run_backtest
 
-T_PASS = 2.0          # |t| threshold to call edge significant (~95%)
+T_PASS = 2.0  # |t| threshold to call edge significant (~95%)
 MIN_TRADES_PER_FOLD = 8  # folds thinner than this are too noisy to count
 
 
@@ -35,8 +36,13 @@ def fold_sharpes(df, symbol, params=STRATEGY, folds=6, equity=10_000.0):
     bounds = [int(n * k / folds) for k in range(folds + 1)]
     out = []
     for i in range(folds):
-        m = run_backtest(df.iloc[bounds[i]:bounds[i + 1]], symbol,
-                         params=params, risk_params=RISK, initial_equity=equity).metrics()
+        m = run_backtest(
+            df.iloc[bounds[i] : bounds[i + 1]],
+            symbol,
+            params=params,
+            risk_params=RISK,
+            initial_equity=equity,
+        ).metrics()
         if "error" in m:
             continue
         n_tr = int(str(m["n_trades"]))
@@ -53,17 +59,28 @@ def verdict_from_sharpes(sh: list[float], symbol: str = "") -> dict:
     mean/(std/sqrt(k)) >= T_PASS. High variance or a negative mean → FAIL;
     fewer than 2 usable folds → INSUFFICIENT."""
     if len(sh) < 2:
-        return {"symbol": symbol, "verdict": "INSUFFICIENT",
-                "reason": f"only {len(sh)} folds with >= {MIN_TRADES_PER_FOLD} trades",
-                "mean": None, "t": None, "n_folds": len(sh)}
+        return {
+            "symbol": symbol,
+            "verdict": "INSUFFICIENT",
+            "reason": f"only {len(sh)} folds with >= {MIN_TRADES_PER_FOLD} trades",
+            "mean": None,
+            "t": None,
+            "n_folds": len(sh),
+        }
     mean = statistics.mean(sh)
     std = statistics.pstdev(sh)
     se = std / (len(sh) ** 0.5) if std > 0 else float("inf")
     t = mean / se if se not in (0, float("inf")) else 0.0
     passed = mean > 0 and t >= T_PASS
-    return {"symbol": symbol, "verdict": "PASS" if passed else "FAIL",
-            "mean": round(mean, 2), "std": round(std, 2), "t": round(t, 2),
-            "n_folds": len(sh), "positive": sum(1 for s in sh if s > 0)}
+    return {
+        "symbol": symbol,
+        "verdict": "PASS" if passed else "FAIL",
+        "mean": round(mean, 2),
+        "std": round(std, 2),
+        "t": round(t, 2),
+        "n_folds": len(sh),
+        "positive": sum(1 for s in sh if s > 0),
+    }
 
 
 def gate(df, symbol, **kw) -> dict:
@@ -83,19 +100,30 @@ def main():
         print("No data loaded.")
         return 1
 
-    print(f"\nEDGE GATE (rolling {args.folds}-fold, shipped config, "
-          f"|t|>={T_PASS} to pass, >= {MIN_TRADES_PER_FOLD} trades/fold)\n" + "=" * 72)
+    print(
+        f"\nEDGE GATE (rolling {args.folds}-fold, shipped config, "
+        f"|t|>={T_PASS} to pass, >= {MIN_TRADES_PER_FOLD} trades/fold)\n" + "=" * 72
+    )
     any_pass = False
     for sym, df in data.items():
         r = gate(df, sym, folds=args.folds)
         any_pass = any_pass or r["verdict"] == "PASS"
-        extra = (f"mean={r['mean']:+} std={r.get('std')} t={r['t']} "
-                 f"folds={r['n_folds']} pos={r.get('positive')}"
-                 if r["mean"] is not None else r["reason"])
+        extra = (
+            f"mean={r['mean']:+} std={r.get('std')} t={r['t']} "
+            f"folds={r['n_folds']} pos={r.get('positive')}"
+            if r["mean"] is not None
+            else r["reason"]
+        )
         print(f"  {sym:<16} {r['verdict']:<13} {extra}")
     print("=" * 72)
-    print("RESULT:", "edge found on >= 1 symbol" if any_pass
-          else "NO statistically significant edge — DO NOT deploy live")
+    print(
+        "RESULT:",
+        (
+            "edge found on >= 1 symbol"
+            if any_pass
+            else "NO statistically significant edge — DO NOT deploy live"
+        ),
+    )
     return 0 if any_pass else 1
 
 

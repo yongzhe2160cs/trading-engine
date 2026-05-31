@@ -11,15 +11,20 @@ PnL is treated as dollar-additive on the starting equity (no compounding),
 which is appropriate for the engine's fixed-fractional sizing and small
 per-trade returns.
 """
+
 from __future__ import annotations
 
 import numpy as np
 
 
-def bootstrap(result, n_sims: int = 1000, seed: int = 0,
-              initial_equity: float | None = None,
-              dd_thresholds=(0.10, 0.20),
-              return_samples: bool = False) -> dict:
+def bootstrap(
+    result,
+    n_sims: int = 1000,
+    seed: int = 0,
+    initial_equity: float | None = None,
+    dd_thresholds=(0.10, 0.20),
+    return_samples: bool = False,
+) -> dict:
     """
     Bootstrap *result*'s trades into n_sims equity paths.
 
@@ -39,8 +44,7 @@ def bootstrap(result, n_sims: int = 1000, seed: int = 0,
     pnls = np.array([t.net_pnl for t in trades], dtype=float)
     # Net per-trade return as a fraction of leg notional — the unit for Sharpe.
     rets = np.array(
-        [t.net_pnl / (t.entry_price * t.size) if t.entry_price * t.size else 0.0
-         for t in trades],
+        [t.net_pnl / (t.entry_price * t.size) if t.entry_price * t.size else 0.0 for t in trades],
         dtype=float,
     )
     init = initial_equity if initial_equity is not None else float(result.equity_curve.iloc[0])
@@ -54,46 +58,46 @@ def bootstrap(result, n_sims: int = 1000, seed: int = 0,
     ann_factor = np.sqrt(len(trades) / years)
 
     rng = np.random.default_rng(seed)
-    n   = len(pnls)
+    n = len(pnls)
 
     final_returns = np.empty(n_sims)
-    max_dds       = np.empty(n_sims)
-    sharpes       = np.empty(n_sims)
+    max_dds = np.empty(n_sims)
+    sharpes = np.empty(n_sims)
     for k in range(n_sims):
-        idx        = rng.integers(0, n, size=n)   # shared resample for all stats
+        idx = rng.integers(0, n, size=n)  # shared resample for all stats
         sample_pnl = pnls[idx]
         sample_ret = rets[idx]
-        eq         = init + np.concatenate([[0.0], np.cumsum(sample_pnl)])
-        peak       = np.maximum.accumulate(eq)
-        max_dds[k]       = ((eq - peak) / peak).min()
+        eq = init + np.concatenate([[0.0], np.cumsum(sample_pnl)])
+        peak = np.maximum.accumulate(eq)
+        max_dds[k] = ((eq - peak) / peak).min()
         final_returns[k] = (eq[-1] - init) / init
-        sd               = sample_ret.std()
-        sharpes[k]       = (sample_ret.mean() / sd * ann_factor) if sd > 0 else 0.0
+        sd = sample_ret.std()
+        sharpes[k] = (sample_ret.mean() / sd * ann_factor) if sd > 0 else 0.0
 
     def pct(a, q):
         return float(np.percentile(a, q))
 
     out = {
-        "n_sims":        n_sims,
-        "n_trades":      n,
-        "return_p5":     pct(final_returns, 5),
+        "n_sims": n_sims,
+        "n_trades": n,
+        "return_p5": pct(final_returns, 5),
         "return_median": pct(final_returns, 50),
-        "return_p95":    pct(final_returns, 95),
-        "return_mean":   float(final_returns.mean()),
-        "maxdd_median":  pct(max_dds, 50),
-        "maxdd_p95":     pct(max_dds, 5),    # 5th pct of a negative dist = worst-tail DD
-        "sharpe_p5":     pct(sharpes, 5),
+        "return_p95": pct(final_returns, 95),
+        "return_mean": float(final_returns.mean()),
+        "maxdd_median": pct(max_dds, 50),
+        "maxdd_p95": pct(max_dds, 5),  # 5th pct of a negative dist = worst-tail DD
+        "sharpe_p5": pct(sharpes, 5),
         "sharpe_median": pct(sharpes, 50),
-        "sharpe_p95":    pct(sharpes, 95),
-        "prob_loss":     float((final_returns < 0).mean()),
+        "sharpe_p95": pct(sharpes, 95),
+        "prob_loss": float((final_returns < 0).mean()),
     }
     for thr in dd_thresholds:
         out[f"prob_dd_gt_{int(thr*100)}pct"] = float((max_dds < -thr).mean())
     if return_samples:
         out["samples"] = {
-            "returns":  final_returns,
-            "max_dds":  max_dds,
-            "sharpes":  sharpes,
+            "returns": final_returns,
+            "max_dds": max_dds,
+            "sharpes": sharpes,
         }
     return out
 

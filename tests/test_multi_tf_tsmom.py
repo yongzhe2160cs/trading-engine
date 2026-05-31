@@ -6,6 +6,7 @@ each combination rule's math, the agreement filter, and a basic end-to-end
 build. The leak test is the important one: a spike in a *future* HTF bar must
 never move an earlier 1h-grid signal.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,7 +21,6 @@ from strategy.multi_tf_tsmom import (
     agreement_filter,
     SizingParams,
     size_position,
-    net_returns,
     build_config_returns,
 )
 
@@ -29,11 +29,13 @@ def _ohlcv(close: np.ndarray, start="2021-01-01") -> pd.DataFrame:
     idx = pd.date_range(start, periods=len(close), freq="1h", tz="UTC")
     c = pd.Series(close, index=idx)
     return pd.DataFrame(
-        {"open": c.shift(1).fillna(c.iloc[0]), "high": c, "low": c,
-         "close": c, "volume": 1.0}, index=idx)
+        {"open": c.shift(1).fillna(c.iloc[0]), "high": c, "low": c, "close": c, "volume": 1.0},
+        index=idx,
+    )
 
 
 # ── resample ────────────────────────────────────────────────────────────────
+
 
 def test_resample_4h_aggregation_and_right_label():
     # 8 hourly bars -> two 4h bars labelled at their right edges (04:00, 08:00).
@@ -56,6 +58,7 @@ def test_resample_native_is_identity():
 
 
 # ── leak-freeness (the crux) ────────────────────────────────────────────────
+
 
 def test_htf_signal_is_causal_under_future_perturbation():
     # Build a long 1h series; compute the 4h direction on the 1h grid. Then
@@ -97,26 +100,33 @@ def test_htf_signal_lags_native_timing():
 
 # ── combination math ────────────────────────────────────────────────────────
 
+
 def _dirs_vols():
     idx = pd.date_range("2021-01-01", periods=4, freq="1h", tz="UTC")
-    D = pd.DataFrame({
-        "1h": [1.0, 1.0, -1.0, 1.0],
-        "4h": [1.0, -1.0, -1.0, 1.0],
-        "1D": [1.0, -1.0, 1.0, -1.0],
-    }, index=idx)
-    V = pd.DataFrame({
-        "1h": [0.2, 0.2, 0.2, 0.2],
-        "4h": [0.4, 0.4, 0.4, 0.4],
-        "1D": [0.8, 0.8, 0.8, 0.8],
-    }, index=idx)
+    D = pd.DataFrame(
+        {
+            "1h": [1.0, 1.0, -1.0, 1.0],
+            "4h": [1.0, -1.0, -1.0, 1.0],
+            "1D": [1.0, -1.0, 1.0, -1.0],
+        },
+        index=idx,
+    )
+    V = pd.DataFrame(
+        {
+            "1h": [0.2, 0.2, 0.2, 0.2],
+            "4h": [0.4, 0.4, 0.4, 0.4],
+            "1D": [0.8, 0.8, 0.8, 0.8],
+        },
+        index=idx,
+    )
     return D, V
 
 
 def test_equal_weight_is_mean():
     D, V = _dirs_vols()
     c = combine_directions(D, V, "equal")
-    assert c.iloc[0] == pytest.approx(1.0)               # all +1
-    assert c.iloc[1] == pytest.approx((1 - 1 - 1) / 3)   # -1/3
+    assert c.iloc[0] == pytest.approx(1.0)  # all +1
+    assert c.iloc[1] == pytest.approx((1 - 1 - 1) / 3)  # -1/3
     assert c.iloc[2] == pytest.approx((-1 - 1 + 1) / 3)  # -1/3
 
 
@@ -133,9 +143,9 @@ def test_vol_weighted_favours_low_vol_tf():
 def test_majority_vote_is_sign_of_sum():
     D, V = _dirs_vols()
     c = combine_directions(D, V, "majority")
-    assert c.iloc[0] == 1.0          # 3 long
-    assert c.iloc[1] == -1.0         # 1 long 2 short
-    assert c.iloc[2] == -1.0         # 2 short 1 long
+    assert c.iloc[0] == 1.0  # 3 long
+    assert c.iloc[1] == -1.0  # 1 long 2 short
+    assert c.iloc[2] == -1.0  # 2 short 1 long
 
 
 def test_require_all_flat_until_every_tf_present():
@@ -143,7 +153,7 @@ def test_require_all_flat_until_every_tf_present():
     D = pd.DataFrame({"a": [np.nan, 1.0, 1.0], "b": [1.0, 1.0, 1.0]}, index=idx)
     V = pd.DataFrame({"a": [0.2, 0.2, 0.2], "b": [0.2, 0.2, 0.2]}, index=idx)
     c = combine_directions(D, V, "equal", require_all=True)
-    assert c.iloc[0] == 0.0          # 'a' missing -> flat
+    assert c.iloc[0] == 0.0  # 'a' missing -> flat
     assert c.iloc[1] == 1.0
 
 
@@ -151,12 +161,13 @@ def test_agreement_filter_zeros_disagreement():
     D, V = _dirs_vols()
     base = combine_directions(D, V, "equal")
     g = agreement_filter(D, base, columns=("1h", "4h", "1D"))
-    assert g.iloc[0] == base.iloc[0]   # all agree (long) -> pass base
-    assert g.iloc[1] == 0.0            # disagree -> filtered
+    assert g.iloc[0] == base.iloc[0]  # all agree (long) -> pass base
+    assert g.iloc[1] == 0.0  # disagree -> filtered
     assert g.iloc[2] == 0.0
 
 
 # ── sizing & end-to-end ─────────────────────────────────────────────────────
+
 
 def test_size_position_respects_leverage_cap_and_sign():
     df = _ohlcv(100 * np.exp(np.cumsum(np.full(1000, 0.001))))  # gentle uptrend
@@ -164,7 +175,7 @@ def test_size_position_respects_leverage_cap_and_sign():
     sz = SizingParams(vol_window=48, target_vol=0.20, max_leverage=1.0, rebalance=1)
     pos = size_position(df, direction, sz)
     assert (pos <= 1.0 + 1e-9).all() and (pos >= 0.0).all()
-    assert pos.iloc[:sz.vol_window].eq(0.0).all()       # warmup flat
+    assert pos.iloc[: sz.vol_window].eq(0.0).all()  # warmup flat
 
 
 def test_build_config_returns_keys_and_shape():

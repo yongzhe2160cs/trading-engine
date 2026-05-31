@@ -1,4 +1,5 @@
 """Tests for live/preflight.py — startup checklist."""
+
 import pytest
 
 import live.preflight as pf
@@ -58,8 +59,7 @@ def test_zero_equity_fails_connectivity(monkeypatch):
 def test_balance_below_minimum_fails(monkeypatch):
     monkeypatch.setattr(pf, "API_KEY", "k")
     monkeypatch.setattr(pf, "API_SECRET", "s")
-    results = run_preflight(MockBroker(equity=50.0), symbols=["BTC/USDT:USDT"],
-                            min_balance=100.0)
+    results = run_preflight(MockBroker(equity=50.0), symbols=["BTC/USDT:USDT"], min_balance=100.0)
     assert not _result(results, "min_balance").passed
 
 
@@ -80,12 +80,18 @@ def test_orphan_position_fails_stuck_check(monkeypatch):
 
 def test_tracked_position_passes_stuck_check(monkeypatch):
     from risk.manager import Position
+
     monkeypatch.setattr(pf, "API_KEY", "k")
     monkeypatch.setattr(pf, "API_SECRET", "s")
-    monkeypatch.setattr(pf, "load_state",
-                        lambda: {"BTC/USDT:USDT": Position(
-                            symbol="BTC/USDT:USDT", side="long",
-                            entry=100, sl=98, tp=106, size=1.0)})
+    monkeypatch.setattr(
+        pf,
+        "load_state",
+        lambda: {
+            "BTC/USDT:USDT": Position(
+                symbol="BTC/USDT:USDT", side="long", entry=100, sl=98, tp=106, size=1.0
+            )
+        },
+    )
     broker = MockBroker(positions={"BTC/USDT:USDT": {"side": "long", "contracts": 1.0}})
     results = run_preflight(broker, symbols=["BTC/USDT:USDT"])
     assert _result(results, "no_stuck_positions").passed
@@ -93,9 +99,8 @@ def test_tracked_position_passes_stuck_check(monkeypatch):
 
 def test_require_credentials_false_skips(monkeypatch):
     monkeypatch.setattr(pf, "API_KEY", "")
-    results = run_preflight(MockBroker(), symbols=["BTC/USDT:USDT"],
-                            require_credentials=False)
-    assert _result(results, "api_credentials").passed   # skipped → non-critical pass
+    results = run_preflight(MockBroker(), symbols=["BTC/USDT:USDT"], require_credentials=False)
+    assert _result(results, "api_credentials").passed  # skipped → non-critical pass
 
 
 def test_assert_preflight_raises_on_critical(monkeypatch):

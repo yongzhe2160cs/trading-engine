@@ -11,6 +11,7 @@ strategy actually earns, and flag years with too few trades to be significant.
 
 Run: python -m analysis.regime_breakdown --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -23,7 +24,7 @@ from config.settings import STRATEGY, RISK, SYMBOLS, TIMEFRAME
 from data.csv_loader import load_multiple_csv
 from backtest.engine import run_backtest
 
-MIN_TRADES_SIGNIFICANT = 10   # fewer than this in a bucket → not statistically meaningful
+MIN_TRADES_SIGNIFICANT = 10  # fewer than this in a bucket → not statistically meaningful
 
 
 def _buyhold_pct(df, year) -> float:
@@ -46,11 +47,16 @@ def breakdown(df, symbol):
         ts = by_year[year]
         net = sum(t.net_pnl for t in ts)
         wins = sum(1 for t in ts if t.net_pnl > 0)
-        rows.append({
-            "year": year, "n": len(ts), "win%": round(100 * wins / len(ts), 1),
-            "net_pnl": round(net, 1), "bh%": round(_buyhold_pct(df, year), 1),
-            "sig": "" if len(ts) >= MIN_TRADES_SIGNIFICANT else "  (thin)",
-        })
+        rows.append(
+            {
+                "year": year,
+                "n": len(ts),
+                "win%": round(100 * wins / len(ts), 1),
+                "net_pnl": round(net, 1),
+                "bh%": round(_buyhold_pct(df, year), 1),
+                "sig": "" if len(ts) >= MIN_TRADES_SIGNIFICANT else "  (thin)",
+            }
+        )
     return rows
 
 
@@ -63,10 +69,14 @@ def main():
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
     for sym, df in data.items():
-        print(f"\n{'='*70}\n{sym}  (long_only={STRATEGY.long_only}, adx_filter={STRATEGY.adx_filter})\n{'='*70}")
+        print(
+            f"\n{'='*70}\n{sym}  (long_only={STRATEGY.long_only}, adx_filter={STRATEGY.adx_filter})\n{'='*70}"
+        )
         print(f"  {'year':<6}{'n':>5}{'win%':>8}{'net_pnl':>12}{'buy&hold%':>12}")
         for r in breakdown(df, sym):
-            print(f"  {r['year']:<6}{r['n']:>5}{r['win%']:>8}{r['net_pnl']:>12}{r['bh%']:>12}{r['sig']}")
+            print(
+                f"  {r['year']:<6}{r['n']:>5}{r['win%']:>8}{r['net_pnl']:>12}{r['bh%']:>12}{r['sig']}"
+            )
 
 
 if __name__ == "__main__":

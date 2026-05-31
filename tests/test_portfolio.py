@@ -1,15 +1,17 @@
 """
 Tests for analysis/portfolio.py — multi-symbol aggregation.
 """
+
 import numpy as np
-import pandas as pd
 import pytest
 
-from data.synthetic import make_gbm_series, make_realistic_series
+from data.synthetic import make_gbm_series
 from config.settings import StrategyParams
 from backtest.engine import run_backtest
 from analysis.portfolio import (
-    combine_equity, portfolio_metrics, return_correlation, _max_drawdown,
+    combine_equity,
+    portfolio_metrics,
+    return_correlation,
 )
 
 P = StrategyParams(adx_filter=False)
@@ -44,8 +46,14 @@ class TestCombineEquity:
 class TestPortfolioMetrics:
     def test_returns_expected_keys(self, results):
         m = portfolio_metrics(results)
-        for k in ("total_return", "max_drawdown", "sharpe_daily",
-                  "n_trades", "diversification", "final_equity"):
+        for k in (
+            "total_return",
+            "max_drawdown",
+            "sharpe_daily",
+            "n_trades",
+            "diversification",
+            "final_equity",
+        ):
             assert k in m
 
     def test_n_trades_is_sum(self, results):
@@ -56,7 +64,7 @@ class TestPortfolioMetrics:
         """diversification == avg_sleeve_dd - portfolio_dd (in pp), and the
         portfolio drawdown is a valid negative fraction."""
         m = portfolio_metrics(results)
-        div    = float(m["diversification"].replace("%", "").replace("+", ""))
+        div = float(m["diversification"].replace("%", "").replace("+", ""))
         avg_dd = float(m["avg_sleeve_dd"].replace("%", ""))
         port_dd = float(m["max_drawdown"].replace("%", ""))
         # benefit = port_dd - avg_dd (both negative); >0 when portfolio shallower
@@ -64,8 +72,13 @@ class TestPortfolioMetrics:
         assert port_dd <= 0.0
 
     def test_empty_results_error(self):
-        empty = {"X": run_backtest(make_gbm_series(days=40, seed=1), "X",
-                                   params=StrategyParams(adx_filter=True, adx_threshold=100))}
+        empty = {
+            "X": run_backtest(
+                make_gbm_series(days=40, seed=1),
+                "X",
+                params=StrategyParams(adx_filter=True, adx_threshold=100),
+            )
+        }
         assert "error" in portfolio_metrics(empty)
 
 

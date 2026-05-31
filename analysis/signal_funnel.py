@@ -5,6 +5,7 @@ can see WHICH condition is starving the strategy of trades on real data.
 
 Run: python -m analysis.signal_funnel data/cache/BTC_USDT_USDT_1h.csv
 """
+
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -28,18 +29,22 @@ def funnel(df: pd.DataFrame, p=P) -> pd.DataFrame:
 
     # Long-side conditions, evaluated independently and cumulatively.
     conds_long = {
-        "ema_cross_up":   cross_up,
-        "trend_bull":     df["trend_bull"],
-        "rsi_band":       (df["rsi"] >= 40) & (df["rsi"] <= rsi_ob),
-        "vol_ratio>1":    df["vol_ratio"] > 1.0,
-        "adx>thr":        (df["adx"] > p.adx_threshold) if "adx" in df else pd.Series(True, index=df.index),
+        "ema_cross_up": cross_up,
+        "trend_bull": df["trend_bull"],
+        "rsi_band": (df["rsi"] >= 40) & (df["rsi"] <= rsi_ob),
+        "vol_ratio>1": df["vol_ratio"] > 1.0,
+        "adx>thr": (
+            (df["adx"] > p.adx_threshold) if "adx" in df else pd.Series(True, index=df.index)
+        ),
     }
     conds_short = {
         "ema_cross_down": cross_dn,
-        "trend_bear":     ~df["trend_bull"],
-        "rsi_band":       (df["rsi"] >= rsi_os) & (df["rsi"] <= 60),
-        "vol_ratio>1":    df["vol_ratio"] > 1.0,
-        "adx>thr":        (df["adx"] > p.adx_threshold) if "adx" in df else pd.Series(True, index=df.index),
+        "trend_bear": ~df["trend_bull"],
+        "rsi_band": (df["rsi"] >= rsi_os) & (df["rsi"] <= 60),
+        "vol_ratio>1": df["vol_ratio"] > 1.0,
+        "adx>thr": (
+            (df["adx"] > p.adx_threshold) if "adx" in df else pd.Series(True, index=df.index)
+        ),
     }
 
     rows = []
@@ -63,7 +68,9 @@ def main():
         sub = table[table.side == side]
         print(f"── {side} funnel " + "─" * 40)
         for _, r in sub.iterrows():
-            print(f"  {r['condition']:<16} indep={r['indep_pass']:>6}   cumulative={r['cumulative']:>5}")
+            print(
+                f"  {r['condition']:<16} indep={r['indep_pass']:>6}   cumulative={r['cumulative']:>5}"
+            )
         print()
 
 

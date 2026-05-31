@@ -18,6 +18,7 @@ so the improvement (or lack of it) is unambiguous and OOS-checked.
 
 Run: python3 run_iv_overlay_compare.py --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -36,8 +37,7 @@ from analysis.significance import significance_report, annualised_sharpe
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 DVOL_FOR = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}  # SOL has no DVOL
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
 
 
 def load_dvols():
@@ -50,17 +50,23 @@ def load_dvols():
     return out
 
 
-def book_returns(data, dvols, mode, strength, tilt_strength,
-                 fee_bps, slippage_bps, funding_bps):
+def book_returns(data, dvols, mode, strength, tilt_strength, fee_bps, slippage_bps, funding_bps):
     """Equal-capital 3-major book net returns under an overlay mode. Legs with a
     DVOL series get the overlay; legs without (SOL) always run baseline."""
     nets = {}
     for s, df in data.items():
         if mode != "none" and s in dvols:
-            nets[s] = tsmom_net_returns_iv(df, dvols[s], DEPLOY, mode, fee_bps,
-                                           slippage_bps, funding_bps,
-                                           strength=strength,
-                                           tilt_strength=tilt_strength)
+            nets[s] = tsmom_net_returns_iv(
+                df,
+                dvols[s],
+                DEPLOY,
+                mode,
+                fee_bps,
+                slippage_bps,
+                funding_bps,
+                strength=strength,
+                tilt_strength=tilt_strength,
+            )
         else:
             nets[s] = tsmom_net_returns(df, DEPLOY, fee_bps, slippage_bps, funding_bps)
     return pd.DataFrame(nets).dropna(how="any").mean(axis=1)
@@ -104,30 +110,45 @@ def main():
         return 1
     dvols = load_dvols()
 
-    print(f"\nDVOL OVERLAY vs BASELINE TSMOM — book={'+'.join(s.split('_')[0] for s in data)}, "
-          f"derisk strength={args.strength}, tilt strength={args.tilt_strength}\n"
-          f"funding {args.funding_bps} bp/8h, {args.holdout_months}mo holdout\n" + "=" * 100)
-    print(f"  {'mode':<8}{'Sharpe':>7}{'HAC p':>8}{'boot CI':>16}{'full ret':>10}"
-          f"{'maxDD':>8}   {'holdout ret':>12}{'hold Sharpe':>12}")
+    print(
+        f"\nDVOL OVERLAY vs BASELINE TSMOM — book={'+'.join(s.split('_')[0] for s in data)}, "
+        f"derisk strength={args.strength}, tilt strength={args.tilt_strength}\n"
+        f"funding {args.funding_bps} bp/8h, {args.holdout_months}mo holdout\n" + "=" * 100
+    )
+    print(
+        f"  {'mode':<8}{'Sharpe':>7}{'HAC p':>8}{'boot CI':>16}{'full ret':>10}"
+        f"{'maxDD':>8}   {'holdout ret':>12}{'hold Sharpe':>12}"
+    )
     baseline_sh = None
     for mode in ("none", "derisk", "tilt"):
-        book = book_returns(data, dvols, mode, args.strength, args.tilt_strength,
-                            args.fee_bps, args.slippage_bps, args.funding_bps)
-        rep, full_ret, max_dd, h_ret, h_sh = stats(
-            book, mode, args.holdout_months, args.n_boot)
+        book = book_returns(
+            data,
+            dvols,
+            mode,
+            args.strength,
+            args.tilt_strength,
+            args.fee_bps,
+            args.slippage_bps,
+            args.funding_bps,
+        )
+        rep, full_ret, max_dd, h_ret, h_sh = stats(book, mode, args.holdout_months, args.n_boot)
         if mode == "none":
             baseline_sh = rep["sharpe_ann"]
         ci = f"[{rep['boot_ci_low']:+.2f},{rep['boot_ci_high']:+.2f}]"
         tag = "" if mode == "none" else f"  (Δsh {rep['sharpe_ann']-baseline_sh:+.2f})"
-        print(f"  {mode:<8}{rep['sharpe_ann']:>+7.2f}{rep['nw_p']:>8.3f}{ci:>16}"
-              f"{full_ret*100:>+9.1f}%{max_dd*100:>+7.1f}%   {h_ret*100:>+11.1f}%"
-              f"{h_sh:>+12.2f}{tag}")
+        print(
+            f"  {mode:<8}{rep['sharpe_ann']:>+7.2f}{rep['nw_p']:>8.3f}{ci:>16}"
+            f"{full_ret*100:>+9.1f}%{max_dd*100:>+7.1f}%   {h_ret*100:>+11.1f}%"
+            f"{h_sh:>+12.2f}{tag}"
+        )
 
     print("=" * 100)
-    print("Overlay touches BTC & ETH legs only (SOL has no DVOL index). 'derisk' = "
-          "volatility-managed\nexposure (down when implied vol elevated); 'tilt' = "
-          "the empirical fear→bounce long bias.\nJudge by whether Sharpe/HAC-p/"
-          "holdout improve vs the 'none' baseline — net of costs, OOS.")
+    print(
+        "Overlay touches BTC & ETH legs only (SOL has no DVOL index). 'derisk' = "
+        "volatility-managed\nexposure (down when implied vol elevated); 'tilt' = "
+        "the empirical fear→bounce long bias.\nJudge by whether Sharpe/HAC-p/"
+        "holdout improve vs the 'none' baseline — net of costs, OOS."
+    )
     return 0
 
 

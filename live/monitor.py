@@ -18,6 +18,7 @@ Usage:
     python -m live.monitor --interval 60          # poll every 60s
     python -m live.monitor --interval 60 --no-broker   # heartbeat-only (no auth)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -76,15 +77,17 @@ class HealthMonitor:
     def check_loop_running(self, now_epoch: float | None = None) -> HealthCheck:
         hb = read_heartbeat()
         if hb is None:
-            return HealthCheck("loop_running", False,
-                               "no heartbeat file — loop never started or never beat")
+            return HealthCheck(
+                "loop_running", False, "no heartbeat file — loop never started or never beat"
+            )
         age = heartbeat_age_seconds(hb, now_epoch=now_epoch)
         if age is None:
             return HealthCheck("loop_running", False, "heartbeat present but has no timestamp")
         ts = hb.get("ts", "?")
         if age > self.max_heartbeat_age:
             return HealthCheck(
-                "loop_running", False,
+                "loop_running",
+                False,
                 f"heartbeat is {age:.0f}s old (last beat {ts}, limit {self.max_heartbeat_age:.0f}s) "
                 f"— loop appears stalled or dead",
             )
@@ -92,8 +95,7 @@ class HealthMonitor:
 
     def check_positions_match(self) -> HealthCheck:
         if self.broker is None:
-            return HealthCheck("positions_match", True,
-                               "skipped (no broker — heartbeat-only mode)")
+            return HealthCheck("positions_match", True, "skipped (no broker — heartbeat-only mode)")
 
         local = load_state()  # symbol → Position
         symbols = set(self.symbols) | set(local.keys())
@@ -115,15 +117,18 @@ class HealthMonitor:
             if live is not None and stored is None:
                 mismatches.append(
                     f"{sym}: exchange holds {_exchange_side(live)} {_exchange_size(live)}, "
-                    f"local flat (orphan)")
+                    f"local flat (orphan)"
+                )
                 continue
             # both open
             if _exchange_side(live) != stored.side:
                 mismatches.append(
-                    f"{sym}: side differs (local {stored.side}, exchange {_exchange_side(live)})")
+                    f"{sym}: side differs (local {stored.side}, exchange {_exchange_side(live)})"
+                )
             elif _size_mismatch(_exchange_size(live), stored.size):
                 mismatches.append(
-                    f"{sym}: size differs (local {stored.size}, exchange {_exchange_size(live)})")
+                    f"{sym}: size differs (local {stored.size}, exchange {_exchange_size(live)})"
+                )
 
         if mismatches:
             return HealthCheck("positions_match", False, "; ".join(mismatches))
@@ -146,7 +151,7 @@ class HealthMonitor:
             self.alert_log.parent.mkdir(parents=True, exist_ok=True)
             with self.alert_log.open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
-        except Exception as e:   # pragma: no cover - defensive
+        except Exception as e:  # pragma: no cover - defensive
             log.error(f"failed to write alert log: {e}")
         if self.notify:
             self.notify(message, level=level)
@@ -165,9 +170,11 @@ class HealthMonitor:
 
     def run(self, interval: float = None, now_fn=None) -> None:
         interval = interval if interval is not None else float(POLL_INTERVAL_SEC)
-        log.info(f"HealthMonitor started | interval={interval:.0f}s | "
-                 f"max_heartbeat_age={self.max_heartbeat_age:.0f}s | "
-                 f"broker={'on' if self.broker else 'off'}")
+        log.info(
+            f"HealthMonitor started | interval={interval:.0f}s | "
+            f"max_heartbeat_age={self.max_heartbeat_age:.0f}s | "
+            f"broker={'on' if self.broker else 'off'}"
+        )
         try:
             while True:
                 now_epoch = now_fn() if now_fn else None
@@ -179,20 +186,30 @@ class HealthMonitor:
 
 def _build_broker(testnet: bool):
     from execution.broker import Broker
+
     return Broker(testnet=testnet)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Live trading loop health monitor")
-    ap.add_argument("--interval", type=float, default=None,
-                    help="seconds between checks (default: POLL_INTERVAL_SEC)")
+    ap.add_argument(
+        "--interval",
+        type=float,
+        default=None,
+        help="seconds between checks (default: POLL_INTERVAL_SEC)",
+    )
     ap.add_argument("--once", action="store_true", help="run a single check and exit")
-    ap.add_argument("--max-age", type=float, default=None,
-                    help="max heartbeat age in seconds before alerting")
-    ap.add_argument("--no-broker", action="store_true",
-                    help="skip exchange position checks (heartbeat-only, no auth)")
-    ap.add_argument("--mainnet", action="store_true",
-                    help="use mainnet broker (default follows TESTNET env)")
+    ap.add_argument(
+        "--max-age", type=float, default=None, help="max heartbeat age in seconds before alerting"
+    )
+    ap.add_argument(
+        "--no-broker",
+        action="store_true",
+        help="skip exchange position checks (heartbeat-only, no auth)",
+    )
+    ap.add_argument(
+        "--mainnet", action="store_true", help="use mainnet broker (default follows TESTNET env)"
+    )
     args = ap.parse_args(argv)
 
     broker = None
@@ -212,4 +229,5 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(main())

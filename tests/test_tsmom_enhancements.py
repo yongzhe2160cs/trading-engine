@@ -9,6 +9,7 @@ series. The *statistical* go/no-go (HAC p, bootstrap CI, OOS, folds) is the job 
 the real-data evaluation harness (run_tsmom_enhance_compare.py); here we only lock
 the mechanics so that harness is measuring what we think it is.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -30,13 +31,15 @@ def _series_df(close: np.ndarray) -> pd.DataFrame:
 
 # ── baseline equivalence (identity settings reproduce the original signal) ─────
 
+
 def test_defaults_are_baseline_equivalent():
     rng = np.random.default_rng(0)
     close = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, 2000)))
     df = _series_df(close)
     p_default = TsmomParams(lookback=168, vol_window=168)
-    p_explicit = TsmomParams(lookback=168, vol_window=168, skip=0,
-                             decay_halflife=None, vol_scales=None)
+    p_explicit = TsmomParams(
+        lookback=168, vol_window=168, skip=0, decay_halflife=None, vol_scales=None
+    )
     a = tsmom_signals(df, p_default)
     b = tsmom_signals(df, p_explicit)
     for col in ("direction", "vol", "weight", "position"):
@@ -60,6 +63,7 @@ def test_multiscale_single_scale_equals_realised_vol():
 
 
 # ── skip-period momentum ───────────────────────────────────────────────────────
+
 
 def test_skip_uses_window_ended_skip_bars_back():
     # Rising for a long time, then a sharp recent dip. The endpoint (skip=0) signal
@@ -86,8 +90,9 @@ def test_skip_warmup_covers_lookback_plus_skip():
 
 def test_skip_leak_free_no_final_bar_jump():
     close = _series_df(np.linspace(100, 300, 800))
-    m = backtest_tsmom(close, TsmomParams(lookback=100, vol_window=50, skip=24),
-                       fee_bps=0.0, slippage_bps=0.0)
+    m = backtest_tsmom(
+        close, TsmomParams(lookback=100, vol_window=50, skip=24), fee_bps=0.0, slippage_bps=0.0
+    )
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
 
@@ -100,6 +105,7 @@ def test_skip_direction_still_ternary():
 
 
 # ── exponential decay weighting ─────────────────────────────────────────────────
+
 
 def test_decay_large_halflife_matches_endpoint_sign():
     # As halflife → ∞ the decay weights flatten to uniform → sign equals the plain
@@ -124,8 +130,8 @@ def test_decay_weights_recent_more_than_endpoint():
     lb = 600
     endpoint = _trailing_momentum(close, lb, 0, decay_halflife=None).iloc[-1]
     decayed = _trailing_momentum(close, lb, 0, decay_halflife=48).iloc[-1]
-    assert endpoint < 0          # net over the whole window is down
-    assert decayed > 0           # recent-weighted view is up
+    assert endpoint < 0  # net over the whole window is down
+    assert decayed > 0  # recent-weighted view is up
     assert decayed > endpoint
 
 
@@ -140,8 +146,12 @@ def test_decay_weights_normalised_to_mean():
 
 def test_decay_leak_free_no_final_bar_jump():
     close = _series_df(np.linspace(100, 300, 800))
-    m = backtest_tsmom(close, TsmomParams(lookback=200, vol_window=50, decay_halflife=48),
-                       fee_bps=0.0, slippage_bps=0.0)
+    m = backtest_tsmom(
+        close,
+        TsmomParams(lookback=200, vol_window=50, decay_halflife=48),
+        fee_bps=0.0,
+        slippage_bps=0.0,
+    )
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
 
@@ -154,6 +164,7 @@ def test_decay_warmup_flat():
 
 
 # ── multi-scale vol targeting ───────────────────────────────────────────────────
+
 
 def test_multiscale_vol_positive_and_annualised():
     rng = np.random.default_rng(5)
@@ -199,11 +210,18 @@ def test_multiscale_leverage_cap_respected():
 
 # ── composability ────────────────────────────────────────────────────────────
 
+
 def test_all_knobs_compose_bounded_and_capped():
     rng = np.random.default_rng(8)
     close = _series_df(100 * np.exp(np.cumsum(rng.normal(0, 0.01, 3000))))
-    p = TsmomParams(lookbacks=(168, 336, 720), vol_window=336, skip=24,
-                    decay_halflife=120, vol_scales=(1, 4, 24), max_leverage=2.0)
+    p = TsmomParams(
+        lookbacks=(168, 336, 720),
+        vol_window=336,
+        skip=24,
+        decay_halflife=120,
+        vol_scales=(1, 4, 24),
+        max_leverage=2.0,
+    )
     sig = tsmom_signals(close, p)
     assert sig["direction"].abs().max() <= 1.0 + 1e-9
     assert sig["position"].abs().max() <= p.max_leverage + 1e-9

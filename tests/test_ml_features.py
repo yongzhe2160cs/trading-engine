@@ -8,12 +8,17 @@ bar-for-bar, with features computed on a series truncated at some T<n. If any
 feature peeked at a future bar, truncating away that future would change the
 value at an earlier bar and the test would fail.
 """
+
 import numpy as np
 import pandas as pd
-import pytest
 
-from strategy.ml_features import (build_features, FEATURE_COLUMNS, CATEGORICAL,
-                                   TSMOM_LOOKBACKS, stack_panel)
+from strategy.ml_features import (
+    build_features,
+    FEATURE_COLUMNS,
+    CATEGORICAL,
+    TSMOM_LOOKBACKS,
+    stack_panel,
+)
 
 
 def _synth_ohlcv(n=4000, seed=0):
@@ -24,14 +29,16 @@ def _synth_ohlcv(n=4000, seed=0):
     high = close * (1 + np.abs(rng.normal(0, 0.002, n)))
     low = close * (1 - np.abs(rng.normal(0, 0.002, n)))
     vol = rng.lognormal(5, 0.5, n)
-    return pd.DataFrame({"open": close, "high": high, "low": low,
-                         "close": close, "volume": vol}, index=idx)
+    return pd.DataFrame(
+        {"open": close, "high": high, "low": low, "close": close, "volume": vol}, index=idx
+    )
 
 
 def _synth_alt(index, seed=1):
     rng = np.random.default_rng(seed)
-    dvol = pd.Series(50 + np.cumsum(rng.normal(0, 0.5, len(index))),
-                     index=index, name="dvol_close").clip(lower=10)
+    dvol = pd.Series(
+        50 + np.cumsum(rng.normal(0, 0.5, len(index))), index=index, name="dvol_close"
+    ).clip(lower=10)
     # Funding on an 8h grid (sparser than the bars), own timestamps.
     fidx = index[::8]
     funding = pd.Series(rng.normal(0, 1e-4, len(fidx)), index=fidx)
@@ -61,8 +68,7 @@ def test_label_matches_next_bar_return():
     feats = build_features(df)
     close = df["close"]
     expected = (close.shift(-1) / close - 1.0).iloc[:-1]
-    np.testing.assert_allclose(feats["fwd_ret"].to_numpy(),
-                               expected.to_numpy(), rtol=1e-9)
+    np.testing.assert_allclose(feats["fwd_ret"].to_numpy(), expected.to_numpy(), rtol=1e-9)
     # y_sign is the sign of that return.
     assert (np.sign(feats["fwd_ret"]) == feats["y_sign"]).all()
 
@@ -75,8 +81,9 @@ def test_truncation_invariance_no_lookahead():
     full = build_features(df, dvol, funding)
 
     T = 3000
-    trunc = build_features(df.iloc[:T], dvol[dvol.index <= df.index[T - 1]],
-                           funding[funding.index <= df.index[T - 1]])
+    trunc = build_features(
+        df.iloc[:T], dvol[dvol.index <= df.index[T - 1]], funding[funding.index <= df.index[T - 1]]
+    )
     # Compare on the overlapping region, excluding the truncated frame's last
     # (newly-unlabelled) bar.
     common = trunc.index[:-1]
@@ -102,8 +109,9 @@ def test_vol_ratio_uses_trailing_mean():
     feats = build_features(df)
     # vol_ratio[t] = volume[t] / mean(volume[t-19..t]); reconstruct and compare.
     expected = (df["volume"] / df["volume"].rolling(20).mean()).iloc[:-1]
-    np.testing.assert_allclose(feats["vol_ratio"].dropna().to_numpy(),
-                               expected.dropna().to_numpy(), rtol=1e-9)
+    np.testing.assert_allclose(
+        feats["vol_ratio"].dropna().to_numpy(), expected.dropna().to_numpy(), rtol=1e-9
+    )
 
 
 def test_calendar_features_in_range():

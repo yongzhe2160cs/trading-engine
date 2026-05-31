@@ -6,14 +6,15 @@ are exercised on synthetic series with known answers — no real-data dependency
 A small synthetic two-asset book covers build_book / analyse_event / run end to
 end, including the out-of-range (pre-cache) event path.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
 
 import stress_test as S
 
-
 # ── fixtures ────────────────────────────────────────────────────────────────────
+
 
 def _series(values, start="2022-05-01", freq="1h"):
     idx = pd.date_range(start, periods=len(values), freq=freq, tz="UTC")
@@ -30,12 +31,20 @@ def _synth_assets(n_bars=4500, start="2022-01-01", seed=0):
         drift = 0.0001 if i == 0 else 0.00005
         close = 100.0 * np.exp(np.cumsum(rng.normal(drift, 0.012, n_bars)))
         out[sym] = pd.DataFrame(
-            {"open": close, "high": close * 1.001, "low": close * 0.999,
-             "close": close, "volume": 1.0}, index=idx)
+            {
+                "open": close,
+                "high": close * 1.001,
+                "low": close * 0.999,
+                "close": close,
+                "volume": 1.0,
+            },
+            index=idx,
+        )
     return out
 
 
 # ── window_slice ─────────────────────────────────────────────────────────────────
+
 
 def test_window_slice_bounds():
     s = _series(range(24 * 30), start="2022-05-01")  # 30 days hourly
@@ -48,6 +57,7 @@ def test_window_slice_bounds():
 
 
 # ── cum_return / max_drawdown ────────────────────────────────────────────────────
+
 
 def test_cum_return_compounds():
     assert S.cum_return(_series([0.1, 0.1, 0.1])) == pytest.approx(0.331, rel=1e-9)
@@ -62,6 +72,7 @@ def test_max_drawdown_known():
 
 
 # ── recovery_days ────────────────────────────────────────────────────────────────
+
 
 def test_recovery_zero_when_no_drawdown():
     assert S.recovery_days(_series([0.01, 0.01, 0.01])) == 0.0
@@ -83,6 +94,7 @@ def test_recovery_days_counts_from_trough_to_peak():
 
 
 # ── short_timing ─────────────────────────────────────────────────────────────────
+
 
 def test_short_timing_flags_pre_anchor_short():
     anchor = pd.Timestamp("2022-05-06", tz="UTC")  # bar 5*24=120
@@ -122,15 +134,17 @@ def test_short_timing_empty():
 
 # ── to_daily ─────────────────────────────────────────────────────────────────────
 
+
 def test_to_daily_compounds_intraday():
     # 24 bars of +1% in one day → (1.01)^24 - 1 for that calendar day.
     r = _series([0.01] * 24, start="2022-05-01")
     d = S.to_daily(r)
     assert len(d) == 1
-    assert d.iloc[0] == pytest.approx(1.01 ** 24 - 1, rel=1e-9)
+    assert d.iloc[0] == pytest.approx(1.01**24 - 1, rel=1e-9)
 
 
 # ── tail_beta ────────────────────────────────────────────────────────────────────
+
 
 def test_tail_beta_positive_relationship():
     # strat = 0.5 * btc on the tail → beta ~0.5, corr ~+1.
@@ -174,6 +188,7 @@ def test_tail_beta_uses_worst_btc_days_only():
 
 
 # ── build_book / analyse_event / run (synthetic real-data path) ──────────────────
+
 
 def test_build_book_aligns_series():
     data = _synth_assets()

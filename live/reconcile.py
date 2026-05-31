@@ -20,6 +20,7 @@ the operator knows trailing is disabled until a stop is re-established.
 
 Used on startup by ``LiveTrader`` and on demand by ``live/monitor.py``.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -38,7 +39,7 @@ _SIZE_RTOL = 1e-3
 @dataclass
 class ReconcileAction:
     symbol: str
-    action: str   # "ok" | "clear_stale" | "adopt_orphan" | "update_mismatch"
+    action: str  # "ok" | "clear_stale" | "adopt_orphan" | "update_mismatch"
     detail: str = ""
 
 
@@ -102,24 +103,24 @@ def position_from_exchange(symbol: str, live: dict) -> Position:
     position is adopted with sl_dist=0 (trailing-stop logic is a no-op until a
     real stop is set).
     """
-    side  = _exchange_side(live)
-    size  = _exchange_size(live)
+    side = _exchange_side(live)
+    size = _exchange_size(live)
     entry = _exchange_price(live, "entryPrice", "avgPrice", "entryPrice") or 0.0
-    sl    = _exchange_price(live, "stopLossPrice", "stopLoss")
-    tp    = _exchange_price(live, "takeProfitPrice", "takeProfit")
+    sl = _exchange_price(live, "stopLossPrice", "stopLoss")
+    tp = _exchange_price(live, "takeProfitPrice", "takeProfit")
 
     sl_dist = abs(entry - sl) if (sl and entry) else 0.0
     return Position(
-        symbol       = symbol,
-        side         = side,
-        entry        = entry,
-        sl           = sl if sl is not None else 0.0,
-        tp           = tp if tp is not None else 0.0,
-        size         = size,
-        entry_time   = None,            # unknown — exchange does not expose our entry time
-        sl_dist      = sl_dist,
-        best_price   = entry,
-        be_triggered = False,
+        symbol=symbol,
+        side=side,
+        entry=entry,
+        sl=sl if sl is not None else 0.0,
+        tp=tp if tp is not None else 0.0,
+        size=size,
+        entry_time=None,  # unknown — exchange does not expose our entry time
+        sl_dist=sl_dist,
+        best_price=entry,
+        be_triggered=False,
     )
 
 
@@ -142,7 +143,7 @@ def reconcile(
     report = ReconcileReport()
 
     for sym in list(symbols):
-        live   = broker.get_position(sym)
+        live = broker.get_position(sym)
         stored = risk.open_positions.get(sym)
 
         # ── both flat ──────────────────────────────────────────────
@@ -152,8 +153,10 @@ def reconcile(
         # ── exchange flat, local thinks it holds → stale ───────────
         if live is None and stored is not None:
             risk.close_position(sym)
-            msg = (f"{sym}: local state had {stored.side} {stored.size} but exchange "
-                   f"is flat — cleared stale position")
+            msg = (
+                f"{sym}: local state had {stored.side} {stored.size} but exchange "
+                f"is flat — cleared stale position"
+            )
             log.warning(f"[yellow]{msg}[/yellow]")
             report.actions.append(ReconcileAction(sym, "clear_stale", msg))
             continue
@@ -162,14 +165,21 @@ def reconcile(
         if live is not None and stored is None:
             pos = position_from_exchange(sym, live)
             risk.register_position(pos)
-            no_stop = " (NO stop-loss reported — trailing disabled until set)" if pos.sl_dist == 0 else ""
-            msg = (f"{sym}: orphan position on exchange ({pos.side} {pos.size} @ "
-                   f"{pos.entry:.4f}) — adopted into local state{no_stop}")
+            no_stop = (
+                " (NO stop-loss reported — trailing disabled until set)" if pos.sl_dist == 0 else ""
+            )
+            msg = (
+                f"{sym}: orphan position on exchange ({pos.side} {pos.size} @ "
+                f"{pos.entry:.4f}) — adopted into local state{no_stop}"
+            )
             log.warning(f"[red]{msg}[/red]")
             report.actions.append(ReconcileAction(sym, "adopt_orphan", msg))
             if notify:
-                notify(f"⚠️ Adopted orphan position: {sym} {pos.side} {pos.size} @ "
-                       f"{pos.entry:.4f}{no_stop}", level="warning")
+                notify(
+                    f"⚠️ Adopted orphan position: {sym} {pos.side} {pos.size} @ "
+                    f"{pos.entry:.4f}{no_stop}",
+                    level="warning",
+                )
             continue
 
         # ── both open → check for side / size mismatch ─────────────
@@ -180,13 +190,18 @@ def reconcile(
             # Direction flipped underneath us — replace wholesale from exchange.
             pos = position_from_exchange(sym, live)
             risk.register_position(pos)
-            msg = (f"{sym}: side mismatch (local {stored.side}, exchange {live_side}) "
-                   f"— replaced local from exchange")
+            msg = (
+                f"{sym}: side mismatch (local {stored.side}, exchange {live_side}) "
+                f"— replaced local from exchange"
+            )
             log.warning(f"[red]{msg}[/red]")
             report.actions.append(ReconcileAction(sym, "update_mismatch", msg))
             if notify:
-                notify(f"⚠️ Position side mismatch {sym}: local {stored.side} vs "
-                       f"exchange {live_side} — trusting exchange", level="warning")
+                notify(
+                    f"⚠️ Position side mismatch {sym}: local {stored.side} vs "
+                    f"exchange {live_side} — trusting exchange",
+                    level="warning",
+                )
             continue
 
         if _size_mismatch(live_size, stored.size):
@@ -195,8 +210,10 @@ def reconcile(
             new_entry = _exchange_price(live, "entryPrice", "avgPrice")
             if new_entry:
                 stored.entry = new_entry
-            msg = (f"{sym}: size mismatch (local {old_size}, exchange {live_size}) "
-                   f"— updated local size to match exchange")
+            msg = (
+                f"{sym}: size mismatch (local {old_size}, exchange {live_size}) "
+                f"— updated local size to match exchange"
+            )
             log.warning(f"[yellow]{msg}[/yellow]")
             report.actions.append(ReconcileAction(sym, "update_mismatch", msg))
             continue
