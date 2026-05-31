@@ -416,15 +416,21 @@ class TsmomDaemon:
         a missed window (after downtime) fires as soon as the loop wakes. A
         rebalance that raises is logged and retried after a short backoff rather
         than killing the daemon.
+
+        The heartbeat is refreshed on *every* poll chunk (not just once per
+        window). Between daily rebalances the daemon can sleep for many hours; a
+        single stale-on-entry beat would be indistinguishable from a dead or hung
+        process to an external monitor, so beating each chunk keeps the liveness
+        signal continuous and lets a monitor flag a genuinely stuck daemon.
         """
         self._running = True
         log.info("[bold]TsmomDaemon started[/bold]")
         while self._running:
             wait = self.seconds_until_next(self._now())
             if wait > 0:
-                self._heartbeat(sleeping=True, wait_seconds=round(wait))
                 slept = 0.0
                 while slept < wait and self._running:
+                    self._heartbeat(sleeping=True, wait_seconds=round(wait - slept))
                     chunk = min(float(self.poll_seconds), wait - slept)
                     self._sleep(chunk)
                     slept += chunk

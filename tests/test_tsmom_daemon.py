@@ -373,5 +373,45 @@ def test_dynamic_risk_rebalance_records_risk_scale(tmp_path):
     assert hb["risk_scale"] == pytest.approx(scale, rel=1e-3)
 
 
+# ── continuous liveness while sleeping between daily rebalances ──────────────
+
+
+def test_daemon_beats_every_poll_chunk_while_sleeping(tmp_path):
+    # The daemon can sleep for hours between rebalances; it must refresh the
+    # heartbeat on every poll chunk so a monitor can tell a sleeping daemon
+    # (fresh beat) from a dead/hung one (stale beat) — not beat once and go dark.
+    broker = FakeBroker()
+    now = datetime(2026, 5, 30, 8, 0, tzinfo=timezone.utc)
+    daemon = _daemon(
+        tmp_path,
+        broker,
+        data_provider=_exploding_provider,  # must not fire a rebalance
+        rebalance_hour_utc=12,  # ~4h ahead → a long wait
+        now_fn=lambda: now,
+        poll_seconds=30,
+    )
+
+    beats: list[dict] = []
+    real_heartbeat = daemon._heartbeat
+
+    def spy(**extra):
+        beats.append(extra)
+        if len(beats) >= 3:
+            daemon.request_stop()
+        return real_heartbeat(**extra)
+
+    daemon._heartbeat = spy
+    daemon._sleep = lambda _s: None  # fast-forward the chunked sleep
+    daemon.run()
+
+    assert len(beats) >= 3, "expected a heartbeat on each poll chunk during the wait"
+    assert all(b.get("sleeping") for b in beats)
+    # wait_seconds counts down across chunks → a continuous, advancing signal.
+    waits = [b["wait_seconds"] for b in beats]
+    assert waits == sorted(waits, reverse=True)
+    assert waits[0] > waits[-1]
+    assert daemon.book.last_rebalance is None  # never rebalanced (slept only)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
