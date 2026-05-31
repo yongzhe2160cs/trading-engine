@@ -33,7 +33,7 @@ bot. Three principles shape every module:
 ┌─────────────────────────────────────────────────────────────────────┐
 │  INTERFACES        app.py (FastAPI) · static/ · run_*.py scripts      │
 ├─────────────────────────────────────────────────────────────────────┤
-│  LIVE + RISK       live/trader.py · live/state.py · live/monitor.py   │
+│  LIVE + RISK       live/trader.py · live/tsmom_daemon.py · state      │
 │                    risk/manager.py · execution/broker.py              │
 ├─────────────────────────────────────────────────────────────────────┤
 │  EVALUATION        backtest/engine.py · backtest/optimizer.py         │
@@ -124,6 +124,19 @@ variant. New strategy work goes in the top-level stack.
 - `state.py` — JSON position-state persistence (save on every change, restore on
   startup, clear on clean exit). Survives restarts.
 - `monitor.py` — operational health/heartbeat monitoring.
+- `tsmom_trader.py` — `TsmomTrader`, the one-shot TSMOM rebalance command: diffs
+  the live contracts against the vol-targeted TSMOM target and (optionally) fires
+  the market orders to close the gap.
+- `tsmom_daemon.py` — `TsmomDaemon`, the unattended daily-rebalance loop around
+  `TsmomTrader`. Owns a `RiskManager` and the persisted `TsmomBook`, reconciles
+  the book against the exchange on startup, gates every rebalance behind the
+  circuit breakers and a kill-switch file, and flattens + halts when a breaker
+  trips. Beats a liveness heartbeat on every poll chunk (even while sleeping
+  between daily windows) so a monitor can tell a healthy idle daemon from a hung
+  one. Clock, sleep, broker, data source, and notifier are all injectable.
+- `tsmom_state.py` — `TsmomBook` persistence (positions + the RiskManager's
+  drawdown/daily references and halt flag), so a restart can't silently re-arm a
+  tripped breaker.
 
 **analysis/** — the validation and reporting library (significance, gates,
 Monte Carlo, portfolio, sensitivity, HTML report, signal funnel, regime
