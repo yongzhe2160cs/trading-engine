@@ -65,3 +65,21 @@ TSMOM book (sign × inverse-total-vol, daily, symmetric long/short, equal-weight
 3-asset) is robust and already captures the one real edge — the shared
 trend/market factor. Every "improvement" either forfeits positive EV from a
 weak-but-positive regime, sneaks in leverage, removes a hedge, or harvests noise.
+
+## Execution refinement (R14)
+
+| # | Hypothesis | Result | Key number |
+|---|---|---|---|
+| R14 | No-trade band (cut turnover cost) | **no robust gain** | turnover already tiny (0.0028/bar); best band insignificant (Δt +1.19), non-monotone |
+
+## Options-derived signal (R15)
+
+| # | Hypothesis | Result | Key number |
+|---|---|---|---|
+| R15 | Variance risk premium (IV−RV) | **REFUTED** | VRP→ret p=0.64; tilt full-sample HAC t=1.52 (p=0.13) despite OOS +2.38 — fails p<0.05 gate |
+
+**Session total: 15 studies, 0 integrations.** The deployed TSMOM book (binary
+sign × inverse-total-vol, daily rebalance, symmetric long/short, equal-weight
+BTC/ETH/SOL) is confirmed robust and already captures the one real edge — the
+shared crypto trend/market factor. The only signal worth a future re-look is VRP
+(R15), pending a longer options-data history.
