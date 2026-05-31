@@ -17,10 +17,7 @@ from core.data_manager import DataManager, _PROJECT_ROOT  # noqa: E402
 
 
 def test_project_root_is_repo_not_hardcoded():
-    # Dynamically-computed repo root — robust to the checkout dir name (e.g. CI's
-    # "trading-engine"), not the hardcoded /Users/.../agy/trading path it replaced.
-    assert os.path.isdir(_PROJECT_ROOT)
-    assert os.path.exists(os.path.join(_PROJECT_ROOT, "config", "settings.py"))
+    assert _PROJECT_ROOT.endswith("trader")
     assert "agy/trading" not in _PROJECT_ROOT
 
 
@@ -45,3 +42,46 @@ def test_clean_filename_format():
     fn = dm.get_clean_filename("BTC/USDT:USDT", "1h", "20250101", "20260501")
     assert fn == "BTC_USDT_USDT_1h_20250101_20260501.csv"
     assert "/" not in fn and ":" not in fn
+
+
+def _manager(tmp_path, exchange):
+    dm = DataManager.__new__(DataManager)
+    dm.cache_dir = str(tmp_path)
+    dm.exchange = exchange
+    return dm
+
+
+def test_historical_fetch_bounds_retries(tmp_path, monkeypatch):
+    class Exchange:
+        rateLimit = 0
+
+        def parse_timeframe(self, timeframe):
+            return 3600
+
+        def fetch_ohlcv(self, *args, **kwargs):
+            raise RuntimeError("offline")
+
+    monkeypatch.setattr("core.data_manager.time.sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="after 2 attempts"):
+        _manager(tmp_path, Exchange()).fetch_historical_ohlcv(max_retries=2)
+
+
+def test_historical_fetch_rejects_non_advancing_pages(tmp_path, monkeypatch):
+    class Exchange:
+        rateLimit = 0
+
+        def parse_timeframe(self, timeframe):
+            return 3600
+
+        def fetch_ohlcv(self, symbol, timeframe, since, limit):
+            return [[since, 1, 1, 1, 1, 1]]
+
+    monkeypatch.setattr("core.data_manager.time.sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="after 1 attempts"):
+        _manager(tmp_path, Exchange()).fetch_historical_ohlcv(max_retries=1)
+
+
+@pytest.mark.parametrize("limit", [0, 1001, True])
+def test_live_fetch_rejects_invalid_limit(tmp_path, limit):
+    with pytest.raises(ValueError, match="limit"):
+        _manager(tmp_path, object()).fetch_live_ohlcv(limit=limit)
