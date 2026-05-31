@@ -2687,3 +2687,138 @@ Sharpe (assuming zero carry). Repeat per asset (SOL/ETH/BTC) and for the book.
 - Signal smoothing and momentum lag (practitioner): <https://blog.thinknewfound.com/2016/11/risk-managed-momentum/>
 - Carry / Koijen, Moskowitz, Pedersen & Vrugt (2018, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X18300807>
 - Funding rate and perpetual futures basis (Deribit/BlockScholes): <https://insights.deribit.com/market-research/funding-rates-explained/>
+
+---
+
+## Study NN — Fundamental Law of Active Management validation
+
+### Why (research grounding)
+Grinold (1989) formalised the relationship between signal quality and strategy
+performance in the **Fundamental Law of Active Management (FLAM)**:
+`IR ≈ IC × √(BR)` where:
+- `IC` = information coefficient (signal's predictive correlation with forward
+  returns — measured in Study DD);
+- `BR` = breadth (approximate number of independent bets per year);
+- `IR` = information ratio ≈ Sharpe ratio (for zero benchmark).
+
+For the TSMOM book: `BR ≈ 3 assets × 365 daily rebalances = 1,095 bets/year`
+(an upper bound; actual independence is lower due to cross-asset correlation).
+If Study DD finds `IC = 0.04` at the 24h horizon, the FLAM predicts
+`IR ≈ 0.04 × √1095 ≈ 1.32` — remarkably close to the deployed Sharpe of 1.35.
+This match (or mismatch) is informative:
+
+- **Match:** confirms the strategy is theoretically near-optimal; the Sharpe
+  should be sustainable as long as IC is maintained.
+- **Realized > theoretical:** the strategy captures additional non-momentum
+  alpha (possibly carry from Study MM, or regime-conditional alpha from
+  Study GG) not captured by the simple FLAM.
+- **Realized < theoretical:** transaction costs, cross-asset correlation
+  (reducing effective breadth), or non-stationarity are eroding below the
+  theoretical ceiling — these are the primary places to improve.
+
+Clarke, de Silva & Thorley (2002) extend the FLAM to account for correlations
+(`IR = IC × √(BR/(1 + (N−1)ρ))` where ρ is the average pairwise signal
+correlation across assets), which will be important for the BTC/ETH/SOL book.
+
+### Hypothesis
+The realized Sharpe ≈ FLAM-predicted Sharpe after adjusting for cross-asset
+signal correlation (ρ_signal ≈ 0.6 between ETH/SOL signals). The adjusted breadth
+`BR_eff = BR / (1 + 2 × 0.6) ≈ 500`, giving a predicted Sharpe closer to
+`0.04 × √500 ≈ 0.89` — still positive but below the realized 1.35, suggesting
+the carry and other components account for the residual 0.46 Sharpe. **Prior:**
+the reconciliation will not be perfect (the FLAM is an approximation for IID
+binary signals, not continuous returns with fat tails), but the order-of-magnitude
+match would be a useful sanity check.
+
+### Mechanism
+Using IC values from Study DD and the realized Sharpe from the full backtest:
+1. Compute the basic FLAM prediction: `IR_basic = IC × √BR`.
+2. Compute the correlation-adjusted prediction: `IR_adj = IC × √(BR / (1 + (N-1) × ρ_signal))`.
+3. Decompose the residual (realized − predicted) into: (a) carry component from
+   Study MM, (b) IC variation across vol regimes from Study GG, (c) unexplained.
+4. Report the full attribution table.
+
+This study depends on Study DD being completed first; it should be scheduled
+after DD's IC estimates are available. Mark it as **dependent on Study DD**.
+
+### Files (research only)
+- `analysis/research/research_flam_validation.py` — depends on Study DD output;
+  FLAM calculation, correlation adjustment, residual decomposition; writeup
+  `analysis/research_flam_validation.md`.
+
+### Falsification / acceptance bar
+- **Dependency:** this study requires Study DD's IC estimates. If Study DD is
+  not yet run, mark as blocked.
+- **Residual < 0.50 Sharpe:** the unexplained residual (after carry and
+  regime-conditional components) must be < 0.50 Sharpe units. If larger, the
+  FLAM framework is missing a component — investigate.
+- **No new model fitting:** the FLAM calculation uses only IC (from Study DD),
+  the realized Sharpe (from the backtest), and pairwise signal correlations
+  (from the existing data); no new parameters should be estimated.
+
+---
+
+## Study OO — Rebalance cadence optimisation (daily vs. 2-day vs. weekly)
+
+### Why (research grounding)
+The live daemon rebalances daily (once per UTC day) — a design choice, not an
+optimised parameter. Reducing rebalance frequency directly reduces transaction
+cost: at a round-trip of ~10.5 bps and 365 rebalances per year, the total cost
+burden is ~38 bps/year per position. Halving the frequency saves ~19 bps/year.
+The question is whether the signal IC decays enough in 48h–168h to make the
+gross Sharpe loss worse than the cost saving.
+
+Study DD's IC decay profile provides the empirical input: if IC at 48h is 80%
+of IC at 24h, a 2-day cadence loses 20% of IC but saves 50% of transaction cost
+— likely a net win. If IC halves by 48h, the cadence reduction is harmful.
+
+This study does not require Study DD to be completed first (it can run
+simultaneously and simply notes the IC interpretation once available), but the
+IC decay profile is the key prior for interpreting the result.
+
+Hurst, Ooi & Pedersen (2017) document that trend following returns are robust
+across rebalance frequencies from daily to monthly for long-lookback signals;
+for short-lookback signals (720h = 30 days), daily rebalancing may be more
+important.
+
+### Hypothesis
+A 2-day (48h) cadence achieves ≥95% of the gross Sharpe of daily rebalancing
+while cutting transaction costs by ≥40%, yielding a higher net Sharpe. A weekly
+cadence (7 days) cuts costs further but reduces gross Sharpe enough to make
+the net effect ambiguous. **Prior:** at a 720h lookback, the signal should be
+stable enough for 48h cadence; 7-day cadence may miss short-term trend extensions
+that contribute to the IC at the 24–72h horizon.
+
+### Mechanism
+In the backtest, modify the rebalance frequency parameter: instead of rebalancing
+every bar, only update positions every N bars `N ∈ {1, 2, 3, 5, 7, 14}` days
+(holding the previous position on non-rebalance days). Compute gross Sharpe,
+net Sharpe (applying cost per rebalance), and annualised turnover for each N.
+Also compute the annualised transaction cost as a fraction of gross return (the
+"cost drag") to show how the Sharpe net of costs changes with N.
+
+Bonus: test whether the IC at each cadence (signal computed fresh every N days
+vs. daily signal averaged over N days) differs from Study DD's per-day IC.
+
+### Files (research only)
+- `analysis/research/research_rebalance_cadence.py` — cadence sweep on the
+  existing backtest engine, net Sharpe vs. cost drag table; writeup
+  `analysis/research_rebalance_cadence.md`.
+
+### Falsification / acceptance bar
+- **Net Sharpe comparison is the primary metric:** gross Sharpe is secondary;
+  the study is specifically about net (post-cost) performance.
+- **Cost model explicit:** the per-rebalance cost must be stated clearly (round-
+  trip fee + estimated slippage) and sensitivity of the result to this assumption
+  reported (what cost assumption would flip the 2-day vs. daily comparison?).
+- **Adopt** (change production cadence): only if the 2-day (or longer) cadence
+  achieves net-Sharpe ≥ daily net-Sharpe + 0.05 under purged OOS, AND the
+  maximum drawdown does not increase by more than 5 percentage points. The
+  improvement must be consistent across all three assets.
+- **Do NOT adopt weekly or longer** unless the IC decay from Study DD confirms
+  IC remains > 0.03 at the 7-day horizon.
+
+## Sources (this round)
+- Clarke, de Silva & Thorley (2002) extended FLAM with correlation: <https://www.cfainstitute.org/research/financial-analysts-journal/2002/the-fundamental-law-of-active-portfolio-management>
+- Fundamental Law / Grinold (1989): <https://www.pm-research.com/content/iijpormgmt/15/3/30>
+- Trend following rebalance frequency / Hurst, Ooi & Pedersen (2017): <https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing>
