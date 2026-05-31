@@ -190,7 +190,12 @@ class SharedLiveWebTrader:
         self.trader.request_stop()
         if self._thread:
             await asyncio.to_thread(self._thread.join, 5)
+            if self._thread.is_alive():
+                self.status = "STOPPING"
+                return False
+            self._thread = None
         self.status = "IDLE"
+        return True
 
     def get_status(self):
         equity = self.trader.risk.equity
@@ -434,8 +439,8 @@ def run_api_optimize(req: OptimizationRequest):
 @app.post("/api/forward/start")
 def api_start_forward(req: ForwardStartRequest, _: None = Depends(require_admin)):
     global live_engine
-    if live_engine is not None and live_engine.status == "RUNNING":
-        raise HTTPException(status_code=400, detail="Forward trader is already active.")
+    if live_engine is not None and live_engine.status != "IDLE":
+        raise HTTPException(status_code=400, detail="Forward trader is already active or stopping.")
 
     try:
         live_engine = SharedLiveWebTrader(
@@ -451,11 +456,18 @@ def api_start_forward(req: ForwardStartRequest, _: None = Depends(require_admin)
 @app.post("/api/forward/stop")
 async def api_stop_forward(_: None = Depends(require_admin)):
     global live_engine
-    if live_engine is None or live_engine.status != "RUNNING":
+    if live_engine is None or live_engine.status == "IDLE":
         return {"status": "SUCCESS", "message": "Forward trader was already idle."}
+    if live_engine.status == "STOPPING":
+        raise HTTPException(status_code=409, detail=(
+            "Forward trader is still stopping. Wait for the worker loop to exit."))
     try:
-        await live_engine.stop()
+        if not await live_engine.stop():
+            raise HTTPException(status_code=409, detail=(
+                "Forward trader is still stopping. Wait for the worker loop to exit."))
         return {"status": "SUCCESS", "message": "Forward testing stopped."}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

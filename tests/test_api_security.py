@@ -1,4 +1,6 @@
 """Dashboard admin-gate and .env persistence regression tests."""
+import asyncio
+
 import pytest
 
 pytest.importorskip("fastapi")
@@ -48,3 +50,23 @@ def test_env_update_quotes_values_that_dotenv_could_reinterpret(tmp_path):
 def test_env_update_rejects_invalid_key(tmp_path):
     with pytest.raises(ValueError, match="Invalid environment key"):
         appmod._update_env_file(str(tmp_path / ".env"), {"GOOD\nINJECTED": "value"})
+
+
+def test_forward_adapter_remains_stopping_when_worker_join_times_out():
+    class Trader:
+        def request_stop(self):
+            pass
+
+    class Thread:
+        def join(self, timeout):
+            pass
+
+        def is_alive(self):
+            return True
+
+    adapter = appmod.SharedLiveWebTrader.__new__(appmod.SharedLiveWebTrader)
+    adapter.trader = Trader()
+    adapter._thread = Thread()
+    adapter.status = "RUNNING"
+    assert asyncio.run(adapter.stop()) is False
+    assert adapter.status == "STOPPING"
