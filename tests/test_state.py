@@ -131,6 +131,20 @@ class TestSaveLoadRoundTrip:
         finally:
             state_mod.STATE_FILE = orig
 
+    def test_save_rejects_non_finite_json_values(self, tmp_path):
+        rm = _make_rm_with_positions()
+        rm.equity = float("nan")
+        import live.state as state_mod
+        path = tmp_path / "state.json"
+        orig = state_mod.STATE_FILE
+        state_mod.STATE_FILE = path
+        try:
+            assert save_state(rm) is False
+            assert not path.exists()
+            assert not path.with_suffix(".tmp").exists()
+        finally:
+            state_mod.STATE_FILE = orig
+
     def test_clear_state_removes_file(self, tmp_path):
         rm = _make_rm_with_positions()
         import live.state as state_mod

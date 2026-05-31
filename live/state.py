@@ -57,7 +57,7 @@ def save_state(risk: "RiskManager", pending_entries: dict | None = None,
             "pending_closes": pending_closes or {},
         }
         with tmp.open("w", encoding="utf-8") as target:
-            json.dump(payload, target, indent=2)
+            json.dump(payload, target, indent=2, allow_nan=False)
             target.flush()
             os.fsync(target.fileno())
         tmp.replace(STATE_FILE)   # atomic rename
