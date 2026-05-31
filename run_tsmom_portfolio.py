@@ -38,6 +38,10 @@ CONFIGS = {
 def sign_test_p(n_pos: int, n: int) -> float:
     """One-sided binomial P(X >= n_pos | p=0.5) — chance of >= n_pos positive
     folds if the strategy had no edge (a fair coin)."""
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if not isinstance(n_pos, int) or isinstance(n_pos, bool) or not 0 <= n_pos <= n:
+        raise ValueError("n_pos must be an integer between 0 and n")
     if n == 0:
         return 1.0
     tail = sum(math.comb(n, k) for k in range(n_pos, n + 1))
