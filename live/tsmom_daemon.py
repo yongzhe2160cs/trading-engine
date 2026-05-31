@@ -99,6 +99,8 @@ class TsmomDaemon:
         maker_first: bool = False,
         maker_attempts: int = 3,
         maker_wait_seconds: float = 10.0,
+        maker_max_chase_bps: float | None = None,
+        maker_adverse_drift_bps: float | None = None,
         rebalance_hour_utc: int = 0,
         kill_switch_path: str | Path | None = None,
         state_path: str | Path | None = None,
@@ -191,6 +193,8 @@ class TsmomDaemon:
             maker_first=maker_first,
             maker_attempts=maker_attempts,
             maker_wait_seconds=maker_wait_seconds,
+            maker_max_chase_bps=maker_max_chase_bps,
+            maker_adverse_drift_bps=maker_adverse_drift_bps,
         )
 
         # ── Cross-restart state: reload persisted book + breaker snapshot ──────

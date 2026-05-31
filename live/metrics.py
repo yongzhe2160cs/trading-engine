@@ -130,6 +130,25 @@ class MetricsRecorder:
                         hours_held    REAL NOT NULL DEFAULT 0
                     )
                     """)
+                # One row per leg moved per rebalance — maker-first execution
+                # observability so the maker-fill-rate / slippage can be tracked
+                # against the ~10.5% breakeven from EXECUTION_FINDINGS.md.
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS executions (
+                        id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ts                       TEXT NOT NULL,
+                        epoch                    REAL NOT NULL,
+                        symbol                   TEXT NOT NULL,
+                        side                     TEXT NOT NULL,
+                        target_contracts         REAL NOT NULL DEFAULT 0,
+                        maker_filled             REAL NOT NULL DEFAULT 0,
+                        taker_filled             REAL NOT NULL DEFAULT 0,
+                        slippage_vs_arrival_bps  REAL,
+                        attempts                 INTEGER NOT NULL DEFAULT 0,
+                        crossed_reason           TEXT NOT NULL DEFAULT ''
+                    )
+                    """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_exec_epoch ON executions(epoch)")
         except Exception as e:
             log.error(f"metrics DB init failed: {e}")
 
@@ -256,6 +275,94 @@ class MetricsRecorder:
                     )
         except Exception as e:
             log.error(f"metrics persist failed: {e}")
+
+    # ── execution observability ────────────────────────────────────────────
+    def record_executions(
+        self, legs: Optional[Iterable[dict]] = None, now: Optional[float] = None
+    ) -> int:
+        """Persist one ``executions`` row per moved leg (from ``trader.last_fills
+        ['legs']``). Returns the number of rows written. Legs with no contracts
+        moved are skipped. Best-effort: a DB error logs and returns 0."""
+        legs = list(legs or [])
+        if not legs:
+            return 0
+        with self._lock:
+            now_epoch = float(now if now is not None else self._clock())
+            ts_iso = datetime.fromtimestamp(now_epoch, tz=timezone.utc).isoformat()
+        rows = 0
+        try:
+            with self._connect() as conn:
+                for leg in legs:
+                    maker = float(leg.get("maker_filled", 0.0) or 0.0)
+                    taker = float(leg.get("taker_filled", 0.0) or 0.0)
+                    if maker + taker <= 0 and float(leg.get("target_contracts", 0.0) or 0.0) <= 0:
+                        continue
+                    slip = leg.get("slippage_vs_arrival_bps")
+                    conn.execute(
+                        "INSERT INTO executions "
+                        "(ts, epoch, symbol, side, target_contracts, maker_filled, "
+                        " taker_filled, slippage_vs_arrival_bps, attempts, crossed_reason) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            ts_iso,
+                            now_epoch,
+                            str(leg.get("symbol", "?")),
+                            str(leg.get("side", "?")),
+                            float(leg.get("target_contracts", 0.0) or 0.0),
+                            maker,
+                            taker,
+                            float(slip) if slip is not None else None,
+                            int(leg.get("attempts", 0) or 0),
+                            str(leg.get("crossed_reason", "")),
+                        ),
+                    )
+                    rows += 1
+        except Exception as e:
+            log.error(f"metrics executions persist failed: {e}")
+            return 0
+        return rows
+
+    def execution_summary(self, lookback: int = 200) -> dict:
+        """Rolling maker-fill-rate and mean slippage-vs-arrival over the most
+        recent ``lookback`` execution rows — the read that says whether live
+        maker-first clears the ~10.5% breakeven maker-fill from the study."""
+        empty = {
+            "n_legs": 0,
+            "maker_fill_rate": None,
+            "mean_slippage_vs_arrival_bps": None,
+            "taker_cross_rate": None,
+        }
+        try:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "SELECT maker_filled, taker_filled, slippage_vs_arrival_bps, "
+                    "crossed_reason FROM executions ORDER BY epoch DESC LIMIT ?",
+                    (int(lookback),),
+                )
+                rows = cur.fetchall()
+        except Exception as e:
+            log.error(f"metrics execution_summary failed: {e}")
+            return empty
+        if not rows:
+            return empty
+        tot_maker = tot_qty = 0.0
+        slips: list[float] = []
+        n_taker_cross = 0
+        for r in rows:
+            maker = float(r["maker_filled"] or 0.0)
+            taker = float(r["taker_filled"] or 0.0)
+            tot_maker += maker
+            tot_qty += maker + taker
+            if r["slippage_vs_arrival_bps"] is not None:
+                slips.append(float(r["slippage_vs_arrival_bps"]))
+            if taker > 0:
+                n_taker_cross += 1
+        return {
+            "n_legs": len(rows),
+            "maker_fill_rate": (tot_maker / tot_qty) if tot_qty > 0 else None,
+            "mean_slippage_vs_arrival_bps": (sum(slips) / len(slips)) if slips else None,
+            "taker_cross_rate": n_taker_cross / len(rows),
+        }
 
     def _resolve_alerter(self):
         if self._alerter is not None:

@@ -115,6 +115,20 @@ def main() -> int:
         default=10.0,
         help="seconds to rest each PostOnly limit before re-quoting",
     )
+    ap.add_argument(
+        "--maker-max-chase-bps",
+        type=float,
+        default=None,
+        help="never re-quote the passive leg more than this many bps from the "
+        "arrival mid (adverse-selection chase cap; off by default)",
+    )
+    ap.add_argument(
+        "--maker-adverse-drift-bps",
+        type=float,
+        default=None,
+        help="cross the remainder as a taker if the mid drifts this far against "
+        "the order (early adverse-drift cross; off by default)",
+    )
     ap.add_argument("--once", action="store_true", help="run one rebalance then exit")
     ap.add_argument("--no-gate", action="store_true", help="skip the deploy-gate pre-trade check")
     ap.add_argument("--n-boot", type=int, default=1000)
@@ -139,6 +153,8 @@ def main() -> int:
         maker_first=args.maker_first,
         maker_attempts=args.maker_attempts,
         maker_wait_seconds=args.maker_wait,
+        maker_max_chase_bps=args.maker_max_chase_bps,
+        maker_adverse_drift_bps=args.maker_adverse_drift_bps,
         rebalance_hour_utc=args.hour,
         pre_trade_check=None if args.no_gate else make_gate(args.n_boot),
     )
