@@ -14,8 +14,10 @@ from strategy.tsmom import (
     tsmom_signals,
     realised_vol,
     backtest_tsmom,
+    backtest_tsmom_portfolio,
     latest_target_position,
     latest_target_positions,
+    tsmom_net_returns,
 )
 
 
@@ -317,3 +319,52 @@ def test_no_lookahead_position_uses_next_bar_return():
                        fee_bps=0.0, slippage_bps=0.0)
     eq = m["equity_curve"]
     assert eq.iloc[-1] == pytest.approx(eq.iloc[-2], rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"lookback": 0},
+        {"lookback": 1.5},
+        {"lookbacks": ()},
+        {"lookbacks": [24, 48]},
+        {"lookbacks": (24, 0)},
+        {"lookbacks": (24, 48.5)},
+        {"vol_window": 0},
+        {"target_vol": 0},
+        {"target_vol": float("nan")},
+        {"max_leverage": 0},
+        {"max_leverage": float("inf")},
+        {"rebalance": 0},
+        {"bars_per_year": 0},
+        {"min_periods": 0},
+    ],
+)
+def test_params_reject_invalid_values(kwargs):
+    with pytest.raises(ValueError):
+        TsmomParams(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"fee_bps": -1},
+        {"slippage_bps": float("nan")},
+        {"funding_bps": float("inf")},
+        {"initial_equity": 0},
+    ],
+)
+def test_backtest_rejects_invalid_costs_and_equity(kwargs):
+    with pytest.raises(ValueError):
+        backtest_tsmom(_series_df(np.linspace(100, 200, 300)), **kwargs)
+
+
+def test_net_returns_rejects_negative_costs():
+    with pytest.raises(ValueError):
+        tsmom_net_returns(_series_df(np.linspace(100, 200, 300)), fee_bps=-1)
+
+
+def test_portfolio_rejects_invalid_initial_equity():
+    df = _series_df(np.linspace(100, 200, 300))
+    with pytest.raises(ValueError):
+        backtest_tsmom_portfolio({"BTC": df}, initial_equity=float("nan"))

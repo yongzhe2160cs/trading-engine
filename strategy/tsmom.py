@@ -18,39 +18,36 @@ applied to the *next* bar's return), so the backtest is causal / leak-free.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 import numpy as np
 import pandas as pd
 
 
+def _is_finite_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _validate_costs(fee_bps: float, slippage_bps: float, funding_bps: float) -> None:
+    for name, value in {
+        "fee_bps": fee_bps,
+        "slippage_bps": slippage_bps,
+        "funding_bps": funding_bps,
+    }.items():
+        if not _is_finite_number(value) or value < 0:
+            raise ValueError(f"{name} must be finite and non-negative")
+
+
+def _validate_initial_equity(initial_equity: float) -> None:
+    if not _is_finite_number(initial_equity) or initial_equity <= 0:
+        raise ValueError("initial_equity must be finite and positive")
+
+
 @dataclass
 class TsmomParams:
-    """Configuration for the Time-Series Momentum strategy.
-
-    Defaults are the textbook starting point; the validated *deployable* config
-    is ``lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0,
-    rebalance=24`` (daily) on the BTC/ETH/SOL book. See STRATEGY.md. The
-    signal-enhancement knobs (``skip``, ``decay_halflife``, ``vol_scales``) all
-    default to baseline-equivalent values, so an unset instance reproduces the
-    plain MOP-2012 strategy.
-
-    Attributes:
-        lookback: Trailing-return window in bars (168h = 7d on 1h).
-        lookbacks: Optional tuple of horizons to blend; overrides ``lookback``.
-        vol_window: Realised-vol estimation window in bars.
-        target_vol: Annualised volatility target for each position.
-        max_leverage: Cap on the absolute position weight.
-        rebalance: Bars between position updates (1 = every bar; 24 = daily).
-        bars_per_year: Bars per year, for annualising vol (1h → 24*365).
-        min_periods: Bars required before trading (defaults to the warmup max).
-        skip: Skip the most recent ``skip`` bars before measuring momentum
-            (12-1 style; avoids short-term reversal). 0 = baseline.
-        decay_halflife: If set, exponentially weight the per-bar returns in the
-            lookback window by this halflife instead of a uniform endpoint
-            return. None = uniform baseline.
-        vol_scales: If set, estimate realised vol at these sampling steps (bars,
-            e.g. ``(1, 4, 24)`` = 1h/4h/daily) and average — multi-scale vol
-            targeting. None = single-scale (1h) baseline.
-    """
     lookback: int = 168          # trailing return window (bars). 168h = 7d on 1h.
     lookbacks: tuple[int, ...] | None = None  # if set, blend these horizons
     vol_window: int = 168        # realised-vol estimation window (bars).
@@ -59,17 +56,30 @@ class TsmomParams:
     rebalance: int = 1           # bars between position updates (1 = every bar).
     bars_per_year: int = 24 * 365  # 1h bars per year, for annualising vol.
     min_periods: int | None = None  # require this many bars before trading.
-    # ── signal-enhancement knobs (all default to baseline-equivalent) ──────────
-    skip: int = 0                # skip the most recent `skip` bars before measuring
-                                 #   momentum (12-1 style: avoids short-term reversal).
-    decay_halflife: float | None = None  # if set, weight the per-bar returns in the
-                                 #   lookback window by an exp decay of this halflife
-                                 #   (recent weighted more) instead of a uniform
-                                 #   endpoint-to-endpoint return.
-    vol_scales: tuple[int, ...] | None = None  # if set, estimate realised vol at
-                                 #   these sampling steps (in bars, e.g. (1,4,24) =
-                                 #   1h/4h/daily) and average — multi-scale vol
-                                 #   targeting. None = single-scale (1h) baseline.
+
+    def __post_init__(self) -> None:
+        for name in ("lookback", "vol_window", "rebalance", "bars_per_year"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.lookbacks is not None:
+            if not isinstance(self.lookbacks, tuple):
+                raise ValueError("lookbacks must be a tuple of positive integers")
+            if not self.lookbacks:
+                raise ValueError("lookbacks must not be empty")
+            if any(not isinstance(lookback, int) or isinstance(lookback, bool) or lookback < 1
+                   for lookback in self.lookbacks):
+                raise ValueError("lookbacks must contain only positive integers")
+        for name in ("target_vol", "max_leverage"):
+            value = getattr(self, name)
+            if not _is_finite_number(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        if self.min_periods is not None and (
+            not isinstance(self.min_periods, int)
+            or isinstance(self.min_periods, bool)
+            or self.min_periods < 1
+        ):
+            raise ValueError("min_periods must be a positive integer")
 
     def horizons(self) -> tuple[int, ...]:
         """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
@@ -84,57 +94,6 @@ def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series
     return log_ret.rolling(window).std(ddof=0) * np.sqrt(bars_per_year)
 
 
-def multiscale_vol(close: pd.Series, window: int, scales: tuple[int, ...],
-                   bars_per_year: int) -> pd.Series:
-    """Annualised realised vol combined across several sampling frequencies.
-
-    For each scale ``s`` (in bars) we form the s-bar overlapping log return
-    (sampled every bar), take its rolling std over ``window`` bars, and annualise
-    it by sqrt(bars_per_year / s) — there are bars_per_year/s non-overlapping
-    s-bar periods per year. The per-scale estimates are then averaged.
-
-    Under IID returns every scale gives the same annualised number, so a
-    multi-scale estimate only differs from the single-scale ``realised_vol`` when
-    returns are autocorrelated across horizons (vol clustering, mean reversion) —
-    exactly the information a multi-scale vol target is meant to capture. With
-    ``scales=(1,)`` it reduces bit-for-bit to ``realised_vol``. Causal: every term
-    uses only past/present closes."""
-    log_close = np.log(close)
-    vols = []
-    for s in scales:
-        ret_s = log_close - log_close.shift(s)            # s-bar log return
-        sd = ret_s.rolling(window).std(ddof=0)
-        vols.append(sd * np.sqrt(bars_per_year / s))
-    return sum(vols) / len(vols)
-
-
-def _trailing_momentum(close: pd.Series, lookback: int, skip: int,
-                       decay_halflife: float | None) -> pd.Series:
-    """Signed momentum *strength* over the trailing ``lookback`` bars, the window
-    ending ``skip`` bars before the current bar.
-
-    * ``decay_halflife is None`` (baseline): the plain endpoint-to-endpoint log
-      return over [t-skip-lookback, t-skip] — every bar weighted equally, identical
-      in sign to ``close.shift(skip)/close.shift(skip+lookback) - 1``.
-    * ``decay_halflife`` set: the exponentially-weighted mean of the per-bar log
-      returns in the window, weight w_k = 2^(-k/halflife) on the return k bars
-      before the window end (most recent dominates). As halflife → ∞ the weights
-      flatten to uniform and the sign converges to the endpoint return.
-
-    Causal: bar t uses only returns at or before t-skip. The *sign* of the returned
-    strength series is the momentum direction (callers take np.sign)."""
-    log_close = np.log(close)
-    if decay_halflife is None:
-        return log_close.shift(skip) - log_close.shift(skip + lookback)
-    lr = (log_close - log_close.shift(1)).shift(skip)     # per-bar log ret, ended `skip` back
-    w = np.exp(-np.log(2.0) * np.arange(lookback) / float(decay_halflife))
-    w = w / w.sum()                                       # normalise → weighted mean
-    arr = np.nan_to_num(lr.to_numpy(), nan=0.0)
-    # convolve[n] = Σ_k w[k]·arr[n-k] — w[0] weights the most recent return arr[n].
-    wm = np.convolve(arr, w)[:len(arr)]
-    return pd.Series(wm, index=close.index)
-
-
 def funding_drag(index, position: pd.Series, funding_bps: float,
                  funding_hours: tuple[int, ...] = (0, 8, 16)) -> pd.Series:
     """Conservative two-sided funding cost charged on |position| (notional
@@ -146,6 +105,7 @@ def funding_drag(index, position: pd.Series, funding_bps: float,
     notional. Modelled as a drag both ways (we do not have multi-year real
     funding history), so it is an upper bound on the true funding cost — a short
     leg during positive funding would actually *earn* it."""
+    _validate_costs(0.0, 0.0, funding_bps)
     if funding_bps == 0.0 or not isinstance(index, pd.DatetimeIndex):
         return pd.Series(0.0, index=index)
     settle = (index.minute == 0) & index.hour.isin(funding_hours)
@@ -174,12 +134,10 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
     close = df["close"].astype(float)
 
     horizons = p.horizons()
-    signs = [np.sign(_trailing_momentum(close, lb, p.skip, p.decay_halflife)).fillna(0.0)
-             for lb in horizons]
+    signs = [np.sign(close / close.shift(lb) - 1.0).fillna(0.0) for lb in horizons]
     direction = sum(signs) / len(signs)  # mean sign across horizons, in [-1, 1]
 
-    vol = (multiscale_vol(close, p.vol_window, p.vol_scales, p.bars_per_year)
-           if p.vol_scales else realised_vol(close, p.vol_window, p.bars_per_year))
+    vol = realised_vol(close, p.vol_window, p.bars_per_year)
     weight = (p.target_vol / vol).clip(upper=p.max_leverage)
     weight = weight.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
@@ -195,14 +153,7 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
         position = position.where(grid).ffill().fillna(0.0)
         direction = direction.where(grid).ffill().fillna(0.0)
 
-    # Warmup must cover the longest momentum window (lookback + skip, + 1 for the
-    # per-bar diff in the decay path) AND the vol estimator (window + the largest
-    # vol scale's lag). Everything before is partial/undefined → forced flat. With
-    # baseline knobs (skip=0, no decay, single-scale) this is the original
-    # max(max(horizons), vol_window).
-    mom_need = max(horizons) + p.skip + (1 if p.decay_halflife is not None else 0)
-    vol_need = p.vol_window + (max(p.vol_scales) - 1 if p.vol_scales else 0)
-    warmup = (max(mom_need, vol_need)
+    warmup = (max(max(horizons), p.vol_window)
               if p.min_periods is None else p.min_periods)
     position.iloc[:warmup] = 0.0
     direction.iloc[:warmup] = 0.0
@@ -231,6 +182,8 @@ def backtest_tsmom(
     book. Returns a metrics dict plus the equity curve.
     """
     p = params or TsmomParams()
+    _validate_costs(fee_bps, slippage_bps, funding_bps)
+    _validate_initial_equity(initial_equity)
     sig = tsmom_signals(df, p)
     close = df["close"].astype(float)
 
@@ -295,6 +248,7 @@ def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
     turnover and (optionally) funding charged on |position| each 8h settlement.
     """
     p = params or TsmomParams()
+    _validate_costs(fee_bps, slippage_bps, funding_bps)
     sig = tsmom_signals(df, p)
     close = df["close"].astype(float)
     fwd_ret = close.shift(-1) / close - 1.0
@@ -360,6 +314,8 @@ def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
     portfolio metrics plus the per-asset net-return frame.
     """
     p = params or TsmomParams()
+    _validate_costs(fee_bps, slippage_bps, funding_bps)
+    _validate_initial_equity(initial_equity)
     rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
             for sym, df in data.items()}
     frame = pd.DataFrame(rets).dropna(how="all")
