@@ -77,8 +77,15 @@ def _signal_frame(signal=1, sl=float("nan"), tp=float("nan")):
 
 def _pos(side="long", entry=100.0, sl=90.0, tp=120.0, size=1.0):
     return Position(
-        symbol=SYM, side=side, entry=entry, sl=sl, tp=tp, size=size,
-        sl_dist=abs(entry - sl), best_price=entry, be_triggered=False,
+        symbol=SYM,
+        side=side,
+        entry=entry,
+        sl=sl,
+        tp=tp,
+        size=size,
+        sl_dist=abs(entry - sl),
+        best_price=entry,
+        be_triggered=False,
     )
 
 
@@ -150,7 +157,9 @@ def test_confirm_pending_falls_back_to_pending_values(make_trader):
 
 
 def test_pending_promoted_when_exchange_shows_open(make_trader):
-    broker = StateBroker(state=PositionStatus.OPEN, position={"entryPrice": 101.0, "contracts": 1.0})
+    broker = StateBroker(
+        state=PositionStatus.OPEN, position={"entryPrice": 101.0, "contracts": 1.0}
+    )
     trader = make_trader(broker=broker)
     trader.pending_entries[SYM] = _pending()
     trader._sync_pending_entries()
@@ -347,7 +356,9 @@ def test_run_live_runs_preflight_then_starts(monkeypatch):
             return PositionQuery(PositionStatus.CLOSED)
 
     monkeypatch.setattr(lt, "Broker", FakeLiveBroker)
-    monkeypatch.setattr("live.preflight.assert_preflight", lambda b: calls.setdefault("preflight", True))
+    monkeypatch.setattr(
+        "live.preflight.assert_preflight", lambda b: calls.setdefault("preflight", True)
+    )
     monkeypatch.setattr(lt.LiveTrader, "run", lambda self: calls.setdefault("ran", True))
 
     lt.run_live(testnet=True, preflight=True)
