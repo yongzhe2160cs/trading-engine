@@ -1,0 +1,60 @@
+"""Shared research harness: load real data, build validated TSMOM book, OOS split.
+
+Reused by all research_* studies. The validated deployable TSMOM config is
+lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24
+(daily) on the BTC/ETH/SOL 1h book — see config/settings.py.
+"""
+
+from __future__ import annotations
+import sys
+from pathlib import Path
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT))
+
+from data.csv_loader import load_multiple_csv  # noqa: E402
+from strategy.tsmom import TsmomParams, tsmom_net_returns  # noqa: E402
+from analysis import significance as sig  # noqa: E402
+
+SYMBOLS = ["BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"]
+BARS_PER_YEAR = 24 * 365
+OOS_MONTHS = 6  # last 6 months held out
+
+
+def validated_params() -> TsmomParams:
+    return TsmomParams(
+        lookback=720,
+        vol_window=336,
+        target_vol=0.20,
+        max_leverage=1.0,
+        rebalance=24,
+        bars_per_year=BARS_PER_YEAR,
+    )
+
+
+def load_data(directory: str | Path = None) -> dict[str, pd.DataFrame]:
+    directory = Path(directory) if directory else ROOT / "data" / "cache"
+    return load_multiple_csv(directory, SYMBOLS, "1h")
+
+
+def oos_cutoff(index: pd.DatetimeIndex) -> pd.Timestamp:
+    """Timestamp splitting IS (before) from OOS (>= cutoff) = last OOS_MONTHS."""
+    return index.max() - pd.DateOffset(months=OOS_MONTHS)
+
+
+def ann_sharpe(returns) -> float:
+    return sig.annualised_sharpe(returns, BARS_PER_YEAR)
+
+
+def book_net_returns(data: dict, params: TsmomParams = None) -> dict[str, pd.Series]:
+    """Per-asset TSMOM net return series."""
+    p = params or validated_params()
+    return {s: tsmom_net_returns(df, p) for s, df in data.items()}
+
+
+def pooled_returns(data: dict, params: TsmomParams = None) -> pd.Series:
+    """Equal-weight average of the per-asset net returns (the deployed book)."""
+    rets = book_net_returns(data, params)
+    mat = pd.DataFrame(rets)
+    return mat.mean(axis=1)
