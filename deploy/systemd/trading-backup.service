@@ -1,0 +1,23 @@
+# One-shot state backup, driven by trading-backup.timer. Snapshots the SQLite
+# DBs + JSON state via scripts/backup.sh (see deploy/systemd/README.md).
+[Unit]
+Description=Antigravity trading engine state backup
+After=network-online.target
+# Don't run a backup while the trader is mid-shutdown.
+After=trading-trader.service
+
+[Service]
+Type=oneshot
+User=trader
+Group=trader
+WorkingDirectory=/opt/trading-engine
+ExecStart=/opt/trading-engine/scripts/backup.sh --out-dir /opt/trading-engine/backups --keep 56
+# Hardening — only needs to read data/ and write backups/.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/trading-engine/backups /opt/trading-engine/data
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trading-backup

@@ -17,29 +17,49 @@ behaviour, so existing callers are unaffected):
                         together, discount the combined exposure
      The book equity curve the overlays react to is reconstructed from the
      weighted sleeve returns, so the trader needs no external state.
+
+Execution (opt-in via ``maker_first=True``)
+  By default every rebalance leg crosses the spread as a market (taker) order.
+  With ``maker_first`` the trader instead rests a passive PostOnly limit on the
+  near side of the book, re-quoting the unfilled remainder up to
+  ``maker_attempts`` times (waiting ``maker_wait_seconds`` between attempts) and
+  only crossing as a taker for whatever is still unfilled at the end. This
+  captures the maker fee/rebate and avoids the spread on the fills that rest —
+  the +0.20–0.36 Sharpe edge the execution study measured — while the bounded
+  fallback caps the adverse-selection cost of a limit that never fills. The
+  market path is unchanged when ``maker_first=False`` (the shipped default).
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from dataclasses import dataclass
+from typing import Any, Callable, cast
 
 import pandas as pd
 
 from analysis.portfolio_opt import build_weights, sleeve_returns
-from config.settings import CORR_GROUP, RiskParams
+from config.settings import CORR_GROUP, TSMOM_DEPLOY_PARAMS, RiskParams
 from execution.broker import Broker, PositionStatus
 from risk.manager import RiskManager, historical_var
-from strategy.tsmom import TsmomParams, latest_target_positions
+from strategy.tsmom import TsmomParams, latest_target_positions, book_vol_scalar
 
 log = logging.getLogger(__name__)
 
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+# Single source of truth: the live momentum book reads its parameters from
+# config.settings.TSMOM_DEPLOY_PARAMS (and any active profile override) rather
+# than hardcoding them here. cast() keeps the typed TsmomParams happy with the
+# loosely-typed config dict (see analysis.tsmom_gate for the same pattern).
+DEPLOY = TsmomParams(**cast("dict[str, Any]", TSMOM_DEPLOY_PARAMS))
 
 # --sizing-mode value → analysis.portfolio_opt weighting scheme.
 SIZING_MODES = ("equal", "mvo", "risk-parity")
 _SCHEME = {"mvo": "mvo", "risk-parity": "risk_parity"}
+
+# Contracts below this are treated as fully executed (float / lot-size noise).
+_SIZE_TOL = 1e-4
 
 
 def default_risk_params() -> RiskParams:
@@ -77,6 +97,11 @@ class TsmomTrader:
         weight_window: int = 720,
         w_max: float = 0.6,
         turnover_lambda: float = 0.0,
+        maker_first: bool = False,
+        maker_attempts: int = 3,
+        maker_wait_seconds: float = 10.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        max_gross_leverage: float | None = None,
     ):
         if sizing_mode not in SIZING_MODES:
             raise ValueError(f"sizing_mode must be one of {SIZING_MODES}, got {sizing_mode!r}")
@@ -89,10 +114,29 @@ class TsmomTrader:
         self.weight_window = weight_window
         self.w_max = w_max
         self.turnover_lambda = turnover_lambda
+        self.maker_first = maker_first
+        self.maker_attempts = max(int(maker_attempts), 0)
+        self.maker_wait_seconds = max(float(maker_wait_seconds), 0.0)
+        self._sleep = sleep_fn
+        # Hard ceiling on total |notional| / equity. Defaults to the params'
+        # max_leverage, which equal/optimiser weights already respect by
+        # construction — so the cap is a safety net that only ever bites a
+        # sizing/overlay/config bug, never normal operation.
+        self.max_gross_leverage = (
+            float(max_gross_leverage)
+            if max_gross_leverage is not None
+            else float(self.params.max_leverage)
+        )
         # Populated by plan()/rebalance() for observability and testing.
         self.last_weights: dict[str, float] = {}
         self.last_overlays: dict[str, float] = {}
         self.last_risk_scale: float = 1.0
+        # Book-level vol-target scalar applied to the last desired book (1.0 = off).
+        self.last_book_leverage: float = 1.0
+        # Per-rebalance fill attribution: contracts filled as maker vs taker.
+        self.last_fills: dict[str, float] = {"maker": 0.0, "taker": 0.0}
+        # Gross leverage of the most recent desired book (|notional| / equity).
+        self.last_gross_leverage: float = 0.0
 
     def target_book(self, data: dict, equity: float) -> dict[str, float]:
         """Desired signed contracts per exchange symbol — the *full* target book.
@@ -142,6 +186,35 @@ class TsmomTrader:
         if total <= 0:
             return {s: 1.0 / n for s in symbols}
         return {s: v / total for s, v in weights.items()}
+
+    # ------------------------------------------------------------------
+    # Book-level vol targeting
+    # ------------------------------------------------------------------
+    def _book_vol_scale(self, rets: pd.DataFrame | None, weights: dict[str, float]) -> float:
+        """Latest book-level leverage scalar for constant ex-ante portfolio vol.
+
+        Reconstructs the weighted-sleeve book return (the same series the
+        dynamic-risk overlays react to) and reads the most recent value of
+        :func:`book_vol_scalar`. That value is contemporaneous on the last
+        *completed* bar, so it uses only realised information available now —
+        leak-free without a shift, unlike the backtest path which applies the
+        series one bar lagged. Returns 1.0 when book targeting is off or there is
+        too little sleeve history."""
+        if self.params.book_target_vol is None or rets is None or rets.empty:
+            return 1.0
+        cur_w = pd.Series({s: weights.get(s, 0.0) for s in rets.columns})
+        book_ret = (rets * cur_w).sum(axis=1)
+        scalar = book_vol_scalar(
+            book_ret,
+            self.params.book_target_vol,
+            self.params.book_vol_window,
+            self.params.bars_per_year,
+            self.params.book_lev_min,
+            self.params.book_lev_max,
+        )
+        if scalar.empty:
+            return 1.0
+        return float(scalar.iloc[-1])
 
     # ------------------------------------------------------------------
     # Dynamic-risk overlays
@@ -244,13 +317,20 @@ class TsmomTrader:
         symbols = list(targets.keys())
         active = [s for s in symbols if abs(float(targets[s]["position"])) > 1e-9]
 
+        book_vol_on = self.params.book_target_vol is not None
         rets: pd.DataFrame | None = None
-        if self.sizing_mode != "equal" or self.dynamic_risk:
+        if self.sizing_mode != "equal" or self.dynamic_risk or book_vol_on:
             rets = sleeve_returns(data, self.params)
             if rets.empty:
                 rets = None
 
         weights = self._sleeve_weights(symbols, rets)
+        # Book-level vol scalar, composed *before* the dynamic-risk overlays so
+        # those remain the cap of last resort. Reconstruct the weighted-sleeve
+        # book return (same series the overlays use) and read the latest causal
+        # scalar — leak-free because it uses only realised returns through the
+        # last completed bar, which is exactly the live information set.
+        book_lev_scale = self._book_vol_scale(rets, weights) if book_vol_on else 1.0
         overlays = self._risk_overlays(rets, weights, active) if self.dynamic_risk else {}
         risk_scale = float(overlays.get("combined", 1.0))
         flat = bool(overlays.get("flat", False))
@@ -258,26 +338,58 @@ class TsmomTrader:
         self.last_weights = weights
         self.last_overlays = overlays
         self.last_risk_scale = risk_scale
+        self.last_book_leverage = book_lev_scale
         log.info(
-            "plan: mode=%s dynamic_risk=%s weights=%s risk_scale=%.3f flat=%s",
+            "plan: mode=%s dynamic_risk=%s weights=%s book_lev=%.3f risk_scale=%.3f flat=%s",
             self.sizing_mode,
             self.dynamic_risk,
             {s: round(w, 3) for s, w in weights.items()},
+            book_lev_scale,
             risk_scale,
             flat,
         )
 
         book: dict[str, float] = {}
+        notional: dict[str, float] = {}
         for data_symbol, target in targets.items():
             symbol = self._exchange_symbol(data_symbol)
             price = float(data[data_symbol]["close"].iloc[-1])
             if flat:
                 desired = 0.0
             else:
-                capital = equity * weights.get(data_symbol, 0.0) * risk_scale
+                capital = equity * weights.get(data_symbol, 0.0) * book_lev_scale * risk_scale
                 desired = capital * float(target["position"]) / price
             book[symbol] = desired
+            notional[symbol] = abs(desired) * price
+
+        book = self._cap_gross(book, notional, equity)
         return book, targets
+
+    def _cap_gross(
+        self, book: dict[str, float], notional: dict[str, float], equity: float
+    ) -> dict[str, float]:
+        """Scale the whole book down so total |notional| ≤ ``max_gross_leverage``×equity.
+
+        A proportional scale-down preserves the relative sleeve weights and signs,
+        so a breach degrades exposure gracefully rather than dropping legs. Records
+        ``last_gross_leverage`` and warns when the cap actually bites — which, given
+        the sizing math, only happens on a sizing/overlay/config fault."""
+        gross = sum(notional.values())
+        self.last_gross_leverage = gross / equity if equity > 0 else 0.0
+        cap = self.max_gross_leverage
+        # 1e-9 slack so float noise at the boundary (normal books sit exactly at
+        # the cap) never trips a spurious scale-down.
+        if equity <= 0 or cap <= 0 or gross <= equity * cap * (1.0 + 1e-9):
+            return book
+        scale = (equity * cap) / gross
+        log.warning(
+            "gross-exposure cap engaged: %.2fx > %.2fx limit — scaling book by %.3f",
+            self.last_gross_leverage,
+            cap,
+            scale,
+        )
+        self.last_gross_leverage = cap
+        return {sym: contracts * scale for sym, contracts in book.items()}
 
     def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
         book, targets = self._desired_book(data, equity)
@@ -315,8 +427,67 @@ class TsmomTrader:
 
     def rebalance(self, data: dict, equity: float) -> list[RebalanceOrder]:
         orders = self.plan(data, equity)
+        self.last_fills = {"maker": 0.0, "taker": 0.0}
         if self.execute:
             for order in orders:
-                if not self.broker.place_market_order(order.symbol, order.side, order.size):
-                    raise RuntimeError(f"{order.symbol}: rebalance order failed")
+                self._execute_order(order)
         return orders
+
+    # ------------------------------------------------------------------
+    # Order execution (market by default; maker-first when enabled)
+    # ------------------------------------------------------------------
+    def _execute_order(self, order: RebalanceOrder) -> None:
+        """Fill a single rebalance leg, raising ``RuntimeError`` on hard failure."""
+        if not self.maker_first:
+            if not self.broker.place_market_order(order.symbol, order.side, order.size):
+                raise RuntimeError(f"{order.symbol}: rebalance order failed")
+            self.last_fills["taker"] += order.size
+            return
+        self._execute_maker_first(order)
+
+    def _execute_maker_first(self, order: RebalanceOrder) -> None:
+        """Rest a passive PostOnly limit, re-quoting the remainder, then market.
+
+        Crosses the spread (market fallback) only for whatever is still unfilled
+        after ``maker_attempts`` passive tries, so a leg never silently drifts
+        from target if the limit never fills.
+        """
+        symbol, side = order.symbol, order.side
+        remaining = float(order.size)
+        for attempt in range(self.maker_attempts):
+            if remaining <= _SIZE_TOL:
+                return
+            quote = self.broker.best_quote(symbol)
+            if not quote:
+                break  # no price → straight to the market fallback
+            bid, ask = quote
+            # Rest as a maker on the near side: buy at the bid, sell at the ask.
+            price = bid if side == "buy" else ask
+            if not price or price <= 0:
+                break
+            resting = self.broker.place_limit_order(symbol, side, remaining, price, post_only=True)
+            if resting is None:
+                # Rejected (would have crossed) or errored — wait and re-quote.
+                self._sleep(self.maker_wait_seconds)
+                continue
+            self._sleep(self.maker_wait_seconds)
+            # Cancel first, then read the authoritative fill, so a fill landing
+            # between the check and the cancel is still counted (no double-trade).
+            self.broker.cancel_order(symbol, resting.get("id"))
+            filled = self.broker.filled_amount(symbol, resting)
+            if filled > 0:
+                self.last_fills["maker"] += min(filled, remaining)
+            remaining = max(0.0, remaining - filled)
+            log.info(
+                "maker-first %s %s: attempt %d/%d filled %.4f, %.4f remaining",
+                side,
+                symbol,
+                attempt + 1,
+                self.maker_attempts,
+                filled,
+                remaining,
+            )
+        if remaining > _SIZE_TOL:
+            if self.broker.place_market_order(symbol, side, round(remaining, 4)) is None:
+                raise RuntimeError(f"{symbol}: maker-first market fallback failed")
+            self.last_fills["taker"] += remaining

@@ -1,0 +1,108 @@
+# Orchestrates the trading engine as three cooperating services that share one
+# image (built once) and one set of named volumes for SQLite state + logs.
+#
+#   trader     — the 24/7 guarded TSMOM daily-rebalance daemon. Writes the
+#                heartbeat, metrics.db and live_state.json into the shared volume.
+#   dashboard  — the FastAPI web UI / API on port 8080 (reads the same volume).
+#   monitor    — out-of-process health checker; reads the heartbeat the trader
+#                writes and shouts (log/alert) if the loop goes stale.
+#
+# Secrets are NOT baked into the image — they come from .env at runtime via the
+# `env_file` directive below. Copy .env.example to .env and fill it in first.
+#
+# Production hardening (shared via the x-common anchor):
+#   - mem_limit / cpus / pids_limit so one runaway service can't OOM or fork-bomb
+#     the whole VM (a memory leak takes down only its own container, then restarts).
+#   - log rotation (json-file, 10m x 5) so container logs can't fill the disk.
+#   - no-new-privileges + stop_grace_period for clean, safe lifecycle.
+#
+# Usage:
+#   docker compose up -d --build        # build image, start all three
+#   docker compose logs -f trader       # follow the daemon
+#   docker compose down                 # stop (named volumes persist state)
+
+x-common: &common
+  build: .
+  image: trading-engine:latest
+  restart: unless-stopped
+  env_file: .env
+  # Run tini as PID 1 so SIGTERM is forwarded to the python process and any
+  # children it forks (e.g. the gate's multiprocessing workers) are reaped
+  # instead of lingering as zombies. Pairs with stop_grace_period for a clean
+  # `docker compose down`.
+  init: true
+  stop_grace_period: 30s
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+  volumes:
+    - trader-data:/app/data
+    - trader-logs:/app/logs
+
+services:
+  trader:
+    <<: *common
+    container_name: trader
+    # Gate re-runs a 1000-sample bootstrap each rebalance — give it headroom.
+    mem_limit: 1500m
+    mem_reservation: 512m
+    cpus: 1.5
+    # The 24/7 loop. Dry-run on testnet by DEFAULT — flip to live only by
+    # overriding this command with `--execute --mainnet --confirm-live YES`
+    # once you have forward-tested (see LIVE_CHECKLIST.md).
+    command: ["run_tsmom_daemon.py"]
+    healthcheck:
+      # The daemon beats a heartbeat each cycle; the monitor's one-shot check
+      # passes only if that heartbeat is fresh. --no-broker keeps it keyless.
+      test: ["CMD", "python", "-m", "live.monitor", "--once", "--no-broker"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 120s
+
+  dashboard:
+    <<: *common
+    container_name: dashboard
+    # On-demand backtests can be memory-hungry; cap them.
+    mem_limit: 1500m
+    mem_reservation: 256m
+    cpus: 1.5
+    # ENTRYPOINT is `python`; run uvicorn bound to 0.0.0.0 so the published
+    # port is reachable (app.py's __main__ binds 127.0.0.1, host-only).
+    command: ["-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/health',timeout=5).status==200 else 1)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      - trader
+
+  monitor:
+    <<: *common
+    container_name: monitor
+    # Lightweight watcher — modest caps.
+    mem_limit: 256m
+    mem_reservation: 64m
+    cpus: 0.5
+    # Heartbeat-only watcher (no exchange auth needed). Polls the shared volume
+    # for the trader's heartbeat every 60s and alerts on staleness.
+    command: ["-m", "live.monitor", "--interval", "60", "--no-broker"]
+    depends_on:
+      - trader
+
+volumes:
+  trader-data:
+  trader-logs:

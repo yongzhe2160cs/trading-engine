@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from execution.broker import PositionStatus
 from risk.manager import Position, RiskManager
 from live.state import save_state
 from utils.logger import get_logger
@@ -34,6 +35,34 @@ log = get_logger("reconcile")
 
 # Relative tolerance when comparing local vs exchange position size.
 _SIZE_RTOL = 1e-3
+
+
+def _query_position(broker, sym):
+    """Return ``(status, live_dict)`` where status is ``"open" | "flat" |
+    "unknown"``.
+
+    Prefer the broker's explicit ``get_position_state`` because it distinguishes
+    a genuinely flat book from an *API error* (``PositionStatus.UNKNOWN``). The
+    older ``get_position`` collapses both to ``None`` — and reconcile MUST NOT
+    treat "couldn't read the exchange" as "exchange is flat", or a transient API
+    error would clear a real open position from local state and the bot would
+    stop managing (SL/TP/trailing) a live position. Falls back to the legacy
+    ``get_position`` for brokers/mocks that don't implement the explicit API."""
+    state_fn = getattr(broker, "get_position_state", None)
+    if state_fn is not None:
+        try:
+            st = state_fn(sym)
+        except Exception as e:  # treat an exception like an UNKNOWN read
+            log.error(f"get_position_state {sym} raised: {e}")
+            return "unknown", None
+        if getattr(st, "status", None) == PositionStatus.UNKNOWN:
+            return "unknown", None
+        if getattr(st, "status", None) == PositionStatus.OPEN:
+            return "open", st.position
+        return "flat", None
+    # Legacy brokers/mocks: only the lossy get_position is available.
+    live = broker.get_position(sym)
+    return ("open", live) if live is not None else ("flat", None)
 
 
 @dataclass
@@ -143,8 +172,24 @@ def reconcile(
     report = ReconcileReport()
 
     for sym in list(symbols):
-        live = broker.get_position(sym)
+        status, live = _query_position(broker, sym)
         stored = risk.open_positions.get(sym)
+
+        # ── exchange state unreadable (API error) → never assume flat ──
+        # Leave local state exactly as-is and flag it; clearing or adopting on
+        # an UNKNOWN read would corrupt our view of a live position.
+        if status == "unknown":
+            held = f"{stored.side} {stored.size}" if stored is not None else "flat"
+            msg = f"{sym}: exchange state unavailable — keeping local state ({held})"
+            log.warning(f"[yellow]{msg}[/yellow]")
+            report.actions.append(ReconcileAction(sym, "unknown", msg))
+            if notify and stored is not None:
+                notify(
+                    f"⚠️ {sym}: could not read exchange position — keeping local "
+                    f"state ({held}); reconcile skipped",
+                    level="warning",
+                )
+            continue
 
         # ── both flat ──────────────────────────────────────────────
         if live is None and stored is None:

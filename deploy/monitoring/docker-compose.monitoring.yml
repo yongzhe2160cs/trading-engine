@@ -1,0 +1,64 @@
+# Optional observability overlay: Prometheus (scrapes the dashboard's /metrics)
+# + Grafana (auto-provisioned datasource + a starter dashboard).
+#
+# It is a SEPARATE file (not part of the base stack) so the default deployment
+# stays lean. Merge it onto the base compose to run the monitoring services:
+#
+#   docker compose -f docker-compose.yml \
+#     -f deploy/monitoring/docker-compose.monitoring.yml \
+#     --profile monitoring up -d
+#
+#   Prometheus → http://localhost:9090
+#   Grafana    → http://localhost:3000  (admin / $GRAFANA_ADMIN_PASSWORD, default "admin")
+#
+# Relative paths resolve from the repo root (the base compose file's directory).
+# The `monitoring` profile keeps these opt-in even if the files are merged.
+
+services:
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: trader-prometheus
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      - dashboard
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: trader-grafana
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+  grafana-data:

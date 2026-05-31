@@ -39,6 +39,17 @@ PAPER_LOG = LOG_DIR / "paper_trades.log"
 
 @dataclass
 class PaperPosition:
+    """A simulated open position held by the :class:`PaperBroker`.
+
+    Attributes:
+        symbol: Trading symbol.
+        side: ``"long"`` or ``"short"``.
+        size: Position size in base currency.
+        entry: Simulated entry fill price.
+        sl: Stop-loss level (may be moved by ``update_stop_loss``).
+        tp: Take-profit level.
+    """
+
     symbol: str
     side: str  # "long" | "short"
     size: float
@@ -49,6 +60,26 @@ class PaperPosition:
 
 @dataclass
 class PaperBroker:
+    """A simulated broker that mirrors the :class:`~execution.broker.Broker`
+    interface against real public market data but never places a real order.
+
+    Implements the same method surface the live loop calls (``get_equity``,
+    ``get_position``, ``place_order``, ``close_position``, ``update_stop_loss``,
+    ``cancel_all``, ``fetch_ohlcv``), so it is a drop-in replacement. Every
+    would-be action is logged with a UTC timestamp; SL/TP fills are simulated
+    when live price crosses them; realised PnL accrues to paper ``equity`` and
+    drives subsequent sizing. The price source is injectable (``price_fn``) for
+    network-free testing.
+
+    Attributes:
+        initial_equity: Starting paper equity in USDT.
+        price_fn: Optional ``callable(symbol) -> float | None`` price source;
+            when None, falls back to keyless public ccxt tickers.
+        testnet: Use testnet public data instead of mainnet.
+        log_file: Override path for the trade log (defaults to paper_trades.log).
+        notify: Optional notifier hook.
+    """
+
     initial_equity: float = 10_000.0
     price_fn: object = None  # callable(symbol) -> float|None; None → public ccxt
     testnet: bool = False  # public data: mainnet by default for realism
@@ -110,6 +141,7 @@ class PaperBroker:
     # ── Broker interface ────────────────────────────────────────────────
 
     def get_equity(self) -> float:
+        """Return current simulated equity (initial + realised PnL)."""
         return self.equity
 
     def _close_fill(self, pos: PaperPosition, exit_price: float, reason: str) -> None:
@@ -174,6 +206,12 @@ class PaperBroker:
     def place_order(
         self, symbol, side, size, sl_price, tp_price, order_type="limit", limit_price=None, **kw
     ) -> dict | None:
+        """Simulate an entry order, recording a :class:`PaperPosition`.
+
+        The entry fills at ``limit_price`` if given, else the current live price.
+        Logs the would-be entry and returns a ccxt-like order dict (or None if no
+        price is available). No real order is sent.
+        """
         entry = limit_price if limit_price is not None else self._price(symbol)
         if entry is None:
             self._log(f"WOULD ENTER {symbol} {side} {size} — but no price available; skipped")
@@ -201,6 +239,10 @@ class PaperBroker:
         }
 
     def close_position(self, symbol, side, size) -> dict | None:
+        """Simulate a market close at the live price (signal/manual exit).
+
+        Returns a stub order dict, or None if the symbol is flat.
+        """
         pos = self.positions.get(symbol)
         if pos is None:
             return None
@@ -209,6 +251,7 @@ class PaperBroker:
         return {"id": "PAPER-CLOSE", "symbol": symbol}
 
     def update_stop_loss(self, symbol, sl_price) -> bool:
+        """Move the simulated stop on an open position. True if a position exists."""
         pos = self.positions.get(symbol)
         if pos is None:
             return False
@@ -218,7 +261,9 @@ class PaperBroker:
         return True
 
     def cancel_all(self, symbol) -> None:
+        """Log the (no-op) cancellation of resting orders for *symbol*."""
         self._log(f"WOULD CANCEL all resting orders for {symbol}")
 
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 300) -> list:
+        """Fetch real public OHLCV candles (the simulation uses live data)."""
         return self._public_exchange().fetch_ohlcv(symbol, timeframe, limit=limit)

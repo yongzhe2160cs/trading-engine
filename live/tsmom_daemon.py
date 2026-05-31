@@ -52,6 +52,12 @@ DEFAULT_HEARTBEAT = Path(os.getenv("TSMOM_HEARTBEAT_FILE", str(DATA_DIR / "tsmom
 # churn / spurious reconcile mismatches from float noise).
 _CONTRACT_TOL = 1e-6
 
+# Post-execution fill check: a symbol whose live contracts differ from target by
+# more than this is flagged as drift. Set above plan()'s 1e-4 no-trade threshold
+# (and 4-decimal order rounding) so a leg intentionally left untraded — already
+# within an order's worth of target — is not mistaken for an unfilled order.
+_FILL_TOL = 1e-3
+
 
 @dataclass
 class ReconcileEntry:
@@ -90,6 +96,9 @@ class TsmomDaemon:
         weight_window: int = 720,
         w_max: float = 0.6,
         turnover_lambda: float = 0.0,
+        maker_first: bool = False,
+        maker_attempts: int = 3,
+        maker_wait_seconds: float = 10.0,
         rebalance_hour_utc: int = 0,
         kill_switch_path: str | Path | None = None,
         state_path: str | Path | None = None,
@@ -99,6 +108,7 @@ class TsmomDaemon:
         sleep_fn: Callable[[float], None] = time.sleep,
         now_fn: Callable[[], datetime] | None = None,
         poll_seconds: int = 30,
+        monitor_seconds: int = 300,
         install_signals: bool = True,
     ):
         """
@@ -124,6 +134,13 @@ class TsmomDaemon:
                 (defaults to the three-overlay live config inside ``TsmomTrader``).
             weight_window / w_max / turnover_lambda: optimiser knobs forwarded to
                 ``TsmomTrader`` for the non-equal sizing modes.
+            maker_first: opt-in maker-first execution — rest each rebalance leg
+                as a PostOnly limit (re-quoting the unfilled remainder up to
+                ``maker_attempts`` times, ``maker_wait_seconds`` apart) and cross
+                as a taker only for what is left. Captures the validated maker
+                fee/spread saving; defaults off (plain market orders).
+            maker_attempts / maker_wait_seconds: passive re-quote budget and the
+                wait between attempts before the market fallback.
             rebalance_hour_utc: hour of day (UTC) to rebalance, 0-23.
             kill_switch_path: presence of this file halts + flattens the book.
             state_path / heartbeat_path: override persistence locations (tests).
@@ -133,6 +150,11 @@ class TsmomDaemon:
             notify: ``(msg, level=...)`` alerter; defaults to a no-op.
             sleep_fn / now_fn: injectable clock for testing.
             poll_seconds: granularity of the responsive sleep between windows.
+            monitor_seconds: how often, while sleeping between daily windows, to
+                refresh equity and run the hard breakers (daily-loss / max-drawdown
+                / kill-switch) so the daemon flattens *intra-day* on a breach
+                instead of waiting up to a full day for the next rebalance. 0
+                disables intra-day monitoring (breakers checked only at rebalance).
             install_signals: install SIGTERM/SIGINT handlers (skip in tests).
         """
         self.broker = broker
@@ -151,6 +173,7 @@ class TsmomDaemon:
         self._sleep = sleep_fn
         self._now = now_fn or (lambda: datetime.now(timezone.utc))
         self.poll_seconds = max(1, int(poll_seconds))
+        self.monitor_seconds = max(0, int(monitor_seconds))
         self._running = False
 
         equity = self._read_equity() or 10_000.0
@@ -165,6 +188,9 @@ class TsmomDaemon:
             weight_window=weight_window,
             w_max=w_max,
             turnover_lambda=turnover_lambda,
+            maker_first=maker_first,
+            maker_attempts=maker_attempts,
+            maker_wait_seconds=maker_wait_seconds,
         )
 
         # ── Cross-restart state: reload persisted book + breaker snapshot ──────
@@ -224,6 +250,8 @@ class TsmomDaemon:
             "equity": round(self.risk.equity, 2),
             "drawdown": round(self.risk.drawdown, 4),
             "halted": self.risk._halted,
+            "maker_first": self.trader.maker_first,
+            "last_fills": dict(self.trader.last_fills),
             "last_rebalance": self.book.last_rebalance,
             "open_symbols": [s for s, c in self.book.positions.items() if abs(c) > _CONTRACT_TOL],
         }
@@ -363,12 +391,20 @@ class TsmomDaemon:
 
         equity = self.risk.equity
         orders = self.trader.rebalance(data, equity)
+        target = self.trader.target_book(data, equity)
         # Persist the *full* target book (not just the changed legs) as the new
         # intended holding, so a restart reconciles against the correct target.
-        self.book.positions = self.trader.target_book(data, equity)
+        self.book.positions = target
         self.book.last_rebalance = today
         self._persist()
-        self._heartbeat(orders=len(orders))
+
+        # Post-execution fill verification: confirm the exchange actually reached
+        # the target. A rejected/partial fill (or an order that errored after some
+        # legs went through) would otherwise sit undetected until the next restart
+        # reconcile. We alert but do not mutate the persisted intended book.
+        drift = self.verify_fills(target) if self.execute else []
+
+        self._heartbeat(orders=len(orders), drift=len(drift))
         log.info(
             f"TSMOM rebalance {'EXECUTED' if self.execute else 'DRY RUN'}: "
             f"{len(orders)} order(s) @ equity {equity:.2f}"
@@ -379,7 +415,49 @@ class TsmomDaemon:
                 f"({'live' if self.execute else 'dry run'})",
                 level="info",
             )
-        return {"executed": self.execute, "reason": "", "orders": orders}
+        return {
+            "executed": self.execute,
+            "reason": "",
+            "orders": orders,
+            "drift": drift,
+        }
+
+    def verify_fills(self, target: dict[str, float]) -> list[ReconcileEntry]:
+        """Confirm the exchange book matches ``target`` after execution.
+
+        Reads each symbol's live signed contracts and compares against the
+        intended target. Any deviation beyond ``_FILL_TOL`` (a rejected order, a
+        partial fill, or a leg that errored after earlier legs filled) is logged
+        and alerted so an operator can intervene — the daemon's own startup
+        reconcile would otherwise be the first thing to notice. Returns the list
+        of drifting symbols (empty when every fill landed on target).
+
+        Does not mutate the persisted book: that stays the *intended* target so a
+        restart still reconciles toward where the strategy means to be.
+        """
+        drift: list[ReconcileEntry] = []
+        for data_sym, ex_sym in zip(self.symbols, self._exchange_symbols()):
+            want = float(target.get(ex_sym, 0.0))
+            state = self.broker.get_position_state(ex_sym)
+            if state.status == PositionStatus.UNKNOWN:
+                log.warning(
+                    f"[yellow]{ex_sym}: cannot verify fill — exchange state unavailable[/yellow]"
+                )
+                drift.append(ReconcileEntry(ex_sym, want, float("nan"), "unknown"))
+                continue
+            have = _signed_contracts(state.position)
+            if abs(have - want) > _FILL_TOL:
+                log.warning(
+                    f"[red]{ex_sym}: fill drift — target {want:+.4f}, exchange {have:+.4f} "
+                    f"(Δ {have - want:+.4f})[/red]"
+                )
+                self.notify(
+                    f"⚠️ TSMOM fill drift: {ex_sym} target {want:+.4f} vs "
+                    f"exchange {have:+.4f} — check for a rejected/partial order",
+                    level="warning",
+                )
+                drift.append(ReconcileEntry(ex_sym, want, have, "drift"))
+        return drift
 
     # ------------------------------------------------------------------
     # Daily loop
@@ -403,6 +481,32 @@ class TsmomDaemon:
         else:
             next_fire = target_today
         return max(0.0, (next_fire - now).total_seconds())
+
+    def _intraday_check(self) -> bool:
+        """Mid-window safety poll: refresh equity, run the hard breakers, and
+        flatten immediately if one trips.
+
+        A daily-rebalance daemon otherwise evaluates the breakers only once per
+        window, so a daily-loss / max-drawdown breach (or an operator dropping the
+        kill-switch) mid-day would go unactioned for up to ~24h. This bounds the
+        worst-case reaction time to ``monitor_seconds``. The RiskManager latches
+        the halt, so the next rebalance window stays blocked until an operator
+        resumes. Returns True when a breaker tripped.
+
+        Idempotent across repeated trips: it only flattens (and alerts) while a
+        position is still open, so once the book is flat a still-tripped breaker is
+        a quiet no-op rather than an alert storm every interval.
+        """
+        ok, reason = self.breaker_check()
+        if ok:
+            return False
+        holding = any(abs(c) > _CONTRACT_TOL for c in self.book.positions.values())
+        if holding:
+            log.warning(f"TSMOM intraday breaker tripped ({reason}) — flattening")
+            self._flatten(reason)
+        self._persist()
+        self._heartbeat(blocked=reason, intraday=True)
+        return True
 
     def request_stop(self) -> None:
         """Ask the loop to stop after the current step (signal-safe)."""
@@ -429,11 +533,17 @@ class TsmomDaemon:
             wait = self.seconds_until_next(self._now())
             if wait > 0:
                 slept = 0.0
+                since_monitor = 0.0
                 while slept < wait and self._running:
                     self._heartbeat(sleeping=True, wait_seconds=round(wait - slept))
                     chunk = min(float(self.poll_seconds), wait - slept)
                     self._sleep(chunk)
                     slept += chunk
+                    since_monitor += chunk
+                    if self.monitor_seconds and since_monitor >= self.monitor_seconds:
+                        since_monitor = 0.0
+                        if self._intraday_check():
+                            break  # breaker tripped & flattened; refresh and re-loop
                 continue
             try:
                 self.rebalance_once()

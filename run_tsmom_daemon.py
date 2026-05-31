@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 
 import pandas as pd
 
@@ -97,6 +98,42 @@ def main() -> int:
         default=0.0,
         help="turnover penalty for the optimiser (0 = off)",
     )
+    ap.add_argument(
+        "--maker-first",
+        action="store_true",
+        help="rest rebalance legs as PostOnly maker limits, falling back to market "
+        "(captures the maker fee/spread saving)",
+    )
+    ap.add_argument(
+        "--maker-attempts",
+        type=int,
+        default=3,
+        help="passive PostOnly re-quote attempts before the market fallback",
+    )
+    ap.add_argument(
+        "--maker-wait",
+        type=float,
+        default=10.0,
+        help="seconds to rest each PostOnly limit before re-quoting",
+    )
+    ap.add_argument(
+        "--book-target-vol",
+        type=float,
+        default=None,
+        help="annualised book-level vol target (constant ex-ante portfolio vol; off by default)",
+    )
+    ap.add_argument(
+        "--book-vol-window",
+        type=int,
+        default=168,
+        help="bars for the realised book-vol estimate behind --book-target-vol",
+    )
+    ap.add_argument(
+        "--book-lev-max",
+        type=float,
+        default=2.0,
+        help="cap on the book-level leverage scalar",
+    )
     ap.add_argument("--once", action="store_true", help="run one rebalance then exit")
     ap.add_argument("--no-gate", action="store_true", help="skip the deploy-gate pre-trade check")
     ap.add_argument("--n-boot", type=int, default=1000)
@@ -107,17 +144,32 @@ def main() -> int:
         print("Refusing mainnet execution: pass --confirm-live YES explicitly.")
         return 2
 
+    # Book-level vol targeting is off unless --book-target-vol is passed; when it
+    # is, clone the validated DEPLOY config with the book-vol fields set.
+    params = DEPLOY
+    if args.book_target_vol is not None:
+        params = replace(
+            DEPLOY,
+            book_target_vol=args.book_target_vol,
+            book_vol_window=args.book_vol_window,
+            book_lev_max=args.book_lev_max,
+        )
+
     broker = Broker(testnet=not args.mainnet)
     daemon = TsmomDaemon(
         broker,
         data_provider=make_data_provider(args.dir, args.max_data_age_hours),
         symbols=MAJORS,
         execute=args.execute,
+        params=params,
         sizing_mode=args.sizing_mode,
         dynamic_risk=args.dynamic_risk,
         weight_window=args.weight_window,
         w_max=args.w_max,
         turnover_lambda=args.turnover_lambda,
+        maker_first=args.maker_first,
+        maker_attempts=args.maker_attempts,
+        maker_wait_seconds=args.maker_wait,
         rebalance_hour_utc=args.hour,
         pre_trade_check=None if args.no_gate else make_gate(args.n_boot),
     )

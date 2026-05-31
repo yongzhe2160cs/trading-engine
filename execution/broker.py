@@ -17,6 +17,13 @@ log = get_logger("broker")
 
 
 class PositionStatus(str, Enum):
+    """Explicit outcome of a position query.
+
+    ``UNKNOWN`` is distinct from ``CLOSED`` on purpose: an API error must never
+    be mistaken for "flat", or the trader could re-open a position it already
+    holds. Callers branch on this rather than on a nullable position dict.
+    """
+
     OPEN = "open"
     CLOSED = "closed"
     UNKNOWN = "unknown"
@@ -24,12 +31,31 @@ class PositionStatus(str, Enum):
 
 @dataclass
 class PositionQuery:
+    """Result of :meth:`Broker.get_position_state`.
+
+    Attributes:
+        status: OPEN / CLOSED / UNKNOWN (see :class:`PositionStatus`).
+        position: The raw ccxt position dict when OPEN, else None.
+        error: The exception text when status is UNKNOWN, else None.
+    """
+
     status: PositionStatus
     position: dict | None = None
     error: str | None = None
 
 
 def make_exchange(testnet: bool = TESTNET):
+    """Build a configured ccxt exchange client for linear USDT perps.
+
+    ccxt is imported here (lazily) so importing this module — and the live
+    trader that depends on it — does not require ccxt to be installed.
+
+    Args:
+        testnet: When True, enable sandbox mode (Bybit testnet).
+
+    Returns:
+        A ccxt exchange instance authenticated from the configured API keys.
+    """
     import ccxt
 
     ex = getattr(ccxt, EXCHANGE_ID)(
@@ -47,7 +73,22 @@ def make_exchange(testnet: bool = TESTNET):
 
 
 class Broker:
+    """Thin wrapper over a ccxt Bybit client for order placement and queries.
+
+    Exposes the order/position primitives the live trader and the TSMOM
+    rebalancer need (limit/market entries with attached SL/TP, market closes,
+    trailing-stop updates, position and funding queries). Every exchange call is
+    wrapped so a transient API failure degrades gracefully (logged + safe
+    default) rather than crashing the loop — except position state, which
+    surfaces UNKNOWN so an error is never read as flat.
+    """
+
     def __init__(self, testnet: bool = TESTNET):
+        """Connect to the exchange and load market metadata.
+
+        Args:
+            testnet: When True, use the Bybit testnet sandbox.
+        """
         self.ex = make_exchange(testnet)
         self._load_markets()
 
@@ -110,6 +151,15 @@ class Broker:
         return result.position if result.status == PositionStatus.OPEN else None
 
     def fetch_order(self, order_id: str, symbol: str) -> dict | None:
+        """Fetch a single order by id. Returns None on any API failure.
+
+        Args:
+            order_id: Exchange order id.
+            symbol: Trading symbol the order belongs to.
+
+        Returns:
+            The ccxt order dict, or None if the lookup failed.
+        """
         try:
             return self.ex.fetch_order(order_id, symbol)
         except Exception as e:
@@ -203,6 +253,11 @@ class Broker:
             return False
 
     def cancel_all(self, symbol: str):
+        """Cancel every resting order for *symbol*. Failures are logged, not raised.
+
+        Args:
+            symbol: Trading symbol whose open orders should be cancelled.
+        """
         try:
             self.ex.cancel_all_orders(symbol)
             log.info(f"Cancelled all orders for {symbol}")
@@ -242,6 +297,77 @@ class Broker:
             log.error(f"place_market_order failed {symbol}: {e}")
             return None
 
+    def best_quote(self, symbol: str) -> tuple[float, float] | None:
+        """Top-of-book ``(bid, ask)`` for *symbol*, or ``None`` if unavailable.
+
+        Used by maker-first executors to price a passive (PostOnly) limit on the
+        near side of the book. Best-effort — any exchange error returns ``None``
+        so the caller can fall back to a market order rather than guess a price.
+        """
+        try:
+            t = self.ex.fetch_ticker(symbol)
+        except Exception as e:
+            log.warning(f"best_quote {symbol}: {e}")
+            return None
+        bid, ask = t.get("bid"), t.get("ask")
+        if not bid or not ask:
+            return None
+        return float(bid), float(ask)
+
+    def place_limit_order(
+        self,
+        symbol: str,
+        side: str,
+        size: float,
+        price: float,
+        post_only: bool = False,
+        reduce_only: bool = False,
+    ) -> dict | None:
+        """Place a bare limit order (no attached SL/TP) for target rebalancers.
+
+        Unlike :meth:`place_order` (which always attaches stop-loss/take-profit
+        for the entry/exit trader), this is the limit-order analogue of
+        :meth:`place_market_order`: a continuous rebalancer diffs to a target and
+        does not carry per-trade stops. Set ``post_only=True`` to rest as a maker
+        only — Bybit cancels rather than crossing the spread as a taker.
+        """
+        params = {"reduceOnly": reduce_only}
+        if post_only:
+            params["timeInForce"] = "PostOnly"
+        try:
+            order = self.ex.create_order(
+                symbol=symbol,
+                type="limit",
+                side=side,
+                amount=round(size, 4),
+                price=price,
+                params=params,
+            )
+            tif = params.get("timeInForce", "GoodTillCancel")
+            log.info(
+                f"[green]Limit order ({tif}): {side} {size:.4f} {symbol} "
+                f"@ {price} | id {order['id']}[/green]"
+            )
+            return order
+        except Exception as e:
+            log.error(f"place_limit_order failed {symbol}: {e}")
+            return None
+
+    def filled_amount(self, symbol: str, order: dict) -> float:
+        """Authoritative filled base amount for *order* (re-queries the exchange).
+
+        Returns 0.0 on a missing/unknown order. Used after cancelling a resting
+        maker order to learn how much of it filled before cancellation, so the
+        executor can re-quote only the unfilled remainder.
+        """
+        if not order or "id" not in order:
+            return 0.0
+        latest = self.get_order(symbol, order["id"]) or order
+        try:
+            return float(latest.get("filled") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
     def update_stop_loss(self, symbol: str, sl_price: float) -> bool:
         """
         Move the stop-loss on an open Bybit position (trading stop).
@@ -263,7 +389,31 @@ class Broker:
             return False
 
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 300) -> list:
+        """Fetch recent OHLCV candles from the exchange.
+
+        Args:
+            symbol: Trading symbol, e.g. ``"BTC/USDT:USDT"``.
+            timeframe: ccxt timeframe string, e.g. ``"1h"``.
+            limit: Maximum number of most-recent candles to return.
+
+        Returns:
+            A list of ``[timestamp_ms, open, high, low, close, volume]`` rows.
+        """
         return self.ex.fetch_ohlcv(symbol, timeframe, limit=limit)
+
+    def server_time_ms(self) -> int | None:
+        """Exchange server time in epoch milliseconds, or ``None`` on failure.
+
+        Used by the health checker to detect local clock drift (Bybit rejects
+        requests whose timestamp drifts past its recv_window). Best-effort: any
+        exchange/transport error returns ``None`` so the caller treats it as an
+        unavailable signal rather than a crash."""
+        try:
+            ms = self.ex.fetch_time()
+            return int(ms) if ms is not None else None
+        except Exception as e:
+            log.warning(f"server_time_ms failed: {e}")
+            return None
 
 
 class PostOnlyExecutor:

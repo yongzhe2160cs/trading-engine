@@ -8,7 +8,6 @@ signal:  +1 = long entry, -1 = short entry, 0 = no trade
 import pandas as pd
 import numpy as np
 from config.settings import STRATEGY as P
-from strategy.indicators import adaptive_sl_mult
 
 
 def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
@@ -73,7 +72,17 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
 
     # ── Per-bar adaptive SL/TP multipliers (needed by the edge filter too) ─
     if getattr(p, "atr_sl_adaptive", False) and "atr_pct_rank" in df.columns:
-        sl_mults = df["atr_pct_rank"].apply(lambda r: adaptive_sl_mult(r, p))
+        # Vectorized equivalent of adaptive_sl_mult applied per row: a step
+        # function on the vol-percentile rank. NaN ranks fall through to the
+        # default atr_sl_mult (NaN comparisons are False), matching the scalar
+        # helper exactly while avoiding a 47k-row Python .apply.
+        vr = df["atr_pct_rank"]
+        lo_pct = getattr(p, "atr_sl_lo_pct", 0.33)
+        hi_pct = getattr(p, "atr_sl_hi_pct", 0.67)
+        lo_mult = getattr(p, "atr_sl_lo_mult", 1.5)
+        hi_mult = getattr(p, "atr_sl_hi_mult", 2.5)
+        sl_mults = pd.Series(p.atr_sl_mult, index=df.index, dtype=float)
+        sl_mults = sl_mults.mask(vr < lo_pct, lo_mult).mask(vr > hi_pct, hi_mult)
         tp_mults = sl_mults * (p.atr_tp_mult / p.atr_sl_mult)
     else:
         sl_mults = pd.Series(p.atr_sl_mult, index=df.index)
@@ -137,7 +146,6 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     # sl_mults / tp_mults were computed above (shared with the edge filter),
     # keeping SL/TP in signals consistent with the backtest engine so the live
     # trader always uses the correct (regime-aware) stop distance.
-    trade_mask = df["signal"] != 0
     df["sl_price"] = np.nan
     df["tp_price"] = np.nan
     longs = df["signal"] == 1

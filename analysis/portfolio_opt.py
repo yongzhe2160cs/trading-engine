@@ -39,7 +39,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from strategy.tsmom import TsmomParams, tsmom_net_returns
+from strategy.tsmom import TsmomParams, tsmom_net_returns, book_vol_scalar
 
 # NOTE ON THE OPTIMISER — why pure numpy, not scipy.optimize.
 # The min-variance / MVO weights are a tiny box-constrained QP. The natural tool
@@ -372,6 +372,10 @@ def backtest_weighted(
     weights: pd.DataFrame,
     cost_bps: float = 10.5,
     bars_per_year: int = BARS_PER_YEAR,
+    book_target_vol: float | None = None,
+    book_vol_window: int = 168,
+    book_lev_min: float = 0.0,
+    book_lev_max: float = 2.0,
 ) -> dict:
     """Backtest a weighted combination of sleeve returns.
 
@@ -379,15 +383,29 @@ def backtest_weighted(
     capital reshuffled between sleeves each bar — this is *on top of* the
     within-sleeve costs already inside ``rets``. Equal (constant) weights →
     zero weight turnover → reproduces the plain average baseline.
+
+    ``book_target_vol`` (default ``None`` = off) optionally re-scales the
+    aggregate net book to a constant ex-ante annualised vol, mirroring
+    ``backtest_tsmom_portfolio`` so the two engines stay consistent. The scalar
+    is applied lagged one bar (leak-free) and after the weight-turnover cost.
     """
     w = weights.reindex(rets.index).ffill().fillna(0.0)
     gross = (w * rets).sum(axis=1)
     weight_turnover = w.diff().abs().sum(axis=1).fillna(w.abs().sum(axis=1))
     cost = weight_turnover * cost_bps / 10_000.0
     net = (gross - cost).fillna(0.0)
+    book_lev = pd.Series(1.0, index=net.index)
+    if book_target_vol is not None:
+        book_lev = book_vol_scalar(
+            net, book_target_vol, book_vol_window, bars_per_year, book_lev_min, book_lev_max
+        )
+        net = (book_lev.shift(1).fillna(1.0) * net).fillna(0.0)
     m = book_metrics(net, bars_per_year)
     m["avg_weight_turnover"] = float(weight_turnover.mean())
     m["total_weight_cost"] = float(cost.sum())
     m["net_returns"] = net
     m["weights"] = w
+    m["mean_book_leverage"] = (
+        float(book_lev.shift(1).fillna(1.0).mean()) if book_target_vol is not None else 1.0
+    )
     return m
