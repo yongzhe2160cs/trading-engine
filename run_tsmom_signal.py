@@ -18,6 +18,7 @@ Run: python3 run_tsmom_signal.py --dir data/cache --equity 10000
 """
 from __future__ import annotations
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -35,19 +36,42 @@ DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
                      max_leverage=1.0, rebalance=24)
 
 
+def _positive_float(name: str):
+    def parse(value: str) -> float:
+        parsed = float(value)
+        if not math.isfinite(parsed) or parsed <= 0:
+            raise argparse.ArgumentTypeError(f"{name} must be finite and positive")
+        return parsed
+    return parse
+
+
+def _positive_int(name: str):
+    def parse(value: str) -> int:
+        parsed = int(value)
+        if parsed <= 0:
+            raise argparse.ArgumentTypeError(f"{name} must be positive")
+        return parsed
+    return parse
+
+
+def _missing_symbols(data: dict, symbols: list[str]) -> list[str]:
+    return [symbol for symbol in symbols if symbol not in data]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=MAJORS)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--equity", type=float, default=10_000.0)
-    ap.add_argument("--lookback", type=int, default=DEPLOY.lookback)
-    ap.add_argument("--rebalance", type=int, default=DEPLOY.rebalance)
+    ap.add_argument("--equity", type=_positive_float("equity"), default=10_000.0)
+    ap.add_argument("--lookback", type=_positive_int("lookback"), default=DEPLOY.lookback)
+    ap.add_argument("--rebalance", type=_positive_int("rebalance"), default=DEPLOY.rebalance)
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
-    if not data:
-        print("No data loaded.")
+    missing = _missing_symbols(data, args.symbols)
+    if missing:
+        print(f"Missing cached OHLCV for: {', '.join(missing)}")
         return 1
 
     params = TsmomParams(lookback=args.lookback, vol_window=DEPLOY.vol_window,
