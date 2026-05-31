@@ -1613,3 +1613,141 @@ L2 snapshots as a proxy with a disclaimer.
 - Cross-venue funding divergence / basis (BlockScholes perspective): <https://www.blockscholes.com/crypto-volatility-101>
 - Micro-price and order book imbalance (Stoikov 2009, extended): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=1393472>
 - Order book imbalance as a HF predictor (Cont, Kukanov & Stoikov 2013): <https://www.jstor.org/stable/43304866>
+
+---
+
+## Study X — VPIN flow-toxicity gate for maker adverse-selection control
+
+### Why (research grounding)
+The maker-first rebalance path (PRs #120/#168) deliberately posts limit orders to
+capture the spread, but limit orders are adversely selected by informed flow: when
+a large directional trader (or a liquidation cascade) sweeps the book, the limit
+order fills against the informed direction and immediately loses. The
+**Volume-synchronized Probability of Informed Trading (VPIN)**, introduced by
+Easley, López de Prado & O'Hara (2012), measures order-flow toxicity from the
+signed volume imbalance within equal-volume buckets — it does not require a
+structural model (unlike the classical PIN). Empirically, VPIN spikes 30–60 minutes
+*before* large adverse price moves, making it a practical pre-execution risk signal.
+
+The project logs fills in the `executions` table (Item 3 / PR #147); Study Q adds
+implementation shortfall decomposition. VPIN is the upstream diagnostic that
+would tell us *when* IS was high due to informed flow vs. random noise — it closes
+the loop between execution monitoring (Study Q) and execution decisions
+(do we post maker at all, or skip to taker in this window?).
+
+### Hypothesis
+Elevated VPIN (above the rolling 90th-percentile threshold at rebalance time) is
+associated with significantly higher maker adverse-selection cost (negative
+realized spread, high IS) for TSMOM's limit orders. When VPIN is elevated, the
+expected benefit of the maker-first path turns negative and switching to immediate
+taker execution would reduce net cost. **Prior:** VPIN has been validated on equity
+futures and crypto spot; at the daily rebalance timescale the signal may be stale
+(VPIN is designed for HF applications) — refutation on this ground is expected.
+
+### Mechanism
+Compute VPIN using 1h volume-bucket aggregates (the available granularity):
+`VPIN = |V_buy − V_sell| / V_bucket` averaged over `n = 50` buckets. Use OBV
+divergence (close vs prev_close direction × volume) to classify buy vs sell volume
+in the absence of tick data (`V_buy ≈ V × (close > open)`, a standard approximation
+for OHLCV data). Compute the rolling 90th percentile of VPIN over the prior 30 days.
+
+Gate test: at each rebalance event in the backtest/replay, flag whether VPIN was
+above/below threshold; compare IS (from Study Q decomposition) across the two
+groups. Secondary: in-simulation, disable maker-first in high-VPIN bars and compare
+net execution cost.
+
+### Files (research only)
+- `analysis/research/research_vpin.py` — VPIN estimator (OHLCV-based), threshold
+  calibration, comparison of IS conditioned on VPIN quintile; writeup
+  `analysis/research_vpin.md`.
+
+### Falsification / acceptance bar
+- **VPIN predictive validity:** Spearman correlation between VPIN[t] and
+  `|next_1h_return[t]|` must be significant (p < 0.05, HAC corrected). If VPIN
+  has no contemporaneous relationship with short-horizon realized vol, it is not
+  a useful toxicity proxy with OHLCV data — refute.
+- **IS-conditional difference:** mean IS for high-VPIN rebalances must be
+  statistically higher (t-test p < 0.10 on available executions sample) than
+  low-VPIN rebalances. If not significant, the hypothesis is not supported at
+  current order volume — defer to accumulate more live fills.
+- **No look-ahead in VPIN:** VPIN at rebalance time uses only data available
+  before order submission (lag the VPIN by at least one bucket). Assert this
+  explicitly in code.
+- **Adopt** (as a maker-first inhibitor): only if both predictive validity and IS
+  conditional difference are confirmed, AND the net Sharpe with the gate ≥ the net
+  Sharpe without (taker cost penalty must not outweigh the IS saving).
+
+---
+
+## Study Y — Beveridge-Nelson trend/cycle decomposition as a cleaner momentum signal
+
+### Why (research grounding)
+The TSMOM signal is `sign(sum of trailing log-returns over lb bars)` — equivalently,
+it follows the **cumulative price change** over a window. But any I(1) price series
+can be decomposed into a **permanent** (random walk, true trend) component and a
+**transitory** (mean-reverting, cycle) component via the Beveridge-Nelson (1981)
+decomposition. A positive total return over `lb` bars could be driven by either:
+(a) a genuine trend increment in the permanent component → follow it; or (b) a
+temporary overshoot in the transitory component that will mean-revert → fade it.
+
+The current signal ignores this distinction: when the cycle component has
+temporarily inflated the cumulative return, the TSMOM signal reads "positive
+trend" but is actually chasing noise that will reverse. Extracting the permanent
+component via a local-level state-space model (Kalman filter) or the
+Watson (1986) spectral estimator would give a momentum signal that is
+*intrinsically* de-noised. This is categorically different from fractional
+differencing (Study M), which addresses stationarity of the input feature, not the
+permanent/transitory decomposition of the price level itself.
+
+References: Beveridge & Nelson (1981) *J. of Monetary Economics*; Watson (1986)
+*J. of Econometrics*; Morley, Nelson & Zivot (2003, *ReStat*) for the state-space
+form; Engel & Hamilton (1990) for the regime-switching variant.
+
+### Hypothesis
+A momentum signal constructed from the *permanent* component of the price series
+(via Kalman-filtered random walk extraction) has higher IC and lower false-signal
+rate than the raw return-based signal, because it ignores transitory overshoots.
+**Prior:** for a high-volatility asset like SOL, the signal/noise ratio is low and
+the transitory component is large — the BN decomposition may improve IC materially.
+For BTC (lower vol, cleaner trend), the improvement may be smaller. The hypothesis
+is plausible but the Kalman filter adds a tuning parameter (signal/noise variance
+ratio `q = σ²_η / σ²_ε`) that must be estimated from data, introducing a new
+overfitting surface.
+
+### Mechanism
+Model the log-price as `p_t = μ_t + c_t` where `μ_t = μ_{t-1} + η_t` (random
+walk, permanent component) and `c_t` is AR(1) (transitory component). Estimate
+the system via maximum likelihood (EM algorithm or scipy.optimize on the Kalman
+likelihood). Extract the filtered `μ̂_t` series. Construct the BN-momentum signal:
+`signal_BN = sign(μ̂_t − μ̂_{t−lb})` — same structure as current TSMOM but
+substituting the permanent-component increment for the raw return.
+
+Sweep `lb ∈ {168, 336, 504, 720}` and `q ∈ {0.01, 0.05, 0.10, 0.20}` (the
+signal/noise ratio controlling how responsive the Kalman filter is). Estimate `q`
+in-sample per asset; use fixed estimate in OOS. Also try the closed-form BN
+decomposition from Morley et al. (2003) as a check.
+
+Use purged CV (Study O infrastructure) throughout; hold the last 20% strictly OOS.
+
+### Files (research only)
+- `analysis/research/research_bn_decomp.py` — Kalman-filter BN decomposition,
+  sweep, OOS comparison vs raw TSMOM; writeup `analysis/research_bn_decomp.md`.
+
+### Falsification / acceptance bar
+- **Filter validity check:** the permanent component `μ̂_t` must be I(1) and the
+  transitory `ĉ_t = p_t − μ̂_t` must be stationary (ADF p < 0.05 per asset).
+  If the decomposition fails this basic check, the model is misspecified — refute.
+- **IC improvement required:** the information coefficient (rank correlation of
+  `signal_BN[t]` with `next_24h_return[t]`) must exceed the raw TSMOM IC by ≥ 0.01
+  in absolute terms under purged OOS — a threshold small enough to be economically
+  meaningful but requiring a clean directional improvement.
+- **No parameter creep:** if IC is only positive for the one (lb, q) pair that was
+  also best in-sample, refute as overfitted. Require IC > raw TSMOM IC for ≥ 3 of
+  the 16 (lb, q) grid points in OOS.
+- **Adopt** only if OOS Sharpe improvement is > 0.10 and confirmed on SOL+ETH
+  individually (BTC allowed to be neutral given its lower-vol regime).
+
+## Sources (this round)
+- VPIN flow toxicity / Easley, López de Prado & O'Hara (2012): <https://academic.oup.com/rfs/article/25/5/1457/1572899>
+- Beveridge-Nelson decomposition (1981): <https://www.sciencedirect.com/science/article/pii/0304393281900162>
+- State-space BN decomposition / Morley, Nelson & Zivot (2003): <https://direct.mit.edu/rest/article-abstract/85/3/664/57511>
