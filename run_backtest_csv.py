@@ -20,6 +20,7 @@ from config.settings import STRATEGY, RISK, SYMBOLS, TIMEFRAME, RESULTS_DIR
 from config.validate import print_validation_report
 from data.csv_loader import load_ohlcv_csv, load_multiple_csv
 from backtest.engine import run_backtest
+from analysis.montecarlo import simulation_count_arg
 from utils.logger import get_logger
 
 log = get_logger("run_backtest_csv")
@@ -35,7 +36,7 @@ def main():
     ap.add_argument("--report", action="store_true", help="write HTML report per symbol")
     ap.add_argument("--export-trades", action="store_true",
                     help="write per-symbol trade journal CSV to results/")
-    ap.add_argument("--mc", type=int, default=0,
+    ap.add_argument("--mc", type=simulation_count_arg, default=0,
                     help="Monte-Carlo bootstrap sims per symbol (0 = off)")
     # Strategy overrides (default = shipped config)
     ap.add_argument("--no-adx-filter", action="store_true",

@@ -1,6 +1,7 @@
 """
 Tests for analysis/montecarlo.py — bootstrap distribution of outcomes.
 """
+import argparse
 import numpy as np
 import pytest
 
@@ -10,7 +11,7 @@ import pandas as pd
 from data.synthetic import make_gbm_series
 from config.settings import StrategyParams
 from backtest.engine import run_backtest, Trade
-from analysis.montecarlo import bootstrap, format_report
+from analysis.montecarlo import bootstrap, format_report, simulation_count_arg
 
 
 P = StrategyParams(adx_filter=False)
@@ -76,3 +77,26 @@ class TestBootstrap:
         r = _result_with_pnls([10, -5, 8])
         txt = format_report(bootstrap(r, n_sims=100, seed=5))
         assert "Monte Carlo" in txt and "P(loss)" in txt
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"n_sims": 0},
+            {"n_sims": 100_001},
+            {"dd_thresholds": (0,)},
+            {"dd_thresholds": (float("nan"),)},
+        ],
+    )
+    def test_rejects_invalid_workloads_and_thresholds(self, kwargs):
+        with pytest.raises(ValueError):
+            bootstrap(_result_with_pnls([10, -5, 8]), **kwargs)
+
+    def test_rejects_non_finite_trade_pnl(self):
+        with pytest.raises(ValueError, match="PnL"):
+            bootstrap(_result_with_pnls([float("nan")]))
+
+
+@pytest.mark.parametrize("value", ["-1", "100001", "nope"])
+def test_simulation_count_arg_rejects_invalid_values(value):
+    with pytest.raises(argparse.ArgumentTypeError):
+        simulation_count_arg(value)
