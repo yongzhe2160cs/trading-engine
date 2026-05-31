@@ -2557,3 +2557,133 @@ a more general regime-change detector.
 - CUSUM / Page-Hinkley original paper (Page 1954): <https://www.jstor.org/stable/2333009>
 - P&L Lorenz / Gini concentration (practitioner): <https://en.wikipedia.org/wiki/Gini_coefficient>
 - Sequential change detection for trading / Spokoiny (2009): <https://www.jstor.org/stable/20441473>
+
+---
+
+## Study LL — Signal EMA smoothing to reduce flip-flopping and unnecessary turnover
+
+### Why (research grounding)
+The TSMOM signal is a multi-scale sign blend (a weighted average of
+`sign(trailing_return_lb)` across lookbacks). When the signal is near zero —
+e.g., the 720h return is a small positive — it flips sign with a single adverse
+bar, triggering a full position reversal and paying the round-trip cost twice
+(once to exit, once to re-enter). The MVO+turnover win from PR #30 showed that
+**turnover reduction is the primary lever for net Sharpe improvement** in this
+strategy; the turnover penalty in MVO addressed cross-asset churn. Signal EMA
+smoothing addresses a different source of churn: *temporal flip-flopping* of
+a single asset's signal near the boundary.
+
+A **simple EMA filter** on the daily signal value — `s_ema[t] = λ·s[t] + (1−λ)·s_ema[t-1]`
+— produces a signal that is slower to flip but carries more inertia in a trend.
+This is the "momentum in momentum" concept: if yesterday's signal was +1 and
+today's raw signal is −0.1 (near-flip), the EMA still yields a positive smoothed
+signal, avoiding an expensive position reversal. The trade-off is signal lag:
+the EMA introduces delay in detecting genuine trend reversals.
+
+The no-trade band study (R14) was refuted as "no robust improvement" — but it used
+a *position* dead zone. Signal EMA is a different mechanism (temporal smoothing of
+the signal, not a position-level threshold), so the prior refutation does not apply.
+
+### Hypothesis
+An EMA filter with `λ ∈ {0.5, 0.7, 0.8, 0.9}` (half-life of 1, 2, 3, and 6
+days respectively) reduces annualised turnover by 10–30% while sacrificing
+< 0.05 Sharpe, yielding a net Sharpe improvement of 0.02–0.10 after accounting
+for transaction cost savings. **Prior:** the impact is expected to be small at
+the daily rebalance frequency (one flip per day is not catastrophic), but the
+direction (turnover ↓, net Sharpe ↑) should be unambiguous.
+
+### Mechanism
+Apply the EMA filter to the portfolio signal (the weighted-average signal across
+lookbacks, *before* the vol-targeting step). Use `position_direction = sign(s_ema[t])`
+(still binary, just smoother). Sweep λ and compare: gross Sharpe, net Sharpe
+(with cost model from backtest), annualised turnover, max-DD.
+
+Important: the EMA must be computed purely on **in-sample** signal history — no
+look-ahead. The filtered signal at bar `t` uses only `s[t], s[t-1], ...`.
+
+### Files (research only)
+- `analysis/research/research_signal_ema.py` — λ sweep, turnover vs. net Sharpe
+  table, position-flip analysis; writeup `analysis/research_signal_ema.md`.
+
+### Falsification / acceptance bar
+- **Turnover improvement required:** annualised turnover must decrease by ≥10%
+  for at least two λ values in the sweep; if not, the signal is already
+  smooth enough and EMA adds only lag.
+- **Net Sharpe ≥ baseline:** net-Sharpe (post-cost) with EMA must exceed the
+  baseline net-Sharpe; if not, the lag damage exceeds the cost saving — refute.
+- **No look-ahead in EMA:** the EMA recursion must be verified to use only data
+  available at each bar; add a test that reverses the time series and shows the
+  EMA output changes (confirming causal ordering).
+- **Adopt** only if net-Sharpe improvement ≥ 0.03 at the selected λ, confirmed
+  under purged OOS on the last 25% of the backtest period.
+
+---
+
+## Study MM — Funding-adjusted return attribution: momentum P&L vs. carry P&L
+
+### Why (research grounding)
+The backtests simulate funding cost as a drag (`funding_bps × |position|` per
+8h interval, as a fixed cost). But funding rate *also depends on position
+direction*: a long position in a positive-funding market pays funding, while a
+short position *receives* funding. TSMOM's signal is a trend signal; it is long
+when prices have been rising, which is exactly when funding tends to be positive
+(the crowd is long and paying longs to be long). This means TSMOM is
+*structurally* long into funding payment headwinds much of the time.
+
+A funding-adjusted return decomposition answers: "Of the gross P&L, how much
+comes from the mark-to-market price movement (momentum return) vs. the
+accumulated funding payments (carry)?". The funding carry study (memory
+`new_data_sources`) was refuted as a *standalone* strategy, but this study is
+not asking whether carry is a standalone alpha — it is asking **how much of the
+reported TSMOM Sharpe is actually carry** (which would disappear if funding were
+neutral or inverted). If 30% of the Sharpe is carry-derived, the strategy has
+hidden exposure to funding regime flips.
+
+This is standard practice in managed-futures attribution — decomposing "trend" vs.
+"carry" contributions. Koijen et al. (2018, "Carry") formalize this for futures;
+the same decomposition applies to crypto perpetual futures.
+
+### Hypothesis
+TSMOM's reported Sharpe contains a modest carry component (< 15%) because while
+the strategy is often long in positive-funding regimes, the 720h lookback means
+it is also short in bearish periods when funding can also be positive (shorts
+receiving funding). The carry component is therefore partially self-cancelling
+and the *majority* of the Sharpe is momentum. **Prior:** the funding carry study
+showed funding is noise as a standalone; as a TSMOM component, it is expected to
+be a small positive contributor.
+
+### Mechanism
+For each bar `t`: `total_return[t] = mtm_return[t] + carry_return[t]` where
+`mtm_return[t] = position[t] × price_change[t]` and `carry_return[t] = position[t] ×
+funding_rate[t] × (-1 if long else +1)`. Sum both components over the full
+backtest and compute their respective Sharpe ratios. Also compute the Pearson
+correlation between `signal[t]` and `funding_rate[t]` to quantify how often
+TSMOM is aligned with or against the funding crowd.
+
+Report: total Sharpe, momentum-only Sharpe, carry-only Sharpe, carry-adjusted
+Sharpe (assuming zero carry). Repeat per asset (SOL/ETH/BTC) and for the book.
+
+### Files (research only)
+- `analysis/research/research_carry_attribution.py` — P&L decomposition,
+  per-asset tables, signal-funding correlation; writeup
+  `analysis/research_carry_attribution.md`.
+
+### Falsification / acceptance bar
+- **Accounting identity:** `sum(total_return) = sum(mtm_return) + sum(carry_return)`
+  must hold exactly (not approximately); assert this in code.
+- **Carry component bounded:** if carry accounts for > 30% of total Sharpe, this
+  is a **major finding** — the strategy has significant hidden carry exposure and
+  its performance during funding inversions (e.g. sustained negative BTC funding,
+  which occurred during the 2022 bear market) warrants a specific alert.
+- **Funding data coverage:** the attribution requires per-8h funding rate data;
+  if the Binance Vision funding cache does not cover the full backtest period,
+  flag the gap and run on the covered sub-period only.
+- **No strategy change implied:** this is a diagnostic study, not a strategy
+  modification. The output informs *how to interpret live P&L* (momentum P&L
+  vs. carry P&L) and whether a carry-inversion scenario warrants a specific alert
+  in the live metrics dashboard.
+
+## Sources (this round)
+- Signal smoothing and momentum lag (practitioner): <https://blog.thinknewfound.com/2016/11/risk-managed-momentum/>
+- Carry / Koijen, Moskowitz, Pedersen & Vrugt (2018, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X18300807>
+- Funding rate and perpetual futures basis (Deribit/BlockScholes): <https://insights.deribit.com/market-research/funding-rates-explained/>
