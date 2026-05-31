@@ -17,7 +17,12 @@ from core.data_manager import DataManager, _PROJECT_ROOT  # noqa: E402
 
 
 def test_project_root_is_repo_not_hardcoded():
-    assert _PROJECT_ROOT.endswith("trader")
+    # Don't assert on the folder name — it differs between local ("trader") and
+    # CI ("trading-engine"). Just confirm it's a real directory and not the old
+    # hardcoded user path.
+    assert os.path.isdir(_PROJECT_ROOT), (
+        f"_PROJECT_ROOT is not a real directory: {_PROJECT_ROOT!r}"
+    )
     assert "agy/trading" not in _PROJECT_ROOT
 
 
