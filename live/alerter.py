@@ -421,6 +421,33 @@ class Alerter:
             data={"pnl": pnl, "pnl_pct": pnl_pct, "equity": equity},
         )
 
+    def alert_funding_breakeven(
+        self, cumulative_funding: float, breakeven_funding: float, overshoot: float
+    ) -> bool:
+        """
+        Warn when cumulative realised funding has run past the break-even accrual.
+
+        `overshoot` is the fraction over break-even (0.20 == funding is 20% above
+        the budget). Throttled by the standard window so a sustained breach pings
+        at most hourly rather than every tick.
+        """
+        return self.send(
+            type="funding_breakeven",
+            title="⚠️ Realised funding over break-even",
+            message=(
+                f"Cumulative funding {cumulative_funding:.4f} USDT vs break-even "
+                f"{breakeven_funding:.4f} USDT ({overshoot:+.0%} over). The modeled "
+                f"edge assumes funding stays at/below break-even — review exposure."
+            ),
+            level="warning",
+            dedup_key="funding_breakeven",
+            data={
+                "cumulative_funding": cumulative_funding,
+                "breakeven_funding": breakeven_funding,
+                "overshoot": overshoot,
+            },
+        )
+
     def maybe_daily_summary(self, now: datetime, pnl: float, pnl_pct: float, equity: float) -> bool:
         """
         Fire the daily summary once per UTC day, the first time it's called on

@@ -44,6 +44,9 @@ data/cache/*.parquet
 alerts.log
 data/alerts.db
 
+# Live metrics runtime artifacts
+data/metrics.db
+
 # OS-specific
 .DS_Store
 .DS_Store?

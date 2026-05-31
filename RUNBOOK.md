@@ -149,6 +149,20 @@ tail -f logs/monitor_alerts.log              # monitor-raised alerts
 The trader logs a tick line each poll: timestamp, equity, drawdown, and per-symbol
 decisions (entry, trailing-SL push, blocks with reason).
 
+### Live metrics & realised funding
+
+Every tick the loop also records a snapshot (equity, open/realised PnL, realised
+funding) to `data/metrics.db` via `live/metrics.py`, so there is a queryable
+time-series — not just log lines. The recorder accrues a funding break-even
+budget at the validated ~0.7 bp/8h rate on the open notional and compares it to
+the funding the exchange actually charged; once realised funding runs >20% past
+break-even it raises a `funding_breakeven` alert through the alerter.
+
+```bash
+curl -s localhost:8080/api/metrics/live | jq '.funding'   # green/red + ratio
+curl -s localhost:8080/metrics                            # Prometheus scrape
+```
+
 ### The dashboard (optional, read-only views)
 
 ```bash
@@ -156,7 +170,9 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8080
 ```
 
 Use `/api/tsmom/signal`, `/api/tsmom/backtest`, `/api/tsmom/gate` to view the
-validated book's state. These are read-only and independent of the live loop.
+validated book's state. `/api/metrics/live` (equity curve + funding status) and
+`/metrics` (Prometheus) expose the live time-series. These are read-only and
+independent of the live loop.
 
 ---
 
@@ -334,7 +350,9 @@ The validated survivor is **not yet live**. To deploy it:
    funding.
 3. **Monitor realised funding** against the ~0.7 bp/8h break-even; the modeled
    drag is a conservative upper bound, so real performance should be *better*,
-   but watch it.
+   but watch it. This is now tracked automatically — `live/metrics.py` records
+   realised funding vs the break-even budget each tick and the dashboard surfaces
+   a green/red status at `/api/metrics/live` (it also alerts at >20% over).
 4. Gate the cutover on `tsmom_gate` PASS and a clean testnet fortnight.
 
 Until then, treat the EMA live loop as a measurement instrument, not an
