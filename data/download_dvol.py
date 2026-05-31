@@ -35,6 +35,8 @@ import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
+from data.atomic_io import atomic_write
+
 URL = "https://www.deribit.com/api/v2/public/get_volatility_index_data"
 CACHE = Path(__file__).parent / "cache"
 _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
@@ -80,7 +82,7 @@ def download(currency: str, interval: str, start_ms: int, out_dir: Path) -> int:
         return 0
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{currency}_dvol_{interval}.csv"
-    with out.open("w", newline="") as f:
+    with atomic_write(out, mode="w") as f:
         w = csv.writer(f)
         w.writerow(["timestamp", "dvol_open", "dvol_high", "dvol_low", "dvol_close"])
         for ts in sorted(rows):
