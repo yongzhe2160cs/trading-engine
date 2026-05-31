@@ -71,6 +71,30 @@ def main() -> int:
     ap.add_argument("--mainnet", action="store_true")
     ap.add_argument("--confirm-live", default="", help="required value YES for mainnet execution")
     ap.add_argument("--hour", type=int, default=0, help="UTC hour to rebalance (0-23)")
+    ap.add_argument(
+        "--sizing-mode",
+        choices=("equal", "mvo", "risk-parity"),
+        default="equal",
+        help="portfolio weighting across the TSMOM sleeves (default: equal/1-N)",
+    )
+    ap.add_argument(
+        "--dynamic-risk",
+        action="store_true",
+        help="apply the vol-regime/drawdown/correlation gross-exposure overlays to sizing",
+    )
+    ap.add_argument(
+        "--weight-window",
+        type=int,
+        default=720,
+        help="trailing window (bars) for the mvo/risk-parity optimiser",
+    )
+    ap.add_argument("--w-max", type=float, default=0.6, help="per-sleeve weight cap (mvo/risk-parity)")
+    ap.add_argument(
+        "--turnover-lambda",
+        type=float,
+        default=0.0,
+        help="turnover penalty for the optimiser (0 = off)",
+    )
     ap.add_argument("--once", action="store_true", help="run one rebalance then exit")
     ap.add_argument("--no-gate", action="store_true", help="skip the deploy-gate pre-trade check")
     ap.add_argument("--n-boot", type=int, default=1000)
@@ -87,6 +111,11 @@ def main() -> int:
         data_provider=make_data_provider(args.dir, args.max_data_age_hours),
         symbols=MAJORS,
         execute=args.execute,
+        sizing_mode=args.sizing_mode,
+        dynamic_risk=args.dynamic_risk,
+        weight_window=args.weight_window,
+        w_max=args.w_max,
+        turnover_lambda=args.turnover_lambda,
         rebalance_hour_utc=args.hour,
         pre_trade_check=None if args.no_gate else make_gate(args.n_boot),
     )
