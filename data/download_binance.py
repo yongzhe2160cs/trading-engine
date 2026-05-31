@@ -16,13 +16,14 @@ Examples:
 from __future__ import annotations
 
 import argparse
-import csv
 import sys
 import time
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
+
+from data.atomic_io import atomic_write_csv
 
 BASE = "https://data-api.binance.vision/api/v3/klines"
 # Bybit-style perp symbol label that config.SYMBOLS uses, keyed by spot symbol.
@@ -96,13 +97,13 @@ def download(symbol: str, interval: str, start_ms: int, out_dir: Path) -> Path:
 
     label = PERP_LABEL.get(symbol, symbol)
     out_path = out_dir / f"{label}_{interval}.csv"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["timestamp", "open", "high", "low", "close", "volume"])
-        for k in rows:
-            # kline: [openTime, o, h, l, c, v, closeTime, ...]
-            w.writerow([k[0], k[1], k[2], k[3], k[4], k[5]])
+    # Atomic write: a crash mid-write must not truncate an existing cache file.
+    # kline rows are [openTime, o, h, l, c, v, closeTime, ...]; keep first 6 cols.
+    atomic_write_csv(
+        out_path,
+        ([k[0], k[1], k[2], k[3], k[4], k[5]] for k in rows),
+        header=["timestamp", "open", "high", "low", "close", "volume"],
+    )
     span0 = datetime.fromtimestamp(rows[0][0] / 1000, timezone.utc)
     span1 = datetime.fromtimestamp(rows[-1][0] / 1000, timezone.utc)
     print(
