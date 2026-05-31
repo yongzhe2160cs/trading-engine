@@ -122,3 +122,88 @@ class TestRunOnceAndAlert:
         contents = alert_log.read_text()
         assert "loop_running" in contents
         assert sent and sent[0][0] == "critical"
+
+
+class TestAdditionalChecks:
+    def test_heartbeat_without_timestamp_fails(self, hb_path):
+        # A heartbeat file present but missing its timestamp can't prove liveness.
+        hb_path.write_text('{"equity": 1}', encoding="utf-8")
+        mon = HealthMonitor(broker=None)
+        c = mon.check_loop_running()
+        assert not c.ok and "no timestamp" in c.detail
+
+    def test_side_diff_detected(self, monkeypatch):
+        monkeypatch.setattr(
+            mon_mod, "load_state", lambda: {"BTC/USDT:USDT": _pos("BTC/USDT:USDT", "long", 1.0)}
+        )
+        broker = MockBroker(positions={"BTC/USDT:USDT": {"side": "short", "contracts": 1.0}})
+        mon = HealthMonitor(broker=broker, symbols=["BTC/USDT:USDT"])
+        c = mon.check_positions_match()
+        assert not c.ok and "side differs" in c.detail
+
+
+class TestRunLoop:
+    def test_run_loops_until_keyboard_interrupt(self, hb_path, tmp_path, monkeypatch):
+        write_heartbeat({}, path=hb_path)
+        monkeypatch.setattr(mon_mod, "load_state", lambda: {})
+        calls = {"n": 0}
+
+        def fake_sleep(_s):
+            calls["n"] += 1
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(mon_mod.time, "sleep", fake_sleep)
+        mon = HealthMonitor(
+            broker=MockBroker(positions={}),
+            symbols=["BTC/USDT:USDT"],
+            max_heartbeat_age=300,
+            alert_log=tmp_path / "a.log",
+            notify=None,
+        )
+        mon.run(interval=1)  # KeyboardInterrupt is caught internally → returns
+        assert calls["n"] == 1
+
+
+class TestBuildBrokerAndCli:
+    def test_build_broker_constructs_with_testnet_flag(self, monkeypatch):
+        import execution.broker as eb
+
+        captured: dict = {}
+
+        class FakeBroker:
+            def __init__(self, testnet=True):
+                captured["testnet"] = testnet
+
+        monkeypatch.setattr(eb, "Broker", FakeBroker)
+        b = mon_mod._build_broker(testnet=True)
+        assert isinstance(b, FakeBroker) and captured["testnet"] is True
+
+    def test_main_once_no_broker_healthy(self, hb_path):
+        write_heartbeat({}, path=hb_path)
+        assert mon_mod.main(["--once", "--no-broker", "--max-age", "300"]) == 0
+
+    def test_main_once_unhealthy_returns_one(self, hb_path, tmp_path, monkeypatch):
+        # No heartbeat → loop_running fails → rc 1. Redirect the alert log to tmp.
+        monkeypatch.setattr(mon_mod, "ALERT_LOG", tmp_path / "a.log")
+        assert mon_mod.main(["--once", "--no-broker", "--max-age", "60"]) == 1
+
+    def test_main_builds_broker_for_check(self, hb_path, monkeypatch):
+        write_heartbeat({}, path=hb_path)
+        monkeypatch.setattr(mon_mod, "load_state", lambda: {})
+        monkeypatch.setattr(mon_mod, "_build_broker", lambda testnet: MockBroker(positions={}))
+        assert mon_mod.main(["--once", "--mainnet", "--max-age", "300"]) == 0
+
+    def test_main_broker_build_failure_falls_back(self, hb_path, monkeypatch):
+        write_heartbeat({}, path=hb_path)
+
+        def boom(testnet):
+            raise RuntimeError("no network")
+
+        monkeypatch.setattr(mon_mod, "_build_broker", boom)
+        # Falls back to heartbeat-only; fresh beat → healthy → rc 0.
+        assert mon_mod.main(["--once", "--max-age", "300"]) == 0
+
+    def test_main_run_loop_path(self, hb_path, monkeypatch):
+        write_heartbeat({}, path=hb_path)
+        monkeypatch.setattr(mon_mod.time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
+        assert mon_mod.main(["--interval", "1", "--no-broker"]) == 0
