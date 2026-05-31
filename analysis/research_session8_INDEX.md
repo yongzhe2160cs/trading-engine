@@ -96,3 +96,16 @@ R13), execution (R14), and options-derived signals (R15,R16) — fails the OOS-n
 discipline. The deployed TSMOM book is robust and already harvests the one real
 edge (the shared crypto trend factor). The single OOS-alive signal (VRP) was
 shown to be 5-day tail luck. Recommend no changes to the live book.
+
+## Robustness / overfitting audit (R17–R18)
+
+| # | Study | Result | Key number |
+|---|---|---|---|
+| R17 | Lookback ensemble vs single-720 | **overfit caution** | lb=720 (1.36) is an isolated peak; neighbours 360/540/1080 = 0.39/0.58/0.45; blend 0.79 |
+| R18 | vol_window & rebalance sensitivity | **robust plateaus** | vol_window 168-720 → 1.27-1.37; rebalance 12-24 → 1.36-1.38; overfit is lookback-only |
+
+**Deployment takeaway (R17+R18):** the overfitting exposure is isolated to the
+single lookback=720 choice (a sharp peak), while the vol-targeting and rebalance
+machinery are robust plateaus. Keep the config but **size the live book below its
+backtest Sharpe — plan for ≈0.6–0.8, not 1.36** — reinforcing the prior
+overfitting audit's "size below backtest" guidance.
