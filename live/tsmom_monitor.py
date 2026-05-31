@@ -39,6 +39,11 @@ from live.tsmom_daemon import _CONTRACT_TOL, _signed_contracts
 from live.tsmom_state import load_book
 from utils.logger import get_logger
 from utils.notifier import notify as _default_notify
+from utils.obs_log import log_event
+
+# Component tag for the structured daemon-health events (see utils.obs_log +
+# GET /api/logs?component=tsmom_monitor).
+_OBS = "tsmom_monitor"
 
 log = get_logger("tsmom_monitor")
 
@@ -97,6 +102,10 @@ class TsmomDaemonMonitor:
         self.alert_log = Path(alert_log) if alert_log is not None else ALERT_LOG
         self.notify = notify
         self._now = now_fn or (lambda: datetime.now(timezone.utc))
+        # Previous health verdict, so run_once emits a structured event only on a
+        # *transition* — a 60s poll that re-logged the same degraded state every
+        # cycle would flood /api/logs. None = no verdict observed yet.
+        self._prev_healthy: bool | None = None
 
     # ── individual checks ──────────────────────────────────────────────
 
@@ -234,12 +243,26 @@ class TsmomDaemonMonitor:
     def run_once(self) -> bool:
         """Run all checks. Alert on each failure. Return True if all healthy."""
         healthy = True
+        failed: list[dict] = []
         for c in self.check():
             if c.ok:
                 log.info(f"[green]{c}[/green]")
             else:
                 healthy = False
+                failed.append({"name": c.name, "detail": c.detail})
                 self._alert(f"{c.name}: {c.detail}", level="critical")
+
+        # Emit a structured event only when the verdict changes, so a persistent
+        # degraded state logs once (with the failing checks) rather than every
+        # poll. The notifier/alerter still fire each cycle via _alert above.
+        if healthy != self._prev_healthy:
+            if healthy:
+                # Skip a spurious "recovered" on the very first healthy poll.
+                if self._prev_healthy is not None:
+                    log_event(_OBS, "health_recovered", level="warning")
+            else:
+                log_event(_OBS, "health_degraded", level="critical", failed=failed)
+            self._prev_healthy = healthy
         return healthy
 
     def run(self, interval: float = 60.0) -> None:
