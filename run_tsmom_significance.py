@@ -31,7 +31,7 @@ import pandas as pd
 from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
-from analysis.significance import significance_report, format_report
+from analysis.significance import bootstrap_count_arg, significance_report, format_report
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 PERIODS_PER_YEAR = 365  # daily returns
@@ -60,7 +60,7 @@ def main():
                     help="per-8h funding drag on |position| (0 to disable)")
     ap.add_argument("--rebalance", type=int, default=24,
                     help="bars between position updates (24 = daily on 1h data)")
-    ap.add_argument("--n-boot", type=int, default=5000)
+    ap.add_argument("--n-boot", type=bootstrap_count_arg, default=5000)
     args = ap.parse_args()
     configs = build_configs(args.rebalance)
 

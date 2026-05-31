@@ -32,7 +32,7 @@ from data.csv_loader import load_multiple_csv
 from data.download_dvol import load_dvol_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from strategy.iv_overlay import tsmom_net_returns_iv
-from analysis.significance import significance_report, annualised_sharpe
+from analysis.significance import annualised_sharpe, bootstrap_count_arg, significance_report
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 DVOL_FOR = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}  # SOL has no DVOL
@@ -95,7 +95,7 @@ def main():
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS))
-    ap.add_argument("--n-boot", type=int, default=3000)
+    ap.add_argument("--n-boot", type=bootstrap_count_arg, default=3000)
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)

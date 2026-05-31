@@ -31,7 +31,7 @@ import pandas as pd
 from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.xsmom import XsmomParams, backtest_xsmom
-from analysis.significance import significance_report
+from analysis.significance import bootstrap_count_arg, significance_report
 
 UNIVERSE = [
     "BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT", "BNB_USDT_USDT",
@@ -64,7 +64,7 @@ def main():
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS))
-    ap.add_argument("--n-boot", type=int, default=3000)
+    ap.add_argument("--n-boot", type=bootstrap_count_arg, default=3000)
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
