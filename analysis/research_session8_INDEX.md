@@ -51,3 +51,17 @@ lags. **R6/R7/R10 failure mode:** the baseline's binary-sign + inverse-total-vol
 sizing is already near-optimal; "smarter" sizing either adds noise (R7), removes
 a hedge (R6), or sneaks in leverage (R10). Net: the deployed TSMOM book is robust
 and none of 11 combination overlays earns OOS integration.
+
+## Orthogonal-sleeve studies (R12–R13) — all refuted
+
+| # | Hypothesis | Result | Key number |
+|---|---|---|---|
+| R12 | Funding-carry diversifier sleeve | **REFUTED** | funding→ret p=0.69; carry sleeve standalone Sharpe −0.55 (short-bet artifact) |
+| R13 | Market-neutral residual momentum | **REFUTED** | beta hedged (corr 0.07) but residual Sharpe 0.21 (p=0.64); momentum IS the market factor |
+
+After 13 studies the verdict is uniform: **no combination, regime overlay, sizing
+refinement, or orthogonal sleeve earns out-of-sample integration.** The deployed
+TSMOM book (sign × inverse-total-vol, daily, symmetric long/short, equal-weight
+3-asset) is robust and already captures the one real edge — the shared
+trend/market factor. Every "improvement" either forfeits positive EV from a
+weak-but-positive regime, sneaks in leverage, removes a hedge, or harvests noise.
