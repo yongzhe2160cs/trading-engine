@@ -137,7 +137,10 @@ class FakeBroker:
         if abs(new) < 1e-9:
             self._positions.pop(symbol, None)
         else:
-            self._positions[symbol] = {"contracts": abs(new), "side": "long" if new > 0 else "short"}
+            self._positions[symbol] = {
+                "contracts": abs(new),
+                "side": "long" if new > 0 else "short",
+            }
         return {"id": "mkt"}
 
     def close_position(self, symbol: str, side: str, size: float):

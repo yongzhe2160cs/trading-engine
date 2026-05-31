@@ -31,7 +31,9 @@ def _params():
 
 
 def _new_daemon(tmp_path, broker, **kw):
-    kw.setdefault("data_provider", lambda: {SYMBOL: make_ohlcv(800, trend=0.0008, vol=0.004, seed=2)})
+    kw.setdefault(
+        "data_provider", lambda: {SYMBOL: make_ohlcv(800, trend=0.0008, vol=0.004, seed=2)}
+    )
     kw.setdefault("symbols", [SYMBOL])
     kw.setdefault("params", _params())
     kw.setdefault("state_path", tmp_path / "state.json")
@@ -56,7 +58,9 @@ def test_halted_daemon_resumes_halted(tmp_path):
     """A daemon that circuit-broke before the restart must come back halted and
     refuse to trade until explicitly resumed."""
     state = tmp_path / "state.json"
-    save_book(TsmomBook(positions={EX_SYMBOL: 0.0}, risk={"halted": True}, last_rebalance="x"), state)
+    save_book(
+        TsmomBook(positions={EX_SYMBOL: 0.0}, risk={"halted": True}, last_rebalance="x"), state
+    )
 
     broker = FakeBroker(10_000.0)
     daemon = _new_daemon(tmp_path, broker, state_path=state)
@@ -82,5 +86,8 @@ def test_reconcile_runs_against_live_book(tmp_path):
     entries = daemon.reconcile()
     assert isinstance(entries, list)
     # The reconcile must surface the BTC symbol it was tracking.
-    symbols = {getattr(e, "symbol", None) or (e[0] if isinstance(e, (tuple, list)) else None) for e in entries}
+    symbols = {
+        getattr(e, "symbol", None) or (e[0] if isinstance(e, (tuple, list)) else None)
+        for e in entries
+    }
     assert EX_SYMBOL in symbols or any(EX_SYMBOL in str(e) for e in entries)

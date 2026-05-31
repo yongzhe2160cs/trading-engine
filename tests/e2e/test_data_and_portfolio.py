@@ -46,8 +46,9 @@ def test_csv_round_trip_preserves_backtest(tmp_path):
     r_csv = backtest_tsmom(loaded, _params())
     assert r_csv["bars_in_market"] == r_mem["bars_in_market"]
     for key in ("sharpe", "total_return", "final_equity"):
-        assert r_csv[key] == pytest.approx(r_mem[key], rel=1e-6), \
-            f"CSV round-trip changed metric '{key}' beyond float tolerance"
+        assert r_csv[key] == pytest.approx(
+            r_mem[key], rel=1e-6
+        ), f"CSV round-trip changed metric '{key}' beyond float tolerance"
 
 
 def test_load_multiple_csv_picks_up_all_symbols(tmp_path):

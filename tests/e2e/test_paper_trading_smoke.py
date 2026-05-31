@@ -46,7 +46,9 @@ def _build_daemon(tmp_path, broker, notifies, *, max_total_dd=0.10):
 
     daemon = TsmomDaemon(
         broker,
-        data_provider=lambda: {SYMBOL: make_ohlcv(1200, start=100.0, trend=0.0008, vol=0.004, seed=5)},
+        data_provider=lambda: {
+            SYMBOL: make_ohlcv(1200, start=100.0, trend=0.0008, vol=0.004, seed=5)
+        },
         symbols=[SYMBOL],
         params=_params(),
         risk=risk,
@@ -94,7 +96,9 @@ def test_drawdown_breaker_flattens_and_alerts(tmp_path):
     for _ in range(5):
         clock["t"] += timedelta(hours=1)
         daemon.rebalance_once()
-    assert abs(daemon.book.positions.get(EX_SYMBOL, 0.0)) > 0, "expected an open position to flatten"
+    assert (
+        abs(daemon.book.positions.get(EX_SYMBOL, 0.0)) > 0
+    ), "expected an open position to flatten"
 
     # Crash equity 20% (> 10% limit) → next cycle must trip the breaker.
     broker.set_equity(8_000.0)

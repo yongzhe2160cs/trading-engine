@@ -12,16 +12,19 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from execution.broker import PositionStatus
 from live.tsmom_trader import TsmomTrader
 from strategy.tsmom import TsmomParams, latest_target_positions
-from tests.e2e.synth import FakeBroker, exchange_symbol, make_ohlcv
+from tests.e2e.synth import FakeBroker, exchange_symbol
 
 
 def _params():
     # Short windows so the seeded series has plenty of in-market bars.
-    return TsmomParams(lookback=168, vol_window=168, target_vol=0.20, max_leverage=1.0, rebalance=24)
+    return TsmomParams(
+        lookback=168, vol_window=168, target_vol=0.20, max_leverage=1.0, rebalance=24
+    )
 
 
 def test_live_signal_is_well_formed(majors_data):
@@ -78,8 +81,7 @@ def test_plan_has_no_nans_and_scales_with_equity(majors_data):
     for sym, o in small.items():
         assert math.isfinite(o.size) and math.isfinite(o.target_contracts)
         # Target exposure is linear in equity.
-        assert big[sym].target_contracts == \
-            __import__("pytest").approx(2 * o.target_contracts, rel=1e-6)
+        assert big[sym].target_contracts == pytest.approx(2 * o.target_contracts, rel=1e-6)
 
 
 def test_executed_plan_opens_the_book(majors_data):

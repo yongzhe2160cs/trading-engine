@@ -38,6 +38,10 @@ def _params():
     return TsmomParams(lookback=48, vol_window=48, target_vol=0.20, max_leverage=1.0, rebalance=24)
 
 
+def _data_provider():
+    return {SYMBOL: make_ohlcv(800, trend=0.0008, vol=0.004, seed=3)}
+
+
 def _daemon(tmp_path, broker, data_provider):
     from datetime import datetime, timezone
 
@@ -63,8 +67,7 @@ def _daemon(tmp_path, broker, data_provider):
 
 def test_broker_failure_mid_trade_is_surfaced_and_recovers(tmp_path):
     broker = FlakyBroker(10_000.0, down=True)
-    data = lambda: {SYMBOL: make_ohlcv(800, trend=0.0008, vol=0.004, seed=3)}
-    daemon, _ = _daemon(tmp_path, broker, data)
+    daemon, _ = _daemon(tmp_path, broker, _data_provider)
 
     # Connection is down: the rebalance must raise, not silently no-op.
     with pytest.raises(ConnectionError):
@@ -85,8 +88,7 @@ def test_run_loop_swallows_rebalance_error_and_keeps_beating(tmp_path):
     """The supervised loop must not die on a transient broker error: it alerts
     critical and the daemon stays alive (mirrors TsmomDaemon.run's try/except)."""
     broker = FlakyBroker(10_000.0, down=True)
-    data = lambda: {SYMBOL: make_ohlcv(800, trend=0.0008, vol=0.004, seed=3)}
-    daemon, notifies = _daemon(tmp_path, broker, data)
+    daemon, notifies = _daemon(tmp_path, broker, _data_provider)
 
     # Emulate one supervised iteration of run()'s body.
     try:
@@ -118,8 +120,9 @@ def test_unknown_position_state_is_refused_not_traded(tmp_path):
 def test_loader_rejects_missing_columns(tmp_path):
     bad = tmp_path / "bad.csv"
     # Has a timestamp but no OHLCV columns.
-    pd.DataFrame({"timestamp": pd.date_range("2024-01-01", periods=10, freq="1h"),
-                  "price": range(10)}).to_csv(bad, index=False)
+    pd.DataFrame(
+        {"timestamp": pd.date_range("2024-01-01", periods=10, freq="1h"), "price": range(10)}
+    ).to_csv(bad, index=False)
     with pytest.raises(ValueError, match="missing required column"):
         load_ohlcv_csv(bad)
 
@@ -127,19 +130,25 @@ def test_loader_rejects_missing_columns(tmp_path):
 def test_loader_rejects_all_garbage_rows(tmp_path):
     bad = tmp_path / "garbage.csv"
     n = 10
-    pd.DataFrame({
-        "timestamp": pd.date_range("2024-01-01", periods=n, freq="1h"),
-        "open": ["x"] * n, "high": ["x"] * n, "low": ["x"] * n,
-        "close": ["x"] * n, "volume": ["x"] * n,
-    }).to_csv(bad, index=False)
+    pd.DataFrame(
+        {
+            "timestamp": pd.date_range("2024-01-01", periods=n, freq="1h"),
+            "open": ["x"] * n,
+            "high": ["x"] * n,
+            "low": ["x"] * n,
+            "close": ["x"] * n,
+            "volume": ["x"] * n,
+        }
+    ).to_csv(bad, index=False)
     with pytest.raises(ValueError, match="no valid OHLCV rows"):
         load_ohlcv_csv(bad)
 
 
 def test_loader_rejects_missing_timestamp(tmp_path):
     bad = tmp_path / "nots.csv"
-    pd.DataFrame({"open": [1, 2], "high": [1, 2], "low": [1, 2],
-                  "close": [1, 2], "volume": [1, 2]}).to_csv(bad, index=False)
+    pd.DataFrame(
+        {"open": [1, 2], "high": [1, 2], "low": [1, 2], "close": [1, 2], "volume": [1, 2]}
+    ).to_csv(bad, index=False)
     with pytest.raises(ValueError, match="[Nn]o timestamp"):
         load_ohlcv_csv(bad)
 
@@ -150,6 +159,7 @@ def test_loader_rejects_missing_timestamp(tmp_path):
 def test_daemon_survives_data_outage(tmp_path):
     """A data_provider that raises must not crash the daemon: the window is
     skipped, the reason recorded, no orders placed, and the heartbeat updated."""
+
     def exploding_provider():
         raise RuntimeError("data feed stale")
 

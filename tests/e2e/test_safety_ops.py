@@ -32,13 +32,17 @@ def _isolate_local_state(monkeypatch):
 
 
 def test_emergency_close_flattens_open_positions():
-    broker = FakeBroker(10_000.0, positions={
-        S1: {"contracts": 2.0, "side": "long"},
-        S2: {"contracts": 1.5, "side": "short"},
-    })
+    broker = FakeBroker(
+        10_000.0,
+        positions={
+            S1: {"contracts": 2.0, "side": "long"},
+            S2: {"contracts": 1.5, "side": "short"},
+        },
+    )
     notes: list = []
-    results = emergency_close_all(broker, symbols=[S1, S2],
-                                  notify=lambda m, level="info", **k: notes.append((level, m)))
+    results = emergency_close_all(
+        broker, symbols=[S1, S2], notify=lambda m, level="info", **k: notes.append((level, m))
+    )
 
     assert {r.symbol for r in results} == {S1, S2}
     assert all(r.closed for r in results)
@@ -58,6 +62,7 @@ def test_emergency_close_skips_flat_symbols():
 def test_emergency_close_records_failed_close():
     """A close that the exchange rejects (returns None) is recorded as a failure,
     not silently dropped — and doesn't block the other symbols."""
+
     class HalfFailBroker(FakeBroker):
         def close_position(self, symbol, side, size):
             self.closes.append((symbol, side, size))
@@ -66,12 +71,17 @@ def test_emergency_close_records_failed_close():
             self._positions.pop(symbol, None)
             return {"id": "ok"}
 
-    broker = HalfFailBroker(10_000.0, positions={
-        S1: {"contracts": 2.0, "side": "long"},
-        S2: {"contracts": 1.0, "side": "long"},
-    })
-    results = {r.symbol: r for r in emergency_close_all(broker, symbols=[S1, S2],
-                                                        notify=lambda *a, **k: None)}
+    broker = HalfFailBroker(
+        10_000.0,
+        positions={
+            S1: {"contracts": 2.0, "side": "long"},
+            S2: {"contracts": 1.0, "side": "long"},
+        },
+    )
+    results = {
+        r.symbol: r
+        for r in emergency_close_all(broker, symbols=[S1, S2], notify=lambda *a, **k: None)
+    }
     assert results[S1].closed is False
     assert results[S2].closed is True
 
@@ -81,23 +91,21 @@ def test_emergency_close_records_failed_close():
 
 def test_preflight_passes_for_healthy_account():
     broker = FakeBroker(10_000.0)  # flat, funded
-    results = run_preflight(broker, symbols=[S1, S2], min_balance=100.0,
-                            require_credentials=False)
+    results = run_preflight(broker, symbols=[S1, S2], min_balance=100.0, require_credentials=False)
     assert all(r.passed for r in results), [str(r) for r in results if not r.passed]
     # assert_preflight returns the results (does not raise) for a healthy account.
-    assert assert_preflight(broker, symbols=[S1, S2], min_balance=100.0,
-                            require_credentials=False)
+    assert assert_preflight(broker, symbols=[S1, S2], min_balance=100.0, require_credentials=False)
 
 
 def test_preflight_refuses_thin_balance():
     broker = FakeBroker(50.0)  # below the minimum
-    results = run_preflight(broker, symbols=[S1, S2], min_balance=1_000.0,
-                            require_credentials=False)
+    results = run_preflight(
+        broker, symbols=[S1, S2], min_balance=1_000.0, require_credentials=False
+    )
     bal = next(r for r in results if r.name == "min_balance")
     assert bal.passed is False
     with pytest.raises(PreflightError):
-        assert_preflight(broker, symbols=[S1, S2], min_balance=1_000.0,
-                         require_credentials=False)
+        assert_preflight(broker, symbols=[S1, S2], min_balance=1_000.0, require_credentials=False)
 
 
 def test_preflight_refuses_unreachable_exchange():
@@ -106,10 +114,8 @@ def test_preflight_refuses_unreachable_exchange():
             raise ConnectionError("exchange unreachable")
 
     broker = DeadBroker(10_000.0)
-    results = run_preflight(broker, symbols=[S1, S2], min_balance=100.0,
-                            require_credentials=False)
+    results = run_preflight(broker, symbols=[S1, S2], min_balance=100.0, require_credentials=False)
     conn = next(r for r in results if r.name == "api_connectivity")
     assert conn.passed is False
     with pytest.raises(PreflightError):
-        assert_preflight(broker, symbols=[S1, S2], min_balance=100.0,
-                         require_credentials=False)
+        assert_preflight(broker, symbols=[S1, S2], min_balance=100.0, require_credentials=False)

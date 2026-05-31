@@ -112,8 +112,10 @@ def test_monitor_flags_halted_daemon(tmp_path):
 def test_monitor_detects_book_exchange_mismatch(tmp_path):
     """Persisted book says we hold 5 contracts; the exchange reports flat — the
     monitor's reconciliation check must fail."""
-    save_book(TsmomBook(positions={EX_SYMBOL: 5.0}, risk=None, last_rebalance="2026-05-31"),
-              tmp_path / "state.json")
+    save_book(
+        TsmomBook(positions={EX_SYMBOL: 5.0}, risk=None, last_rebalance="2026-05-31"),
+        tmp_path / "state.json",
+    )
     broker = FakeBroker(10_000.0, positions={})  # exchange flat
     check = _monitor(tmp_path, broker=broker).check_book_matches()
     assert check.ok is False

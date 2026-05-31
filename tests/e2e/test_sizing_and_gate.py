@@ -28,12 +28,16 @@ SYMBOLS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 
 
 def _params():
-    return TsmomParams(lookback=168, vol_window=168, target_vol=0.20, max_leverage=1.0, rebalance=24)
+    return TsmomParams(
+        lookback=168, vol_window=168, target_vol=0.20, max_leverage=1.0, rebalance=24
+    )
 
 
 def _majors():
     return {
-        s: make_ohlcv(2200, start=20_000.0 + i * 1000, trend=0.0004 + 0.0001 * i, vol=0.007, seed=10 + i)
+        s: make_ohlcv(
+            2200, start=20_000.0 + i * 1000, trend=0.0004 + 0.0001 * i, vol=0.007, seed=10 + i
+        )
         for i, s in enumerate(SYMBOLS)
     }
 
@@ -42,8 +46,13 @@ def test_each_sizing_mode_yields_finite_book():
     data = _majors()
     books = {}
     for mode in ("equal", "risk-parity", "mvo"):
-        trader = TsmomTrader(FakeBroker(10_000.0), execute=False, sizing_mode=mode,
-                             params=_params(), weight_window=720)
+        trader = TsmomTrader(
+            FakeBroker(10_000.0),
+            execute=False,
+            sizing_mode=mode,
+            params=_params(),
+            weight_window=720,
+        )
         book = trader.target_book(data, 10_000.0)
         assert set(book) == {exchange_symbol(s) for s in SYMBOLS}
         assert all(np.isfinite(v) for v in book.values()), f"{mode}: non-finite target"
@@ -61,8 +70,13 @@ def test_each_sizing_mode_yields_finite_book():
 def test_dynamic_risk_overlay_preserves_direction():
     data = _majors()
     plain = TsmomTrader(FakeBroker(10_000.0), execute=False, sizing_mode="equal", params=_params())
-    dyn = TsmomTrader(FakeBroker(10_000.0), execute=False, sizing_mode="equal",
-                      dynamic_risk=True, params=_params())
+    dyn = TsmomTrader(
+        FakeBroker(10_000.0),
+        execute=False,
+        sizing_mode="equal",
+        dynamic_risk=True,
+        params=_params(),
+    )
     book_plain = plain.target_book(data, 10_000.0)
     book_dyn = dyn.target_book(data, 10_000.0)
 
