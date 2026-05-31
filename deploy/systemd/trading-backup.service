@@ -2,8 +2,9 @@
 # DBs + JSON state via scripts/backup.sh (see deploy/systemd/README.md).
 [Unit]
 Description=Antigravity trading engine state backup
-After=network-online.target
-# Don't run a backup while the trader is mid-shutdown.
+# Backups are purely local file ops (SQLite online-snapshot + tar) — no network
+# needed, so don't gate the timer-driven run on network-online. The only
+# ordering constraint: don't run a backup while the trader is mid-shutdown.
 After=trading-trader.service
 
 [Service]
@@ -21,3 +22,11 @@ ReadWritePaths=/opt/trading-engine/backups /opt/trading-engine/data
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=trading-backup
+# Be a good citizen: the 6-hourly backup is a background chore and must never
+# starve the live trading loop of CPU or disk IO. Run it niced and at the lowest
+# best-effort IO priority (best-effort/7, not idle — idle can be starved
+# indefinitely on a busy disk, whereas this still guarantees forward progress
+# while yielding to the trader).
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
