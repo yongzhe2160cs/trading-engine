@@ -6526,3 +6526,95 @@ the alpha (intercept), factor loadings, and R² of the model.
 - Bybit margin requirements: practitioner reference (Bybit.com/en/help-center)
 - Fama-French three-factor model: Fama & French (1993): <https://www.sciencedirect.com/science/article/pii/0304405X93900235>
 - Crypto factor models / Liu, Tsyvinski & Wu (2022): <https://www.nber.org/papers/w28510>
+
+---
+
+## Study CCCCC — Calmar-maximizing vol target
+
+### Why (research grounding)
+Study HH (vol-target sweep) uses Sharpe as the optimisation objective. But some
+operators prefer to maximise the **Calmar ratio** (CAGR / max-DD), which penalises
+drawdown much more severely than Sharpe. For a fat-tailed distribution (kurtosis=25),
+the Sharpe-optimal vol-target may differ materially from the Calmar-optimal one:
+- Higher vol-target → higher CAGR but higher max-DD (roughly proportional).
+- If max-DD scales faster than linearly with vol-target (which it does for
+  fat-tailed returns), the Calmar-optimal target is lower than the Sharpe-optimal.
+
+This study finds the vol-target that maximises the Calmar ratio, providing an
+alternative deployment recommendation for operators who prioritise drawdown control.
+
+### Mechanism
+Using Study HH's vol-target sweep results, compute the Calmar ratio at each
+`target_vol ∈ {10%, 15%, 20%, 25%, 30%}`. Report the Calmar curve. Find `target_vol*`
+that maximises Calmar. Compare to the Sharpe-optimal target.
+
+Also compute the bootstrap CI on the Calmar ratio at each vol level (using Study
+BB's methodology extended to Calmar, which is already part of Study BB's spec).
+
+### Files (research only)
+- **Depends on Study HH.** Reuse HH's sweep results; compute Calmar at each level.
+  Writeup `analysis/research_calmar_optimal_vol.md` (short note, not a full
+  research script — the data is already in HH's output).
+
+### Falsification / acceptance bar
+- **Depends on HH:** this study can only run after Study HH. If HH is not complete,
+  the Calmar-optimal vol can be estimated analytically: for a log-normal process,
+  Calmar ∝ (μ − σ²/2) / DD_max where `DD_max ≈ σ²/(2μ)` — this gives the
+  Calmar-maximising vol as `σ* = √(μ/3)` ≈ lower than the Sharpe-maximising vol.
+  Report both the analytic estimate and the empirical result when HH is available.
+- **Actionable recommendation:** state the Calmar-optimal vol target and compare
+  to the Sharpe-optimal 20%. If they differ by > 5 percentage points, add a
+  "risk-averse profile" configuration (memory `session17_config_profiles`) with
+  the Calmar-optimal target.
+
+---
+
+## Study DDDDD — Canary signals: retrospective leading indicators before each drawdown
+
+### Why (research grounding)
+Studies AA (flash crashes) and UU (drawdown attribution) characterised individual
+drawdown events. Study BBB specified a composite regime health score. But none of
+these provided a systematic retrospective: **"For each historical drawdown in the
+backtest, which indicators were elevated in the 48h before the drawdown started?"**
+
+A canary signal analysis would:
+1. List all drawdown events > 5% from peak.
+2. For each event, check whether each regime indicator (vol, skewness, corr,
+   IC, P&L autocorrelation, CUSUM, funding divergence) was elevated in the
+   preceding 48h window.
+3. Compute the "pre-drawdown sensitivity" of each indicator: `P(flag | drawdown within 48h)`.
+4. Identify the highest-sensitivity canary signal (the indicator that most reliably
+   preceded drawdowns).
+
+This is the empirical basis for the composite health score's threshold calibration
+(Study BBBB) and for deciding which indicators to prioritise in the live dashboard.
+
+### Mechanism
+Define drawdown events: all new drawdowns > 5% from peak (Study UU's event
+definition). For each event, form a 48h pre-event window. Compute binary flags
+for each indicator (from its study spec). Record whether each flag was elevated
+in the pre-event window. Report `P(flag | event)` and `P(flag | no event)` for
+each indicator; compute the signal-to-noise ratio: `P(flag | event) / P(flag | no event)`.
+
+The indicator with the highest signal-to-noise ratio is the primary canary.
+
+### Files (research only)
+- `analysis/research/research_canary_signals.py` — depends on multiple prior
+  study outputs (Studies T, P, GG, BBB, SSSS, KK, YYYY at minimum); event
+  detection, pre-event flag analysis, signal-to-noise table; writeup
+  `analysis/research_canary_signals.md`.
+
+### Falsification / acceptance bar
+- **Minimum event count:** ≥ 20 drawdown events of > 5% must be available in
+  the backtest. If not, pool with > 3% events.
+- **Best canary signal-to-noise ≥ 2.0:** the best indicator must have
+  `P(flag|event) / P(flag|no event) ≥ 2.0` to be useful. If no indicator exceeds
+  this, there are no reliable early-warning signals and the drawdowns are
+  essentially unpredictable — report this honestly.
+- **Deliverable:** a ranked table of all tested indicators by signal-to-noise
+  ratio. The top canary becomes the primary alert in the live dashboard.
+
+## Sources (this round)
+- Calmar ratio optimization: practitioner reference
+- Early warning indicators / Borio & Lowe (2002): <https://www.bis.org/publ/work114.htm>
+- Leading indicators in systematic trading / practitioner: Winton Group risk management
