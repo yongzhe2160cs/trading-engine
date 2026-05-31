@@ -1,0 +1,408 @@
+"""
+Daily-rebalance daemon for the validated TSMOM book.
+
+``TsmomTrader`` (live/tsmom_trader.py) is a one-shot command: given fresh OHLCV
+and equity it diffs the live contracts against the vol-targeted TSMOM target and
+(optionally) fires the market orders to close the gap. That is the right unit of
+work, but on its own it has three gaps for unattended operation:
+
+  1. **No loop** — something has to call ``rebalance()`` once per day, sleep until
+     the next window, and survive restarts.
+  2. **No persisted controls** — the RiskManager's drawdown/daily references and
+     halt flag live only in memory, so a restart silently re-arms a tripped
+     breaker.
+  3. **No circuit breakers on the path** — the daily-loss / max-drawdown breakers
+     and the manual kill-switch never gate the TSMOM rebalance.
+
+``TsmomDaemon`` closes all three. It wraps a ``TsmomTrader``, owns a
+``RiskManager`` and the persisted :class:`~live.tsmom_state.TsmomBook`, reconciles
+that book against the exchange on startup, and runs the daily loop with every
+rebalance gated behind the breakers and a kill-switch file. When a breaker trips
+it flattens the book and stops trading until an operator resumes it.
+
+Everything external (clock, sleep, broker, data source, notifier) is injectable so
+the whole daemon is unit-testable with mocks and a fake clock.
+"""
+
+from __future__ import annotations
+
+import os
+import signal as _signal
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable
+
+from config.settings import DATA_DIR
+from execution.broker import PositionStatus
+from live.heartbeat import write_heartbeat
+from live.tsmom_state import load_book, save_book
+from live.tsmom_trader import DEPLOY, TsmomTrader
+from risk.manager import RiskManager
+from strategy.tsmom import TsmomParams
+from utils.logger import get_logger
+
+log = get_logger("tsmom_daemon")
+
+DEFAULT_KILL_SWITCH = Path(os.getenv("TSMOM_KILL_SWITCH", str(DATA_DIR / "tsmom.kill")))
+DEFAULT_HEARTBEAT = Path(os.getenv("TSMOM_HEARTBEAT_FILE", str(DATA_DIR / "tsmom_heartbeat.json")))
+
+# Contracts within this tolerance of each other are treated as equal (avoids
+# churn / spurious reconcile mismatches from float noise).
+_CONTRACT_TOL = 1e-6
+
+
+@dataclass
+class ReconcileEntry:
+    """One symbol's startup reconciliation outcome."""
+
+    symbol: str
+    persisted: float
+    exchange: float
+    action: str  # "ok" | "adopt_exchange" | "unknown"
+
+
+def _signed_contracts(position: dict | None) -> float:
+    """Signed contract count from a ccxt position dict (negative = short)."""
+    if not position:
+        return 0.0
+    size = abs(float(position.get("contracts", 0) or 0))
+    side = str(position.get("side", "")).lower()
+    return -size if side in {"short", "sell"} else size
+
+
+class TsmomDaemon:
+    """A guarded, restartable daily-rebalance loop for the TSMOM book."""
+
+    def __init__(
+        self,
+        broker,
+        data_provider: Callable[[], dict],
+        symbols: list[str],
+        *,
+        params: TsmomParams = DEPLOY,
+        risk: RiskManager | None = None,
+        execute: bool = False,
+        rebalance_hour_utc: int = 0,
+        kill_switch_path: str | Path | None = None,
+        state_path: str | Path | None = None,
+        heartbeat_path: str | Path | None = None,
+        pre_trade_check: Callable[[dict], tuple[bool, str]] | None = None,
+        notify: Callable[..., None] | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        now_fn: Callable[[], datetime] | None = None,
+        poll_seconds: int = 30,
+        install_signals: bool = True,
+    ):
+        """
+        Args:
+            broker: object exposing ``get_equity``, ``get_position_state`` and
+                ``place_market_order`` / ``close_position`` (live Broker or mock).
+            data_provider: zero-arg callable returning ``{data_symbol: DataFrame}``
+                of fresh OHLCV for the strategy. Raise to signal stale/missing data
+                (the loop catches it and retries).
+            symbols: the data-symbols (e.g. ``"BTC_USDT_USDT"``) of the book; used
+                for reconciliation and flattening.
+            params: TSMOM parameters (defaults to the validated DEPLOY config).
+            risk: a RiskManager (defaults to one seeded from current equity).
+            execute: if False, plan only — never submit live orders (dry run).
+            rebalance_hour_utc: hour of day (UTC) to rebalance, 0-23.
+            kill_switch_path: presence of this file halts + flattens the book.
+            state_path / heartbeat_path: override persistence locations (tests).
+            pre_trade_check: optional ``(data) -> (ok, reason)`` veto run before a
+                rebalance (e.g. a deploy gate); a veto skips the day without
+                flattening (the existing book is held).
+            notify: ``(msg, level=...)`` alerter; defaults to a no-op.
+            sleep_fn / now_fn: injectable clock for testing.
+            poll_seconds: granularity of the responsive sleep between windows.
+            install_signals: install SIGTERM/SIGINT handlers (skip in tests).
+        """
+        self.broker = broker
+        self.data_provider = data_provider
+        self.symbols = list(symbols)
+        self.params = params
+        self.execute = execute
+        self.rebalance_hour_utc = int(rebalance_hour_utc)
+        self.kill_switch_path = Path(kill_switch_path) if kill_switch_path else DEFAULT_KILL_SWITCH
+        self.state_path = Path(state_path) if state_path else None
+        self.heartbeat_path = Path(heartbeat_path) if heartbeat_path else DEFAULT_HEARTBEAT
+        self.pre_trade_check = pre_trade_check
+        self.notify = notify or (lambda *a, **k: None)
+        self._sleep = sleep_fn
+        self._now = now_fn or (lambda: datetime.now(timezone.utc))
+        self.poll_seconds = max(1, int(poll_seconds))
+        self._running = False
+
+        equity = self._read_equity() or 10_000.0
+        self.risk = risk if risk is not None else RiskManager(equity=equity)
+        self.trader = TsmomTrader(broker, execute=execute, params=params)
+
+        # ── Cross-restart state: reload persisted book + breaker snapshot ──────
+        self.book = load_book(self.state_path)
+        if self.book.risk:
+            self.risk.restore_snapshot(self.book.risk)
+            if self.risk._halted:
+                log.warning(
+                    "[yellow]TSMOM restored in HALTED state — operator must resume[/yellow]"
+                )
+
+        # ── Startup reconciliation: persisted book vs actual exchange ─────────
+        self.reconcile()
+
+        if install_signals:
+            self._install_signals()
+
+        log.info(
+            f"TsmomDaemon ready | execute={execute} | hour={self.rebalance_hour_utc:02d}:00 UTC "
+            f"| symbols={self.symbols} | last_rebalance={self.book.last_rebalance}"
+        )
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _read_equity(self) -> float:
+        try:
+            return float(self.broker.get_equity() or 0.0)
+        except Exception as e:
+            log.error(f"get_equity failed: {e}")
+            return 0.0
+
+    def _exchange_symbols(self) -> list[str]:
+        return [TsmomTrader._exchange_symbol(s) for s in self.symbols]
+
+    def _persist(self) -> None:
+        self.book.risk = self.risk.snapshot()
+        self.book.equity = self.risk.equity
+        save_book(self.book, self.state_path)
+
+    def _install_signals(self) -> None:
+        try:
+            _signal.signal(_signal.SIGTERM, lambda *_: self.request_stop())
+            _signal.signal(_signal.SIGINT, lambda *_: self.request_stop())
+        except (ValueError, RuntimeError):
+            # Not running in the main thread (e.g. under pytest) — skip silently.
+            pass
+
+    def _heartbeat(self, **extra) -> None:
+        status = {
+            "strategy": "tsmom",
+            "execute": self.execute,
+            "equity": round(self.risk.equity, 2),
+            "drawdown": round(self.risk.drawdown, 4),
+            "halted": self.risk._halted,
+            "last_rebalance": self.book.last_rebalance,
+            "open_symbols": [s for s, c in self.book.positions.items() if abs(c) > _CONTRACT_TOL],
+        }
+        status.update(extra)
+        write_heartbeat(status, self.heartbeat_path)
+
+    # ------------------------------------------------------------------
+    # Startup reconciliation (task: resolve persisted vs exchange mismatch)
+    # ------------------------------------------------------------------
+
+    def reconcile(self) -> list[ReconcileEntry]:
+        """Make the persisted book agree with the exchange before trading.
+
+        The exchange is the source of truth. For every symbol we compare the
+        persisted signed contracts against what Bybit actually reports; any
+        mismatch is logged, alerted, and the book is overwritten from the
+        exchange. A symbol whose state can't be read (API error) is left as-is and
+        flagged ``unknown`` rather than wrongly assumed flat.
+        """
+        results: list[ReconcileEntry] = []
+        changed = False
+        for data_sym, ex_sym in zip(self.symbols, self._exchange_symbols()):
+            state = self.broker.get_position_state(ex_sym)
+            persisted = float(self.book.positions.get(ex_sym, 0.0))
+            if state.status == PositionStatus.UNKNOWN:
+                log.warning(
+                    f"[yellow]{ex_sym}: exchange state unavailable — keeping persisted "
+                    f"book ({persisted:+.4f})[/yellow]"
+                )
+                results.append(ReconcileEntry(ex_sym, persisted, float("nan"), "unknown"))
+                continue
+            exchange = _signed_contracts(state.position)
+            if abs(exchange - persisted) > _CONTRACT_TOL:
+                log.warning(
+                    f"[red]{ex_sym}: book/exchange mismatch (persisted {persisted:+.4f}, "
+                    f"exchange {exchange:+.4f}) — trusting exchange[/red]"
+                )
+                self.notify(
+                    f"⚠️ TSMOM reconcile: {ex_sym} persisted {persisted:+.4f} vs "
+                    f"exchange {exchange:+.4f} — adopted exchange",
+                    level="warning",
+                )
+                self.book.positions[ex_sym] = exchange
+                changed = True
+                results.append(ReconcileEntry(ex_sym, persisted, exchange, "adopt_exchange"))
+            else:
+                results.append(ReconcileEntry(ex_sym, persisted, exchange, "ok"))
+        if changed:
+            self._persist()
+        return results
+
+    # ------------------------------------------------------------------
+    # Circuit breakers (task: daily-loss, max-drawdown, kill-switch)
+    # ------------------------------------------------------------------
+
+    def kill_switch_active(self) -> bool:
+        """True when the manual kill-switch file is present."""
+        return self.kill_switch_path.exists()
+
+    def breaker_check(self) -> tuple[bool, str]:
+        """Refresh equity, then return ``(ok, reason)`` for the risk breakers.
+
+        Order: manual kill-switch file first (an operator's explicit stop), then
+        the RiskManager breakers (manual halt, daily-loss, max-drawdown, …). A
+        tripped RiskManager breaker latches ``_halted`` so it stays halted until
+        an explicit resume — exactly what we want for an unattended daemon.
+        """
+        equity = self._read_equity()
+        if equity > 0:
+            self.risk.update_equity(equity)
+        if self.kill_switch_active():
+            return False, f"kill-switch file present ({self.kill_switch_path})"
+        return self.risk.can_trade()
+
+    def _flatten(self, reason: str) -> None:
+        """Close every open position (market, reduce-only) and zero the book."""
+        log.warning(f"[red]TSMOM flatten triggered: {reason}[/red]")
+        for ex_sym in self._exchange_symbols():
+            state = self.broker.get_position_state(ex_sym)
+            if state.status == PositionStatus.UNKNOWN:
+                log.error(f"{ex_sym}: cannot flatten — exchange state unavailable")
+                continue
+            signed = _signed_contracts(state.position)
+            if abs(signed) <= _CONTRACT_TOL:
+                self.book.positions[ex_sym] = 0.0
+                continue
+            side = "long" if signed > 0 else "short"
+            if self.execute:
+                ok = self.broker.close_position(ex_sym, side, abs(signed))
+                if not ok:
+                    log.error(f"{ex_sym}: flatten order failed")
+                    continue
+            self.book.positions[ex_sym] = 0.0
+        self._persist()
+        self.notify(f"🛑 TSMOM flattened — trading halted: {reason}", level="critical")
+
+    # ------------------------------------------------------------------
+    # One rebalance (the per-day unit of work)
+    # ------------------------------------------------------------------
+
+    def rebalance_once(self) -> dict:
+        """Run exactly one guarded rebalance. Safe to call directly (cron-style).
+
+        Returns a result dict: ``{"executed": bool, "reason": str, "orders": [...]}``.
+        On a tripped breaker the book is flattened and no rebalance orders are
+        produced.
+        """
+        now = self._now()
+        today = now.date().isoformat()
+
+        ok, reason = self.breaker_check()
+        if not ok:
+            log.warning(f"TSMOM rebalance blocked ({reason}) — flattening")
+            self._flatten(reason)
+            self.book.last_rebalance = today
+            self._persist()
+            self._heartbeat(blocked=reason)
+            return {"executed": False, "reason": reason, "orders": []}
+
+        try:
+            data = self.data_provider()
+        except Exception as e:
+            log.error(f"TSMOM data unavailable: {e} — skipping this window")
+            self.notify(f"TSMOM data unavailable: {e}", level="warning")
+            self._heartbeat(blocked=f"data: {e}")
+            return {"executed": False, "reason": f"data unavailable: {e}", "orders": []}
+
+        if self.pre_trade_check is not None:
+            gate_ok, gate_reason = self.pre_trade_check(data)
+            if not gate_ok:
+                log.warning(f"TSMOM pre-trade check vetoed rebalance: {gate_reason}")
+                self.notify(f"TSMOM rebalance vetoed: {gate_reason}", level="warning")
+                self.book.last_rebalance = today
+                self._persist()
+                self._heartbeat(blocked=f"gate: {gate_reason}")
+                return {"executed": False, "reason": f"vetoed: {gate_reason}", "orders": []}
+
+        equity = self.risk.equity
+        orders = self.trader.rebalance(data, equity)
+        # Persist the *full* target book (not just the changed legs) as the new
+        # intended holding, so a restart reconciles against the correct target.
+        self.book.positions = self.trader.target_book(data, equity)
+        self.book.last_rebalance = today
+        self._persist()
+        self._heartbeat(orders=len(orders))
+        log.info(
+            f"TSMOM rebalance {'EXECUTED' if self.execute else 'DRY RUN'}: "
+            f"{len(orders)} order(s) @ equity {equity:.2f}"
+        )
+        if orders:
+            self.notify(
+                f"TSMOM rebalance: {len(orders)} order(s) "
+                f"({'live' if self.execute else 'dry run'})",
+                level="info",
+            )
+        return {"executed": self.execute, "reason": "", "orders": orders}
+
+    # ------------------------------------------------------------------
+    # Daily loop
+    # ------------------------------------------------------------------
+
+    def seconds_until_next(self, now: datetime | None = None) -> float:
+        """Seconds to wait until the next rebalance window.
+
+        Returns 0.0 when a rebalance is due right now (the daily window has been
+        reached and today's rebalance hasn't run yet — including a *missed* window
+        after downtime). Otherwise the seconds until today's window (if still
+        ahead and not done) or tomorrow's window (if today's is done/past).
+        """
+        now = now or self._now()
+        target_today = now.replace(hour=self.rebalance_hour_utc, minute=0, second=0, microsecond=0)
+        done_today = self.book.last_rebalance == now.date().isoformat()
+        if done_today:
+            next_fire = target_today + timedelta(days=1)
+        elif now >= target_today:
+            return 0.0
+        else:
+            next_fire = target_today
+        return max(0.0, (next_fire - now).total_seconds())
+
+    def request_stop(self) -> None:
+        """Ask the loop to stop after the current step (signal-safe)."""
+        log.warning("[yellow]TSMOM daemon stop requested[/yellow]")
+        self._running = False
+
+    def run(self) -> None:
+        """Run the daily-rebalance loop until stopped.
+
+        Sleeps in ``poll_seconds`` chunks so a stop signal is honoured promptly and
+        a missed window (after downtime) fires as soon as the loop wakes. A
+        rebalance that raises is logged and retried after a short backoff rather
+        than killing the daemon.
+        """
+        self._running = True
+        log.info("[bold]TsmomDaemon started[/bold]")
+        while self._running:
+            wait = self.seconds_until_next(self._now())
+            if wait > 0:
+                self._heartbeat(sleeping=True, wait_seconds=round(wait))
+                slept = 0.0
+                while slept < wait and self._running:
+                    chunk = min(float(self.poll_seconds), wait - slept)
+                    self._sleep(chunk)
+                    slept += chunk
+                continue
+            try:
+                self.rebalance_once()
+            except Exception as e:
+                log.error(f"TSMOM rebalance error: {e}", exc_info=True)
+                self.notify(f"TSMOM rebalance error: {e}", level="critical")
+                # Throttle so a hard failure can't hot-loop the window.
+                self._sleep(self.poll_seconds)
+        log.info("[bold]TsmomDaemon stopped[/bold]")
+        self._persist()
