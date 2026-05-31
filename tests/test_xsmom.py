@@ -12,7 +12,6 @@ import pytest
 from strategy.xsmom import (
     XsmomParams,
     xsmom_weights,
-    xsmom_net_returns,
     backtest_xsmom,
 )
 

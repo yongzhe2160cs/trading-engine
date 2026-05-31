@@ -12,7 +12,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -107,7 +106,7 @@ def main():
     print(f"  Median ADX value: {enriched['adx'].median():.1f}")
 
     df_out.to_csv(RESULTS_DIR / "adx_compare.csv", index=False)
-    print(f"\n  Saved: results/adx_compare.csv")
+    print("\n  Saved: results/adx_compare.csv")
     print("=" * 80)
 
 

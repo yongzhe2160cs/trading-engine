@@ -1,6 +1,5 @@
 import pandas as pd
 import numpy as np
-from datetime import datetime
 
 class Backtester:
     """
@@ -8,8 +7,8 @@ class Backtester:
     Tracks cash, positions, fees, slippage, trailing stops,
     and calculates premium performance metrics.
     """
-    def __init__(self, 
-                 initial_capital=10000.0, 
+    def __init__(self,
+                 initial_capital=10000.0,
                  fee_rate=0.001,       # 0.1% spot fee (e.g. Binance maker/taker)
                  slippage_rate=0.0005,  # 0.05% slippage
                  risk_reward_ratio=2.5):
@@ -17,7 +16,7 @@ class Backtester:
         self.fee_rate = fee_rate
         self.slippage_rate = slippage_rate
         self.risk_reward_ratio = risk_reward_ratio
-        
+
         self.reset()
 
     def reset(self):
@@ -31,19 +30,19 @@ class Backtester:
         Runs the backtest simulation over a dataframe containing historical candles and indicators.
         """
         self.reset()
-        
+
         # Make sure indicators are calculated
         df = strategy.calculate_indicators(df_with_indicators)
-        
+
         timestamps = df.index
         opens = df['open'].values
         highs = df['high'].values
         lows = df['low'].values
         closes = df['close'].values
         atrs = df['atr'].values if 'atr' in df.columns else np.zeros(len(df))
-        
+
         n_bars = len(df)
-        
+
         for i in range(n_bars):
             t = timestamps[i]
             o = opens[i]
@@ -51,14 +50,14 @@ class Backtester:
             l = lows[i]
             c = closes[i]
             atr = atrs[i]
-            
+
             # 1. Update active position & check exits
             if self.position is not None:
                 p = self.position
                 closed = False
                 exit_price = 0
                 exit_reason = ""
-                
+
                 if p['type'] == 'long':
                     # Update highest price observed for trailing stop
                     if c > p['highest_price']:
@@ -67,7 +66,7 @@ class Backtester:
                         new_sl = c - (strategy.atr_multiplier * atr)
                         if new_sl > p['stop_loss']:
                             p['stop_loss'] = new_sl
-                            
+
                     # Check Stop-Loss hit
                     # We check if low is below stop loss. To be conservative, we fill at stop loss price (or open if open gaps below stop loss).
                     if l <= p['stop_loss']:
@@ -87,7 +86,7 @@ class Backtester:
                             closed = True
                             exit_price = c
                             exit_reason = "Trend Reversal"
-                            
+
                 elif p['type'] == 'short':
                     # Update lowest price observed for trailing stop
                     if c < p['lowest_price']:
@@ -95,7 +94,7 @@ class Backtester:
                         new_sl = c + (strategy.atr_multiplier * atr)
                         if new_sl < p['stop_loss']:
                             p['stop_loss'] = new_sl
-                            
+
                     # Check Stop-Loss hit
                     if h >= p['stop_loss']:
                         closed = True
@@ -113,7 +112,7 @@ class Backtester:
                             closed = True
                             exit_price = c
                             exit_reason = "Trend Reversal"
-                            
+
                 # Handle trade closing
                 if closed:
                     # Apply slippage & fees to exit
@@ -123,10 +122,10 @@ class Backtester:
                     else:
                         realized_exit = exit_price * (1.0 + self.slippage_rate)
                         gross_pnl = (p['entry_price'] - realized_exit) * p['size']
-                        
+
                     fee = realized_exit * p['size'] * self.fee_rate
                     net_pnl = gross_pnl - fee
-                    
+
                     if p['type'] == 'long':
                         cash_received = p['size'] * realized_exit
                         exit_fee = cash_received * self.fee_rate
@@ -141,10 +140,10 @@ class Backtester:
                         final_cash_from_exit = cash_spent_to_buy + exit_fee
                         net_pnl = p['entry_cost'] - final_cash_from_exit
                         self.cash = p['pre_trade_cash'] + net_pnl
-                        
+
                     trade_duration = t - p['entry_time']
                     pnl_pc = (net_pnl / p['entry_cost']) * 100 if p['type'] == 'long' else (net_pnl / p['entry_cost']) * 100
-                    
+
                     self.trades.append({
                         'type': p['type'],
                         'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
@@ -160,7 +159,7 @@ class Backtester:
                         'duration_seconds': int(trade_duration.total_seconds())
                     })
                     self.position = None
-            
+
             # 2. Check entries if no position
             else:
                 sig = strategy.generate_signal(df, i)
@@ -169,29 +168,29 @@ class Backtester:
                     # If atr is 0 or NaN, use 1.5% of price
                     sig_atr = atr if (atr > 0 and not np.isnan(atr)) else c * 0.015
                     sl_dist = strategy.atr_multiplier * sig_atr
-                    
+
                     if sig == 1: # Buy / Long
                         entry_price = c * (1.0 + self.slippage_rate)
                         sl_price = entry_price - sl_dist
                         tp_price = entry_price + (sl_dist * self.risk_reward_ratio)
-                        
+
                         # Position Sizing based on risk percentage
                         current_equity = self.get_current_equity(c)
                         risk_amt = current_equity * strategy.risk_pc
                         pos_size = risk_amt / sl_dist
-                        
+
                         # Capital constraint: cost must not exceed cash
                         entry_cost = pos_size * entry_price
                         entry_fee = entry_cost * self.fee_rate
                         total_outflow = entry_cost + entry_fee
-                        
+
                         if total_outflow > self.cash:
                             # Scale down position size
                             pos_size = (self.cash * 0.95) / (entry_price * (1.0 + self.fee_rate))
                             entry_cost = pos_size * entry_price
                             entry_fee = entry_cost * self.fee_rate
                             total_outflow = entry_cost + entry_fee
-                            
+
                         if pos_size > 0 and total_outflow <= self.cash:
                             self.cash -= total_outflow
                             self.position = {
@@ -205,27 +204,27 @@ class Backtester:
                                 'entry_fee': entry_fee,
                                 'highest_price': entry_price
                             }
-                            
+
                     elif sig == -1 and strategy.enable_shorting: # Short / Sell
                         entry_price = c * (1.0 - self.slippage_rate)
                         sl_price = entry_price + sl_dist
                         tp_price = entry_price - (sl_dist * self.risk_reward_ratio)
-                        
+
                         # Position Sizing
                         current_equity = self.get_current_equity(c)
                         risk_amt = current_equity * strategy.risk_pc
                         pos_size = risk_amt / sl_dist
-                        
+
                         # Short entry margin sizing
                         entry_cost = pos_size * entry_price
                         entry_fee = entry_cost * self.fee_rate
                         total_outflow = entry_fee # For shorting, cash outflow is fee and margin. We require cash to cover cost.
-                        
+
                         if entry_cost + entry_fee > self.cash:
                             pos_size = (self.cash * 0.95) / (entry_price * (1.0 + self.fee_rate))
                             entry_cost = pos_size * entry_price
                             entry_fee = entry_cost * self.fee_rate
-                            
+
                         if pos_size > 0 and (entry_cost + entry_fee) <= self.cash:
                             self.position = {
                                 'type': 'short',
@@ -242,7 +241,7 @@ class Backtester:
                             # Shorting bookkeeping: cash does not drop by entry_cost, cash is unchanged except fees are deducted.
                             # But we earmark cash for margin. To make it simple:
                             self.cash -= entry_fee # deduct entry fee
-            
+
             # 3. Track Equity History
             current_eq = self.get_current_equity(c)
             self.equity_history.append({
@@ -251,7 +250,7 @@ class Backtester:
                 'cash': self.cash,
                 'price': c
             })
-            
+
         # Compile results
         return self.calculate_performance_metrics()
 
@@ -261,7 +260,7 @@ class Backtester:
         """
         if self.position is None:
             return self.cash
-            
+
         p = self.position
         if p['type'] == 'long':
             pos_val = p['size'] * current_price
@@ -278,33 +277,33 @@ class Backtester:
         """
         if not self.equity_history:
             return {}
-            
+
         eq_df = pd.DataFrame(self.equity_history)
         eq_df.set_index('timestamp', inplace=True)
-        
+
         final_equity = eq_df['equity'].iloc[-1]
         peak_equity = eq_df['equity'].cummax()
         drawdowns = (peak_equity - eq_df['equity']) / peak_equity
         max_dd = drawdowns.max()
-        
+
         total_return_pc = ((final_equity - self.initial_capital) / self.initial_capital) * 100
-        
+
         # Calculate Sharpe and Sortino ratios
         # Resample to daily to get daily returns for standardized Sharpe
         daily_eq = eq_df['equity'].resample('1D').last().ffill()
         daily_returns = daily_eq.pct_change().dropna()
-        
+
         sharpe_ratio = 0.0
         sortino_ratio = 0.0
         if len(daily_returns) > 1 and daily_returns.std() > 0:
             # Assuming 0% risk-free rate, annualized for crypto (365 days)
             sharpe_ratio = (daily_returns.mean() / daily_returns.std()) * np.sqrt(365)
-            
+
             # Sortino ratio: downside deviation
             downside_returns = daily_returns[daily_returns < 0]
             if len(downside_returns) > 0 and downside_returns.std() > 0:
                 sortino_ratio = (daily_returns.mean() / downside_returns.std()) * np.sqrt(365)
-                
+
         # Trade statistics
         trades_df = pd.DataFrame(self.trades)
         total_trades = len(self.trades)
@@ -313,38 +312,38 @@ class Backtester:
         avg_trade_pnl = 0.0
         avg_duration = 0
         total_fees = 0.0
-        
+
         if total_trades > 0:
             profitable_trades = trades_df[trades_df['net_pnl'] > 0]
             unprofitable_trades = trades_df[trades_df['net_pnl'] <= 0]
-            
+
             win_rate = (len(profitable_trades) / total_trades) * 100
             avg_trade_pnl = trades_df['net_pnl'].mean()
             avg_duration = int(trades_df['duration_seconds'].mean())
             total_fees = trades_df['fee'].sum()
-            
+
             gross_profits = profitable_trades['net_pnl'].sum()
             gross_losses = abs(unprofitable_trades['net_pnl'].sum())
-            
+
             if gross_losses > 0:
                 profit_factor = gross_profits / gross_losses
             else:
                 profit_factor = gross_profits if gross_profits > 0 else 1.0
-                
+
         # Recovery Factor = Net Profit USD / Max Drawdown USD
         max_dd_usd = (peak_equity - eq_df['equity']).max()
         recovery_factor = 0.0
         if max_dd_usd > 0:
             recovery_factor = (final_equity - self.initial_capital) / max_dd_usd
-            
+
         # Drawdown curve for UI
         eq_df['drawdown'] = drawdowns * 100
-        
+
         # Prepare charts data
         equity_chart = [{'time': int(t.timestamp()), 'value': float(v)} for t, v in eq_df['equity'].items()]
         drawdown_chart = [{'time': int(t.timestamp()), 'value': float(v)} for t, v in eq_df['drawdown'].items()]
         price_chart = [{'time': int(t.timestamp()), 'value': float(v)} for t, v in eq_df['price'].items()]
-        
+
         return {
             'metrics': {
                 'initial_capital': float(self.initial_capital),

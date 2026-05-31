@@ -4,8 +4,6 @@ Tests for:
   2. Trend consensus regime filter
   3. ADX-strength position scaling
 """
-import numpy as np
-import pandas as pd
 import pytest
 from tests.conftest import _make_ohlcv
 

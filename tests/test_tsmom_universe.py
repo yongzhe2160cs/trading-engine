@@ -5,7 +5,6 @@ Covers the pure statistics helpers (sign test, across-fold t-ratio, annualised
 Sharpe) and — most importantly — the LEAK-FREE guarantee of the walk-forward
 book builder: the asset-selection callback must only ever see *past* bars.
 """
-import math
 
 import numpy as np
 import pandas as pd

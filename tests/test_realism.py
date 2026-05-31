@@ -14,10 +14,10 @@ import pandas as pd
 import pytest
 
 from backtest.engine import (
-    run_backtest, Trade, BacktestResult, RealismParams,
+    run_backtest, Trade, RealismParams,
     _impact_fraction, _liquidation_price,
 )
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 from analysis.montecarlo import bootstrap
 
 

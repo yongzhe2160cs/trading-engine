@@ -6,8 +6,6 @@ finds the best StrategyParams in-sample, validates on out-of-sample.
 Repeats across rolling windows to avoid over-fitting.
 """
 import itertools
-import copy
-from dataclasses import replace
 from typing import Callable
 
 import pandas as pd

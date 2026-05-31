@@ -5,13 +5,11 @@ Every fill (entry + each exit, including partial TP legs) should incur a
 trading fee of notional * fee_rate, deducted from equity. Trade.pnl stays
 GROSS (price-based); Trade.fee carries the cost; net_pnl = pnl - fee.
 """
-import numpy as np
-import pandas as pd
 import pytest
 from tests.conftest import _make_ohlcv
 
 from backtest.engine import run_backtest, Trade
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 
 
 class TestTradeFeeField:

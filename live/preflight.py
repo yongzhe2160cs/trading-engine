@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from config.settings import (
-    SYMBOLS, RISK, STRATEGY, API_KEY, API_SECRET, TESTNET,
+    SYMBOLS, RISK, STRATEGY, API_KEY, API_SECRET,
 )
 from config.validate import validate_config
 from live.reconcile import _exchange_side, _exchange_size

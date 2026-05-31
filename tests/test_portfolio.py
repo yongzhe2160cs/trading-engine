@@ -2,14 +2,13 @@
 Tests for analysis/portfolio.py — multi-symbol aggregation.
 """
 import numpy as np
-import pandas as pd
 import pytest
 
-from data.synthetic import make_gbm_series, make_realistic_series
+from data.synthetic import make_gbm_series
 from config.settings import StrategyParams
 from backtest.engine import run_backtest
 from analysis.portfolio import (
-    combine_equity, portfolio_metrics, return_correlation, _max_drawdown,
+    combine_equity, portfolio_metrics, return_correlation,
 )
 
 P = StrategyParams(adx_filter=False)

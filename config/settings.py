@@ -3,7 +3,7 @@ Central configuration for the trading engine.
 Copy .env.example to .env and fill in your Bybit API keys.
 """
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from dotenv import load_dotenv
 

@@ -10,7 +10,6 @@ The properties that matter for a deployable overlay:
 """
 import numpy as np
 import pandas as pd
-import pytest
 
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from strategy.iv_overlay import (

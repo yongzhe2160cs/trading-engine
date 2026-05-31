@@ -14,7 +14,6 @@ Usage:
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -253,8 +252,8 @@ def _montecarlo_table(mc: dict) -> str:
     def row(label, p5, med, p95, fmt):
         return (f"<tr><td>{label}</td><td>{fmt(p5)}</td>"
                 f"<td>{fmt(med)}</td><td>{fmt(p95)}</td></tr>")
-    pc = lambda v: f"{v:+.1%}"
-    rt = lambda v: f"{v:.2f}"
+    def pc(v): return f"{v:+.1%}"
+    def rt(v): return f"{v:.2f}"
     dd_extra = "".join(
         f"<tr><td>P(maxDD &gt; {k.replace('prob_dd_gt_','').replace('pct','')}%)</td>"
         f"<td colspan='3' style='text-align:center'>{v:.1%}</td></tr>"
@@ -405,7 +404,7 @@ def print_summary(result: "BacktestResult") -> None:
     if result.trades:
         from collections import Counter
         reasons = Counter(t.exit_reason for t in result.trades)
-        print(f"\n  Exit breakdown:")
+        print("\n  Exit breakdown:")
         for r, n in sorted(reasons.items(), key=lambda x: -x[1]):
             pct = n / len(result.trades)
             avg_pnl = np.mean([t.pnl_pct for t in result.trades if t.exit_reason == r]) * 100

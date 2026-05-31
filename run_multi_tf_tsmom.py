@@ -36,11 +36,11 @@ import pandas as pd
 from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.multi_tf_tsmom import (
-    DEFAULT_TF_SPECS, DEFAULT_AGREEMENT_TFS, SizingParams, build_config_returns,
+    DEFAULT_AGREEMENT_TFS, SizingParams, build_config_returns,
 )
 from analysis.significance import (
-    significance_report, format_report, annualised_sharpe,
-    stationary_bootstrap_indices, _clean,
+    significance_report, annualised_sharpe,
+    stationary_bootstrap_indices,
 )
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]

@@ -5,9 +5,7 @@ Tests for adaptive risk features:
   - Consecutive-loss circuit breaker
 """
 import numpy as np
-import pandas as pd
 import pytest
-from tests.conftest import _make_ohlcv
 
 from backtest.engine import run_backtest
 from risk.manager import RiskManager, Position
@@ -63,8 +61,6 @@ class TestAdaptiveATR:
 
     def test_adaptive_off_matches_fixed_multiplier(self, known_ohlcv):
         """When atr_sl_adaptive=False, SL distance = atr * atr_sl_mult always."""
-        from strategy.indicators import add_indicators
-        from strategy.signals import generate_signals
 
         p = StrategyParams(atr_sl_adaptive=False, adx_filter=False, atr_sl_mult=2.0)
         r = run_backtest(known_ohlcv, "X", params=p)

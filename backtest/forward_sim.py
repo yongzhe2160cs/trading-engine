@@ -9,7 +9,6 @@ Usage:
   run_forward_sim(df, symbol)
 """
 import pandas as pd
-import numpy as np
 from backtest.engine import run_backtest
 from backtest.optimizer import grid_search
 from config.settings import StrategyParams, RiskParams
@@ -32,7 +31,7 @@ def run_forward_sim(
     train = df.iloc[:split]
     test  = df.iloc[split:]
 
-    log.info(f"\nForward-test split:")
+    log.info("\nForward-test split:")
     log.info(f"  IN-SAMPLE  : {train.index[0].date()} → {train.index[-1].date()} ({len(train)} bars)")
     log.info(f"  OUT-SAMPLE : {test.index[0].date()}  → {test.index[-1].date()}  ({len(test)} bars)")
 

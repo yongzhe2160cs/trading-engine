@@ -18,7 +18,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -119,7 +118,7 @@ def main():
         .sort_values("range", ascending=False)
         [["param", "min", "mean", "max", "std", "range"]]
     )
-    print(f"\n  Sharpe sensitivity (sorted by range — larger = more sensitive):")
+    print("\n  Sharpe sensitivity (sorted by range — larger = more sensitive):")
     print(sharpe_tbl.to_string(index=False, float_format="{:.2f}".format))
 
     # Show return sensitivity
@@ -128,19 +127,19 @@ def main():
         .sort_values("range", ascending=False)
         [["param", "min", "mean", "max", "std"]]
     )
-    print(f"\n  Return % sensitivity:")
+    print("\n  Return % sensitivity:")
     print(ret_tbl.to_string(index=False, float_format="{:.2f}".format))
 
     # Robustness score: lower range + lower std = more robust
     sharpe_summary = summary[summary["metric"] == "sharpe"].copy()
     sharpe_summary["robust_score"] = 1 / (sharpe_summary["std"].abs() + 0.01)
     sharpe_summary = sharpe_summary.sort_values("robust_score", ascending=False)
-    print(f"\n  Most stable params (by Sharpe std across sweep range):")
+    print("\n  Most stable params (by Sharpe std across sweep range):")
     for _, row in sharpe_summary.head(5).iterrows():
         print(f"    {row['param']:<18}  Sharpe std={row['std']:.3f}  "
               f"range=[{row['min']:.2f}, {row['max']:.2f}]")
 
-    print(f"\n  Least stable params:")
+    print("\n  Least stable params:")
     for _, row in sharpe_summary.tail(3).iterrows():
         print(f"    {row['param']:<18}  Sharpe std={row['std']:.3f}  "
               f"range=[{row['min']:.2f}, {row['max']:.2f}]")

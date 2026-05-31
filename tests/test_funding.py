@@ -6,10 +6,8 @@ Funding is charged on the position notional at Bybit funding timestamps
 Modeled conservatively as a cost (drag) on both sides, since a trend-following
 strategy is typically on the crowded side that pays funding.
 """
-import numpy as np
 import pandas as pd
 import pytest
-from tests.conftest import _make_ohlcv
 
 from backtest.engine import run_backtest, Trade
 from config.settings import StrategyParams
@@ -67,7 +65,6 @@ class TestFundingCost:
 
 class TestFundingBarTiming:
     def test_is_funding_bar_hourly(self):
-        import pandas as pd
         from backtest.engine import _is_funding_bar
         fh = (0, 8, 16)
         assert _is_funding_bar(pd.Timestamp("2024-01-01 08:00", tz="UTC"), fh)
@@ -76,7 +73,6 @@ class TestFundingBarTiming:
 
     def test_is_funding_bar_subhourly_charged_once(self):
         """Within a funding hour, only the :00 sub-hourly bar settles funding."""
-        import pandas as pd
         from backtest.engine import _is_funding_bar
         fh = (0, 8, 16)
         assert _is_funding_bar(pd.Timestamp("2024-01-01 08:00", tz="UTC"), fh)

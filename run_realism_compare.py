@@ -78,9 +78,9 @@ def main():
                               initial_equity=args.capital)
         r_real = run_backtest(df, sym, params=STRATEGY, risk_params=RISK,
                               initial_equity=args.capital, realism=realism)
-        print(f"  idealised fills (legacy):")
+        print("  idealised fills (legacy):")
         print(_summary(r_base))
-        print(f"  realism on (impact + partial fills + gaps + liquidation):")
+        print("  realism on (impact + partial fills + gaps + liquidation):")
         print(_summary(r_real))
 
         # Monte-Carlo on the realistic trade returns

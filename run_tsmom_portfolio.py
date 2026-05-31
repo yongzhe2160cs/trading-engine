@@ -97,7 +97,7 @@ def main():
         print(f"  full-period : portfolio Sharpe={full['sharpe']:.2f}  "
               f"ret={full['total_return']*100:+.0f}%  maxDD={full['max_drawdown']*100:.0f}%  "
               f"avg_pair_corr={full['avg_pairwise_corr']:.2f}")
-        print(f"  vs singles  : " + "  ".join(f"{s[:3]}={v2:.2f}" for s, v2 in singles.items())
+        print("  vs singles  : " + "  ".join(f"{s[:3]}={v2:.2f}" for s, v2 in singles.items())
               + f"   (portfolio {'>' if full['sharpe'] >= max(singles.values()) else '<='} best single)")
         print(f"  walk-forward: {args.folds} folds, t-ratio={v['t']} (bar |t|>=2)  "
               f"mean fold Sharpe={v['mean']}")
