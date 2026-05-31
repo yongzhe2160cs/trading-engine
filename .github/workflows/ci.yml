@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  test:
+    name: Test & Quality Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # ── Checkout ────────────────────────────────────────────────────────────
+      - uses: actions/checkout@v4
+
+      # ── Python ──────────────────────────────────────────────────────────────
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      # ── Dependencies ────────────────────────────────────────────────────────
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      # ── Tests + Coverage ─────────────────────────────────────────────────────
+      - name: Run pytest with coverage
+        run: |
+          python -m pytest tests/ \
+            --cov=strategy --cov=risk --cov=backtest --cov=config \
+            --cov-report=term-missing \
+            --cov-fail-under=80 \
+            -q --tb=short
+
+      # ── Deploy Gate Check ────────────────────────────────────────────────────
+      # Runs the statistical significance tests for edge_gate and tsmom_gate
+      # using synthetic data (no real CSVs needed). These are the same tests
+      # that guard live deployment (analysis.edge_gate / analysis.tsmom_gate).
+      - name: Deploy gate check (synthetic)
+        run: |
+          python -m pytest tests/test_edge_gate.py tests/test_tsmom_gate.py -v
+
+      # ── Ruff linter ──────────────────────────────────────────────────────────
+      - name: Ruff lint check
+        run: ruff check .
+
+      # ── Black formatter ──────────────────────────────────────────────────────
+      - name: Black format check
+        run: black --check --line-length=100 .
+
+      # ── Mypy type check ───────────────────────────────────────────────────────
+      - name: Mypy type check (core strategy files)
+        run: |
+          mypy --config-file pyproject.toml \
+            strategy/tsmom.py risk/manager.py backtest/engine.py
+
+      # ── Dependency audit ─────────────────────────────────────────────────────
+      - name: pip-audit (vulnerability scan)
+        run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2022-42969
