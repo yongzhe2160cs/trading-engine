@@ -20,6 +20,7 @@ The headline result of all that machinery is deliberately small and honest:
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System design, module responsibilities, data flow |
 | [STRATEGY.md](STRATEGY.md) | TSMOM in plain English + math, the validation methodology, what was refuted |
 | [API.md](API.md) | Dashboard REST endpoint reference |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Run it 24/7 on a VM: Docker Compose / systemd, deploy script, health checks |
 | [RUNBOOK.md](RUNBOOK.md) | Operations: deploy, monitor, drawdown response, kill, monthly reopt |
 | [LIVE_CHECKLIST.md](LIVE_CHECKLIST.md) | Pre-launch go/no-go gate (read before going live) |
 
