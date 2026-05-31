@@ -109,3 +109,17 @@ single lookback=720 choice (a sharp peak), while the vol-targeting and rebalance
 machinery are robust plateaus. Keep the config but **size the live book below its
 backtest Sharpe — plan for ≈0.6–0.8, not 1.36** — reinforcing the prior
 overfitting audit's "size below backtest" guidance.
+
+## Late studies (R19-R20)
+
+| # | Study | Result | Key number |
+|---|---|---|---|
+| R19 | Trend-age / momentum-decay | **REFUTED** | old trends (>740h) Sharpe 0.59 vs 1.45 mid-young, but skip-old OOS-neutral (p=0.94) |
+| R20 | Asset-weighting (equal vs inv-vol) | **REFUTED** | equal-weight best; inverse-vol redundant (sleeves already vol-targeted), p=0.55 |
+
+**Session final tally: 20 studies, 0 OOS integrations.** Comprehensive negative
+result. The deployed equal-weight TSMOM book (sign x inverse-total-vol, lb=720,
+vol_window=336, daily rebalance, symmetric L/S, BTC/ETH/SOL) is confirmed robust
+and correctly specified; its one real edge is the shared crypto trend factor.
+Overfitting is isolated to the lookback choice (R17/R18) -> size live below
+backtest Sharpe (~0.6-0.8). No live-book changes recommended.
