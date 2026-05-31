@@ -65,6 +65,33 @@ class Broker:
             log.error(f"get_equity failed: {e}")
             return 0.0
 
+    def fetch_funding_paid(self, symbol: str, since_ms: int | None = None) -> float:
+        """
+        Total realised funding (USDT) settled on *symbol* since ``since_ms``.
+
+        Sign convention: a *positive* return means funding the account **paid
+        out** (a holding cost), matching how live/metrics.py accrues it against
+        break-even. Bybit reports funding as a signed cash-flow ("amount") that
+        is negative when the trader pays, so we flip the sign. Best-effort —
+        returns 0.0 if the exchange call fails or reports nothing.
+        """
+        try:
+            history = self.ex.fetch_funding_history(symbol, since=since_ms)
+        except Exception as e:
+            log.warning(f"fetch_funding_paid {symbol}: {e}")
+            return 0.0
+        paid = 0.0
+        for entry in history or []:
+            amount = entry.get("amount")
+            if amount is None:
+                info = entry.get("info") or {}
+                amount = info.get("funding") or info.get("execFee") or 0
+            try:
+                paid += -float(amount)  # account-paid funding is positive
+            except (TypeError, ValueError):
+                continue
+        return paid
+
     def get_position_state(self, symbol: str) -> PositionQuery:
         """Return an explicit position state. API errors are never treated as flat."""
         try:
