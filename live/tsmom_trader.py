@@ -22,12 +22,30 @@ class RebalanceOrder:
 class TsmomTrader:
     """Diff live contracts against TSMOM targets and optionally submit market orders."""
 
-    def __init__(self, broker: Broker, execute: bool = False):
+    def __init__(self, broker: Broker, execute: bool = False, params: TsmomParams = DEPLOY):
         self.broker = broker
         self.execute = execute
+        self.params = params
+
+    def target_book(self, data: dict, equity: float) -> dict[str, float]:
+        """Desired signed contracts per exchange symbol — the *full* target book.
+
+        Unlike :meth:`plan` (which only emits the orders needed to move from the
+        current to the target book), this returns every targeted symbol's desired
+        holding, including those already on target. The daemon persists this as the
+        authoritative book so a restart knows what it intends to hold.
+        """
+        targets = latest_target_positions(data, self.params)
+        capital_per_leg = equity / max(len(targets), 1)
+        book: dict[str, float] = {}
+        for data_symbol, target in targets.items():
+            symbol = self._exchange_symbol(data_symbol)
+            price = float(data[data_symbol]["close"].iloc[-1])
+            book[symbol] = capital_per_leg * float(target["position"]) / price
+        return book
 
     def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
-        targets = latest_target_positions(data, DEPLOY)
+        targets = latest_target_positions(data, self.params)
         capital_per_leg = equity / max(len(targets), 1)
         orders = []
         for data_symbol, target in targets.items():
