@@ -378,3 +378,127 @@ class TestTrailingStop:
         trail_avg = avg_sl_pnl(result)
         fixed_avg = avg_sl_pnl(result_nt)
         assert trail_avg >= fixed_avg - 0.005  # allow 0.5% tolerance
+
+
+class TestExitBranches:
+    """Deterministic exit-path coverage for the short side and signal-flip exits.
+
+    The natural OHLCV fixtures exercise long SL/TP/time exits but rarely the
+    short-side exit ladder, the signal-flip exit, or a forced liquidation. These
+    tiny hand-built scenarios force each branch via a stubbed signal frame and
+    identity indicators. NB: the engine recomputes SL/TP from ATR at entry (it
+    ignores the signal's sl_price/tp_price), so the scenarios use deliberately
+    extreme bar moves to make the targeted branch unambiguous. Fees/slippage are
+    zeroed so the asserted exit reason is the only thing under test.
+    """
+
+    @staticmethod
+    def _craft(monkeypatch, bars, signals, *, params, realism=None, atr=2.0):
+        import backtest.engine as engine
+
+        n = len(bars["open"])
+        idx = pd.date_range("2026-01-01", periods=n, freq="1h", tz="UTC")
+        df = pd.DataFrame({**bars, "volume": [1] * n, "atr": [atr] * n}, index=idx)
+        nan = [np.nan] * (n - 1)
+        # sl_price/tp_price are placeholders — the engine derives real levels from ATR.
+        sig = pd.DataFrame(
+            {"signal": signals, "sl_price": [np.nan, *nan], "tp_price": [np.nan, *nan]},
+            index=idx,
+        )
+        monkeypatch.setattr(engine, "add_indicators", lambda raw, p: raw)
+        monkeypatch.setattr(engine, "generate_signals", lambda raw, p: sig)
+        return engine.run_backtest(
+            df,
+            "X",
+            params=params,
+            fee_bps=0,
+            maker_bps=0,
+            slippage_bps=0,
+            funding_bps=0,
+            realism=realism,
+        )
+
+    _P = StrategyParams(
+        adx_filter=False, trail_enable=False, partial_tp_enable=False, cooldown_bars=0
+    )
+
+    def test_short_stop_loss_exit(self, monkeypatch):
+        # Short @100 (fills on bar 1's open); bar 2 spikes far above the stop.
+        r = self._craft(
+            monkeypatch,
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 1000],
+                "low": [100, 100, 100],
+                "close": [100, 100, 100],
+            },
+            signals=[-1, 0, 0],
+            params=self._P,
+        )
+        assert [t.exit_reason for t in r.trades] == ["sl"]
+        assert r.trades[0].side == "short"
+
+    def test_short_take_profit_exit(self, monkeypatch):
+        # Short @100; bar 2 collapses to ~0 (low ≤ tp) while the high stays at
+        # entry, so the take-profit (below entry) fills, not the stop.
+        r = self._craft(
+            monkeypatch,
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 100],
+                "low": [100, 100, 1],
+                "close": [100, 100, 1],
+            },
+            signals=[-1, 0, 0],
+            params=self._P,
+        )
+        assert [t.exit_reason for t in r.trades] == ["tp"]
+        assert r.trades[0].side == "short"
+
+    def test_short_signal_flip_exit(self, monkeypatch):
+        # Short @100; an opposing (long) signal on bar 2 forces a signal_exit on
+        # bar 3 — prices flat so neither SL nor TP is touched. (The flip also
+        # re-enters a long that the end-of-data force-close shuts; we only assert
+        # the signal_exit branch fired.)
+        r = self._craft(
+            monkeypatch,
+            {"open": [100] * 4, "high": [100] * 4, "low": [100] * 4, "close": [100] * 4},
+            signals=[-1, 0, 1, 0],
+            params=self._P,
+        )
+        reasons = [t.exit_reason for t in r.trades]
+        assert "signal_exit" in reasons
+        assert r.trades[0].side == "short" and r.trades[0].exit_reason == "signal_exit"
+
+    def test_long_signal_flip_exit(self, monkeypatch):
+        # Long @100; an opposing (short) signal on bar 2 forces a signal_exit.
+        r = self._craft(
+            monkeypatch,
+            {"open": [100] * 4, "high": [100] * 4, "low": [100] * 4, "close": [100] * 4},
+            signals=[1, 0, -1, 0],
+            params=self._P,
+        )
+        reasons = [t.exit_reason for t in r.trades]
+        assert "signal_exit" in reasons
+        assert r.trades[0].side == "long" and r.trades[0].exit_reason == "signal_exit"
+
+    def test_short_liquidation_preempts_stop(self, monkeypatch):
+        # 100× leverage → short liquidation ≈ 100*(1+1/100-0.005) = 100.5, which
+        # sits below the ATR stop (~104). Bar 2 trades through it (high 101) →
+        # liquidation fires before the stop would.
+        from backtest.engine import RealismParams
+
+        r = self._craft(
+            monkeypatch,
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 101],
+                "low": [100, 100, 100],
+                "close": [100, 100, 100],
+            },
+            signals=[-1, 0, 0],
+            params=self._P,
+            realism=RealismParams(liquidation=True, leverage=100.0, maint_margin_rate=0.005),
+        )
+        assert [t.exit_reason for t in r.trades] == ["liquidation"]
+        assert r.trades[0].liquidated is True
