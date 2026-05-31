@@ -1190,23 +1190,28 @@ def run_portfolio_backtest(
                     pos["be_triggered"] = True
                     pos["best_price"] = fill
 
+            # OHLC bars do not reveal intrabar path. If both a stop and a target
+            # are touched on the same bar, assume the adverse stop happened first
+            # — the stop is checked BEFORE the TP/TP2 levels, mirroring the
+            # conservative tie-break in run_backtest (and its
+            # test_stop_wins_when_same_bar_also_touches_partial_tp invariant).
             exit_price = exit_reason = None
             if side == "long":
                 tp_val = pos["tp"]
-                if pos["tp1_hit"] and hi >= tp_val:
-                    exit_price, exit_reason = tp_val * (1 - slippage), "tp2"
-                elif lo <= pos["sl"]:
+                if lo <= pos["sl"]:
                     exit_price, exit_reason = pos["sl"] * (1 - slippage), "sl"
+                elif pos["tp1_hit"] and hi >= tp_val:
+                    exit_price, exit_reason = tp_val * (1 - slippage), "tp2"
                 elif not pos["tp1_hit"] and hi >= tp_val:
                     exit_price, exit_reason = tp_val * (1 - slippage), "tp"
                 elif prev["signal"] == -1:
                     exit_price, exit_reason = row["open"] * (1 - slippage), "signal_exit"
             else:
                 tp_val = pos["tp"]
-                if pos["tp1_hit"] and lo <= tp_val:
-                    exit_price, exit_reason = tp_val * (1 + slippage), "tp2"
-                elif hi >= pos["sl"]:
+                if hi >= pos["sl"]:
                     exit_price, exit_reason = pos["sl"] * (1 + slippage), "sl"
+                elif pos["tp1_hit"] and lo <= tp_val:
+                    exit_price, exit_reason = tp_val * (1 + slippage), "tp2"
                 elif not pos["tp1_hit"] and lo <= tp_val:
                     exit_price, exit_reason = tp_val * (1 + slippage), "tp"
                 elif prev["signal"] == 1:

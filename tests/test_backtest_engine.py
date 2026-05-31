@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from tests.conftest import _make_ohlcv
 
-from backtest.engine import run_backtest, BacktestResult
+from backtest.engine import run_backtest, run_portfolio_backtest, BacktestResult
 from config.settings import StrategyParams, RiskParams
 
 
@@ -178,6 +178,48 @@ class TestRunBacktest:
             df, "X", params=p, fee_bps=0, maker_bps=0, slippage_bps=0, funding_bps=0
         )
         assert [t.exit_reason for t in r.trades] == ["sl"]
+
+    def test_portfolio_stop_wins_over_tp2_same_bar(self, monkeypatch):
+        # Same conservative tie-break as run_backtest, but for the SHARED-equity
+        # run_portfolio_backtest: once TP1 is taken and the SL is trailed to
+        # breakeven, a bar that touches BOTH the stop and TP2 must book the
+        # adverse stop, not the favourable TP2 (regression for the engine that
+        # checked TP2 before SL — an optimistic look-ahead bias).
+        import backtest.engine as engine
+
+        idx = pd.date_range("2026-01-01", periods=4, freq="1h", tz="UTC")
+        df = pd.DataFrame(
+            {
+                "open": [100, 100, 100, 100],
+                "high": [100, 100, 104, 110],  # bar2 reaches TP1 (103); bar3 reaches TP2 (106)
+                "low": [100, 100, 101, 95],  # bar3 also pierces breakeven SL (100)
+                "close": [100, 100, 102, 100],
+                "volume": [1, 1, 1, 1],
+                "atr": [2, 2, 2, 2],
+            },
+            index=idx,
+        )
+        sig = pd.DataFrame(
+            {"signal": [1, 0, 0, 0], "sl_price": np.nan, "tp_price": np.nan}, index=idx
+        )
+        monkeypatch.setattr(engine, "add_indicators", lambda raw, p: raw)
+        monkeypatch.setattr(engine, "generate_signals", lambda raw, p: sig)
+        monkeypatch.setattr(engine, "_add_risk_overlays", lambda d, rp: d)
+        p = StrategyParams(
+            adx_filter=False,
+            trail_enable=False,
+            partial_tp_enable=True,
+            partial_tp1_pct=0.5,
+            partial_tp1_r=1.5,
+            partial_tp2_r=3.0,
+            atr_sl_mult=1.0,
+            atr_tp_mult=3.0,
+            cooldown_bars=0,
+        )
+        out = engine.run_portfolio_backtest(
+            {"X": df}, params=p, fee_bps=0, maker_bps=0, slippage_bps=0, funding_bps=0
+        )
+        assert [t.exit_reason for t in out["trades"]] == ["tp1", "sl"]
 
 
 class TestNoLookAhead:
