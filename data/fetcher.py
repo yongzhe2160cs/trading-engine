@@ -13,6 +13,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from config.settings import EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, DATA_DIR, LOOKBACK_DAYS
+from data.atomic_io import atomic_write
 from utils.logger import get_logger
 
 log = get_logger("fetcher")
@@ -126,7 +127,9 @@ def fetch_ohlcv(
     # Drop incomplete last candle
     df = df.iloc[:-1]
 
-    df.to_parquet(cache_file)
+    # Atomic write: a crash mid-write must not truncate an existing parquet cache.
+    with atomic_write(cache_file, mode="wb", encoding=None) as fh:
+        df.to_parquet(fh)
     log.info(f"Fetched {symbol} {timeframe}: {len(df)} candles ({df.index[0]} → {df.index[-1]})")
     return df
 
