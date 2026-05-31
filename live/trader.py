@@ -252,6 +252,20 @@ class LiveTrader:
             age = self._pending_age_seconds(symbol, pending, "entry")
             if age is None:
                 continue
+            if pending.get("cancel_requested_at"):
+                cancel_age = self._pending_age_seconds(
+                    symbol, pending, "entry cancellation", "cancel_requested_at")
+                if cancel_age is None:
+                    continue
+                if cancel_age >= ENTRY_ORDER_TTL_SEC and not pending.get("cancel_timeout_alerted"):
+                    pending["cancel_timeout_alerted"] = True
+                    self.risk._halted = True
+                    notify(f"{symbol}: entry cancellation is still unresolved after "
+                           f"{ENTRY_ORDER_TTL_SEC}s. Trading halted; manual reconciliation "
+                           "required.", level="critical")
+                    log.error(f"{symbol}: entry cancellation confirmation timed out; halted")
+                    self._save_state()
+                continue
             if age >= ENTRY_ORDER_TTL_SEC and not pending.get("cancel_requested_at") \
                     and hasattr(self.broker, "cancel_order"):
                 if self.broker.cancel_order(pending["order_id"], symbol):
@@ -336,19 +350,20 @@ class LiveTrader:
                f"counted as a loss for streak protection. Reconcile manually.",
                level="critical")
 
-    def _pending_age_seconds(self, symbol: str, pending: dict, kind: str) -> float | None:
+    def _pending_age_seconds(self, symbol: str, pending: dict, kind: str,
+                             timestamp_key: str = "submitted_at") -> float | None:
         """Return pending-order age, halting conservatively on corrupt journals."""
         try:
-            submitted = datetime.fromisoformat(pending["submitted_at"])
+            submitted = datetime.fromisoformat(pending[timestamp_key])
             if submitted.tzinfo is None:
-                raise ValueError("submitted_at must include a timezone")
+                raise ValueError(f"{timestamp_key} must include a timezone")
             return (datetime.now(timezone.utc) - submitted).total_seconds()
         except (KeyError, TypeError, ValueError) as e:
             self.risk._halted = True
             alert_key = f"{kind}_timestamp_alerted"
             if not pending.get(alert_key):
                 pending[alert_key] = True
-                notify(f"{symbol}: pending {kind} journal has an invalid submitted_at timestamp. "
+                notify(f"{symbol}: pending {kind} journal has an invalid {timestamp_key} timestamp. "
                        "Trading halted; manual reconciliation required.", level="critical")
                 log.error(f"{symbol}: invalid pending {kind} timestamp: {e}; halted")
             self._save_state()
