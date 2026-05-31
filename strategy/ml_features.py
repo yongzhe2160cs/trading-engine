@@ -40,6 +40,8 @@ The label columns produced alongside:
 
 from __future__ import annotations
 
+import contextlib
+
 from pathlib import Path
 
 import numpy as np
@@ -161,20 +163,16 @@ def load_feature_panel(
         from data.download_dvol import load_dvol_csv
 
         for sym, cur in _DVOL_FOR.items():
-            try:
+            with contextlib.suppress(FileNotFoundError, KeyError):
                 dvols[sym] = load_dvol_csv(cur, timeframe)["dvol_close"]
-            except (FileNotFoundError, KeyError):
-                pass
     except ImportError:
         pass
     try:
         from data.download_funding_history import load_funding_full
 
         for sym, base in _FUNDING_FOR.items():
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 fundings[sym] = load_funding_full(base)
-            except FileNotFoundError:
-                pass
     except ImportError:
         pass
 
