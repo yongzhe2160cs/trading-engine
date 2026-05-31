@@ -23,6 +23,7 @@ momentum literature: test the **return series itself**.
 Pure stdlib + numpy (no scipy), mirroring edge_gate's dependency-light style.
 The normal tail uses math.erfc.
 """
+
 from __future__ import annotations
 
 import math
@@ -101,17 +102,27 @@ def stationary_bootstrap_indices(n: int, avg_block: float, rng) -> np.ndarray:
     return np.concatenate(blocks)[:n]
 
 
-def bootstrap_sharpe_ci(returns, periods_per_year: float, n_boot: int = 2000,
-                        avg_block: float | None = None, alpha: float = 0.05,
-                        seed: int = 0) -> dict:
+def bootstrap_sharpe_ci(
+    returns,
+    periods_per_year: float,
+    n_boot: int = 2000,
+    avg_block: float | None = None,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> dict:
     """Stationary-bootstrap CI for the annualised Sharpe and the bootstrap
     probability that the true Sharpe is <= 0."""
     x = _clean(returns)
     n = len(x)
     if n < 3:
-        return {"sharpe": annualised_sharpe(x, periods_per_year),
-                "ci_low": float("nan"), "ci_high": float("nan"),
-                "p_sharpe_le_0": float("nan"), "n_boot": 0, "avg_block": 0}
+        return {
+            "sharpe": annualised_sharpe(x, periods_per_year),
+            "ci_low": float("nan"),
+            "ci_high": float("nan"),
+            "p_sharpe_le_0": float("nan"),
+            "n_boot": 0,
+            "avg_block": 0,
+        }
     if avg_block is None:
         avg_block = max(2.0, float(round(n ** (1.0 / 3.0))))  # ~ T^(1/3) rule
     rng = np.random.default_rng(seed)
@@ -120,14 +131,19 @@ def bootstrap_sharpe_ci(returns, periods_per_year: float, n_boot: int = 2000,
         idx = stationary_bootstrap_indices(n, avg_block, rng)
         sr[b] = annualised_sharpe(x[idx], periods_per_year)
     lo, hi = np.quantile(sr, [alpha / 2.0, 1.0 - alpha / 2.0])
-    return {"sharpe": annualised_sharpe(x, periods_per_year),
-            "ci_low": float(lo), "ci_high": float(hi),
-            "p_sharpe_le_0": float((sr <= 0.0).mean()),
-            "n_boot": n_boot, "avg_block": float(avg_block)}
+    return {
+        "sharpe": annualised_sharpe(x, periods_per_year),
+        "ci_low": float(lo),
+        "ci_high": float(hi),
+        "p_sharpe_le_0": float((sr <= 0.0).mean()),
+        "n_boot": n_boot,
+        "avg_block": float(avg_block),
+    }
 
 
-def significance_report(returns, periods_per_year: float, label: str = "",
-                        n_boot: int = 2000, seed: int = 0) -> dict:
+def significance_report(
+    returns, periods_per_year: float, label: str = "", n_boot: int = 2000, seed: int = 0
+) -> dict:
     """One-shot return-level significance summary combining the HAC mean t-stat,
     the annualised Sharpe, and the stationary-bootstrap Sharpe CI."""
     x = _clean(returns)
@@ -168,9 +184,8 @@ def newey_west_se_slope(x, y, lags: int | None = None) -> dict:
     xa, ya = xa[m], ya[m]
     n = len(xa)
     if n < 5 or xa.std() == 0.0:
-        return {"slope": 0.0, "t": 0.0, "se": float("nan"), "p": 1.0,
-                "n": n, "lags": 0, "r2": 0.0}
-    X = np.column_stack([np.ones(n), xa])          # [1, x]
+        return {"slope": 0.0, "t": 0.0, "se": float("nan"), "p": 1.0, "n": n, "lags": 0, "r2": 0.0}
+    X = np.column_stack([np.ones(n), xa])  # [1, x]
     XtX_inv = np.linalg.inv(X.T @ X)
     beta = XtX_inv @ (X.T @ ya)
     resid = ya - X @ beta
@@ -178,20 +193,27 @@ def newey_west_se_slope(x, y, lags: int | None = None) -> dict:
         lags = nw_auto_lags(n)
     # HAC meat: S = sum_l w_l * (G_l + G_l'),  G_l = sum_t u_t u_{t-l} x_t x_{t-l}'
     u = resid.reshape(-1, 1)
-    Xu = X * u                                      # n x 2 score contributions
-    S = (Xu.T @ Xu)                                 # gamma_0
+    Xu = X * u  # n x 2 score contributions
+    S = Xu.T @ Xu  # gamma_0
     for l in range(1, min(lags, n - 1) + 1):
         w = 1.0 - l / (lags + 1.0)
         G = Xu[l:].T @ Xu[:-l]
         S += w * (G + G.T)
-    cov = XtX_inv @ S @ XtX_inv                     # sandwich
+    cov = XtX_inv @ S @ XtX_inv  # sandwich
     se_b = math.sqrt(max(cov[1, 1], 0.0))
     t = beta[1] / se_b if se_b > 0 else 0.0
     ss_res = float(resid @ resid)
     ss_tot = float(((ya - ya.mean()) ** 2).sum())
     r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
-    return {"slope": float(beta[1]), "t": float(t), "se": float(se_b),
-            "p": float(normal_two_sided_p(t)), "n": n, "lags": lags, "r2": r2}
+    return {
+        "slope": float(beta[1]),
+        "t": float(t),
+        "se": float(se_b),
+        "p": float(normal_two_sided_p(t)),
+        "n": n,
+        "lags": lags,
+        "r2": r2,
+    }
 
 
 def format_report(rep: dict) -> str:

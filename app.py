@@ -3,26 +3,24 @@ import io
 import csv
 import asyncio
 import importlib
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse, Response
 from pydantic import BaseModel
-from typing import Optional, List, Dict
+from typing import Optional, List
 import pandas as pd
-import numpy as np
 from datetime import datetime, timezone
-import time
 import threading
 
 # Load central configuration & dependencies from the cloned Bybit engine
 from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
 import config.settings as settings
 from data.fetcher import fetch_ohlcv
-from backtest.engine import run_backtest, BacktestResult, Trade
-from backtest.optimizer import grid_search
-from risk.manager import RiskManager, Position
+from backtest.engine import run_backtest
+from risk.manager import RiskManager
 from execution.broker import Broker
 from live.trader import LiveTrader
+
 # TSMOM — the validated survivor (see results/TSMOM_*_FINDINGS.md)
 from strategy.tsmom import TsmomParams, latest_target_positions
 from data.csv_loader import load_multiple_csv
@@ -37,6 +35,7 @@ static_path = os.path.join(PROJECT_ROOT, "static")
 os.makedirs(static_path, exist_ok=True)
 app.mount("/static", StaticFiles(directory=static_path), name="static")
 
+
 # Dynamic format helper for Bybit perpetual contract standard
 def format_symbol(symbol: str) -> str:
     # If using Bybit and no contract formatting is present, convert BTC/USDT to BTC/USDT:USDT
@@ -44,7 +43,9 @@ def format_symbol(symbol: str) -> str:
         return f"{symbol}:{symbol.split('/')[-1]}"
     return symbol
 
+
 # ── API Models ────────────────────────────────────────────────────────────────
+
 
 class BacktestRequest(BaseModel):
     symbol: str = "BTC/USDT"
@@ -60,6 +61,7 @@ class BacktestRequest(BaseModel):
     risk_pc: float = 0.01
     enable_shorting: bool = True
 
+
 class OptimizationRequest(BaseModel):
     symbol: str = "BTC/USDT"
     timeframe: str = "1h"
@@ -73,10 +75,12 @@ class OptimizationRequest(BaseModel):
     rsi_high_range: List[int] = [60, 70]
     enable_shorting: bool = True
 
+
 class ForwardStartRequest(BaseModel):
     symbol: str = "BTC/USDT"
     timeframe: str = "1m"
     initial_capital: float = 10000.0
+
 
 class SettingsSaveRequest(BaseModel):
     exchange: str = "bybit"
@@ -87,41 +91,44 @@ class SettingsSaveRequest(BaseModel):
     default_fee: float = 0.0015
     slippage: float = 0.0005
 
+
 # ── Live Web Trader Engine (Paper/Testnet Dual Mode) ──────────────────────────
+
 
 class LegacyLiveWebTrader:
     """Retired dashboard simulator. Use SharedLiveWebTrader below."""
+
     def __init__(self, symbol="BTC/USDT", timeframe="1m", initial_capital=10000.0):
         raise RuntimeError("Legacy dashboard trader is retired; use SharedLiveWebTrader")
         self.raw_symbol = symbol
         self.symbol = format_symbol(symbol)
         self.timeframe = timeframe
         self.initial_capital = initial_capital
-        
+
         # Load API keys from environment
         self.api_key = os.getenv("BYBIT_API_KEY", "")
         self.api_secret = os.getenv("BYBIT_API_SECRET", "")
         self.is_live_api = len(self.api_key) > 5 and len(self.api_secret) > 5
-        
+
         self.status = "IDLE"
         self.cash = initial_capital
         self.position = None
         self.trades = []
         self.logs = []
         self.equity_history = []
-        
+
         self.last_candle_timestamp = None
         self._run_task = None
-        
+
         # Initialize strategy & risk parameters
         self.params = StrategyParams()
         self.risk = RiskManager(equity=initial_capital)
-        
+
         if self.is_live_api:
-            self.log(f"🔑 Detected Bybit API credentials. Starting in Bybit Testnet Mode.")
+            self.log("🔑 Detected Bybit API credentials. Starting in Bybit Testnet Mode.")
             self.broker = Broker(testnet=True)
         else:
-            self.log(f"🔒 No API keys detected. Starting in local Mock Paper Trading Mode.")
+            self.log("🔒 No API keys detected. Starting in local Mock Paper Trading Mode.")
             self.broker = None
 
     def log(self, message):
@@ -137,21 +144,23 @@ class LegacyLiveWebTrader:
             # Fetch balance directly from the exchange
             eq = self.broker.get_equity()
             return eq if eq > 0 else self.risk.equity
-            
+
         if self.position is None:
             return self.cash
         p = self.position
-        if p['side'] == 'long':
-            return self.cash + (p['size'] * current_price)
+        if p["side"] == "long":
+            return self.cash + (p["size"] * current_price)
         else:
-            pnl = (p['entry'] - current_price) * p['size']
-            return self.cash + (p['entry'] * p['size']) + pnl - p['fee']
+            pnl = (p["entry"] - current_price) * p["size"]
+            return self.cash + (p["entry"] * p["size"]) + pnl - p["fee"]
 
     def start(self):
         if self.status == "RUNNING":
             return
         self.status = "RUNNING"
-        self.log(f"⚡ Starting Forward Testing on {self.symbol} ({self.timeframe}) with ${self.initial_capital:,.2f} initial balance.")
+        self.log(
+            f"⚡ Starting Forward Testing on {self.symbol} ({self.timeframe}) with ${self.initial_capital:,.2f} initial balance."
+        )
         self._run_task = asyncio.create_task(self._main_loop())
 
     async def stop(self):
@@ -175,184 +184,211 @@ class LegacyLiveWebTrader:
             if self.broker:
                 # fetch via exchange instance
                 ohlcv = self.broker.fetch_ohlcv(self.symbol, self.timeframe, limit=200)
-                df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
+                df = pd.DataFrame(
+                    ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"]
+                )
                 df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
                 df.set_index("timestamp", inplace=True)
             else:
                 df = fetch_ohlcv(self.symbol, self.timeframe, since_days=5)
-                
+
             if df is None or len(df) < 100:
                 self.log("Failed to fetch warmup candles. Retrying in 10s...")
                 await asyncio.sleep(10)
                 self._run_task = asyncio.create_task(self._main_loop())
                 return
-                
+
             self.log(f"Successfully loaded {len(df)} candles. Calculating technical indicators...")
             from strategy.indicators import add_indicators
+
             df = add_indicators(df, self.params)
             self.last_candle_timestamp = df.index[-1]
             self.log(f"Indicators warmed up. Last closed candle: {self.last_candle_timestamp}")
-            
+
             # Initial equity record
-            current_price = df['close'].iloc[-1]
+            current_price = df["close"].iloc[-1]
             initial_eq = self.get_equity(current_price)
             self.risk.update_equity(initial_eq)
-            self.equity_history.append({
-                'timestamp': datetime.now(timezone.utc),
-                'equity': initial_eq,
-                'price': current_price
-            })
-            
+            self.equity_history.append(
+                {
+                    "timestamp": datetime.now(timezone.utc),
+                    "equity": initial_eq,
+                    "price": current_price,
+                }
+            )
+
             while self.status == "RUNNING":
                 # A. Poll live ticker price
                 from core.data_manager import DataManager
+
                 live_mgr = DataManager()
                 ticker = live_mgr.fetch_ticker(self.raw_symbol)
-                if ticker is None or ticker['last'] is None:
+                if ticker is None or ticker["last"] is None:
                     await asyncio.sleep(3)
                     continue
-                    
-                price = ticker['last']
-                now_dt = ticker['timestamp']
-                
+
+                price = ticker["last"]
+                now_dt = ticker["timestamp"]
+
                 # B. Manage active position checks
                 if self.position is not None:
                     p = self.position
                     closed = False
                     exit_reason = ""
                     exit_price = price
-                    
+
                     if self.broker:
                         # Fetch position state directly from Bybit exchange
                         live_pos = self.broker.get_position(self.symbol)
                         if live_pos is None:
                             # Bybit has triggered the attached SL/TP on exchange!
                             closed = True
-                            exit_price = price # fill at current price
+                            exit_price = price  # fill at current price
                             exit_reason = "SL/TP Hit (On-Exchange)"
                     else:
                         # Local Mock Simulation: check SL/TP tick-by-tick
-                        if p['side'] == 'long':
-                            if price <= p['sl']:
+                        if p["side"] == "long":
+                            if price <= p["sl"]:
                                 closed = True
-                                exit_price = p['sl']
+                                exit_price = p["sl"]
                                 exit_reason = "Stop Loss (Tick)"
-                            elif price >= p['tp']:
+                            elif price >= p["tp"]:
                                 closed = True
-                                exit_price = p['tp']
+                                exit_price = p["tp"]
                                 exit_reason = "Take Profit (Tick)"
-                        elif p['side'] == 'short':
-                            if price >= p['sl']:
+                        elif p["side"] == "short":
+                            if price >= p["sl"]:
                                 closed = True
-                                exit_price = p['sl']
+                                exit_price = p["sl"]
                                 exit_reason = "Stop Loss (Tick)"
-                            elif price <= p['tp']:
+                            elif price <= p["tp"]:
                                 closed = True
-                                exit_price = p['tp']
+                                exit_price = p["tp"]
                                 exit_reason = "Take Profit (Tick)"
-                                
+
                     if closed:
                         # Close position
-                        fee_rate = 0.00055 # Bybit taker fee
-                        if p['side'] == 'long':
-                            pnl = (exit_price - p['entry']) * p['size']
-                            fee = exit_price * p['size'] * fee_rate
+                        fee_rate = 0.00055  # Bybit taker fee
+                        if p["side"] == "long":
+                            pnl = (exit_price - p["entry"]) * p["size"]
+                            fee = exit_price * p["size"] * fee_rate
                             net_pnl = pnl - fee
-                            self.cash += (p['entry'] * p['size']) + net_pnl
+                            self.cash += (p["entry"] * p["size"]) + net_pnl
                         else:
-                            pnl = (p['entry'] - exit_price) * p['size']
-                            fee = exit_price * p['size'] * fee_rate
+                            pnl = (p["entry"] - exit_price) * p["size"]
+                            fee = exit_price * p["size"] * fee_rate
                             net_pnl = pnl - fee
-                            self.cash = p['pre_cash'] + net_pnl
-                            
-                        self.trades.append({
-                            'type': p['side'],
-                            'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
-                            'exit_time': now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                            'entry_price': p['entry'],
-                            'exit_price': exit_price,
-                            'size': p['size'],
-                            'net_pnl': net_pnl,
-                            'pnl_pc': (net_pnl / p['cost']) * 100,
-                            'exit_reason': exit_reason
-                        })
-                        self.log(f"🔴 CLOSED {p['side'].upper()} position at ${exit_price:,.2f} via {exit_reason}. Net PnL: ${net_pnl:+.2f} ({(net_pnl/p['cost'])*100:+.2f}%)")
+                            self.cash = p["pre_cash"] + net_pnl
+
+                        self.trades.append(
+                            {
+                                "type": p["side"],
+                                "entry_time": p["entry_time"].strftime("%Y-%m-%d %H:%M:%S"),
+                                "exit_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                                "entry_price": p["entry"],
+                                "exit_price": exit_price,
+                                "size": p["size"],
+                                "net_pnl": net_pnl,
+                                "pnl_pc": (net_pnl / p["cost"]) * 100,
+                                "exit_reason": exit_reason,
+                            }
+                        )
+                        self.log(
+                            f"🔴 CLOSED {p['side'].upper()} position at ${exit_price:,.2f} via {exit_reason}. Net PnL: ${net_pnl:+.2f} ({(net_pnl/p['cost'])*100:+.2f}%)"
+                        )
                         self.position = None
-                        
+
                 # C. Check if a new candle has closed to run strategy signals
                 if self.broker:
                     ohlcv = self.broker.fetch_ohlcv(self.symbol, self.timeframe, limit=200)
-                    new_df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
+                    new_df = pd.DataFrame(
+                        ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"]
+                    )
                     new_df["timestamp"] = pd.to_datetime(new_df["timestamp"], unit="ms", utc=True)
                     new_df.set_index("timestamp", inplace=True)
                 else:
                     new_df = fetch_ohlcv(self.symbol, self.timeframe, since_days=5)
-                    
+
                 if new_df is not None and len(new_df) >= 50:
                     new_ts = new_df.index[-1]
                     if new_ts > self.last_candle_timestamp:
-                        self.log(f"🕯️ New closed candle detected: {new_ts}. Evaluating strategy triggers...")
+                        self.log(
+                            f"🕯️ New closed candle detected: {new_ts}. Evaluating strategy triggers..."
+                        )
                         from strategy.indicators import add_indicators
                         from strategy.signals import generate_signals
+
                         df = add_indicators(new_df, self.params)
                         sig = generate_signals(df, self.params)
                         df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
                         self.last_candle_timestamp = new_ts
-                        
-                        last_row = df.iloc[-2] # Last completed closed candle
-                        sig_val = last_row['signal']
-                        
+
+                        last_row = df.iloc[-2]  # Last completed closed candle
+                        sig_val = last_row["signal"]
+
                         # Evaluate manual trend flip closes if position is active
                         if self.position is not None:
                             p = self.position
-                            if (p['side'] == 'long' and sig_val == -1) or (p['side'] == 'short' and sig_val == 1):
-                                self.log(f"⚠️ Strategy signal flipped! Triggering manual reversal exit...")
+                            if (p["side"] == "long" and sig_val == -1) or (
+                                p["side"] == "short" and sig_val == 1
+                            ):
+                                self.log(
+                                    "⚠️ Strategy signal flipped! Triggering manual reversal exit..."
+                                )
                                 if self.broker:
-                                    self.broker.close_position(self.symbol, p['side'], p['size'])
+                                    self.broker.close_position(self.symbol, p["side"], p["size"])
                                     self.broker.cancel_all(self.symbol)
-                                
+
                                 fee_rate = 0.00055
-                                if p['side'] == 'long':
-                                    net_pnl = (price - p['entry']) * p['size'] - (price * p['size'] * fee_rate)
-                                    self.cash += (p['entry'] * p['size']) + net_pnl
+                                if p["side"] == "long":
+                                    net_pnl = (price - p["entry"]) * p["size"] - (
+                                        price * p["size"] * fee_rate
+                                    )
+                                    self.cash += (p["entry"] * p["size"]) + net_pnl
                                 else:
-                                    net_pnl = (p['entry'] - price) * p['size'] - (price * p['size'] * fee_rate)
-                                    self.cash = p['pre_cash'] + net_pnl
-                                    
-                                self.trades.append({
-                                    'type': p['side'],
-                                    'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
-                                    'exit_time': now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                                    'entry_price': p['entry'],
-                                    'exit_price': price,
-                                    'size': p['size'],
-                                    'net_pnl': net_pnl,
-                                    'pnl_pc': (net_pnl / p['cost']) * 100,
-                                    'exit_reason': "Signal Flip"
-                                })
-                                self.log(f"🔴 CLOSED {p['side'].upper()} position on Trend Reversal signal at ${price:,.2f}.")
+                                    net_pnl = (p["entry"] - price) * p["size"] - (
+                                        price * p["size"] * fee_rate
+                                    )
+                                    self.cash = p["pre_cash"] + net_pnl
+
+                                self.trades.append(
+                                    {
+                                        "type": p["side"],
+                                        "entry_time": p["entry_time"].strftime("%Y-%m-%d %H:%M:%S"),
+                                        "exit_time": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                                        "entry_price": p["entry"],
+                                        "exit_price": price,
+                                        "size": p["size"],
+                                        "net_pnl": net_pnl,
+                                        "pnl_pc": (net_pnl / p["cost"]) * 100,
+                                        "exit_reason": "Signal Flip",
+                                    }
+                                )
+                                self.log(
+                                    f"🔴 CLOSED {p['side'].upper()} position on Trend Reversal signal at ${price:,.2f}."
+                                )
                                 self.position = None
-                        
+
                         # Process new entries if flat
                         if self.position is None and sig_val != 0:
                             side = "long" if sig_val == 1 else "short"
-                            entry_price = new_df['open'].iloc[-1] # Open of the next candle
-                            sl = last_row['sl_price']
-                            tp = last_row['tp_price']
-                            atr_val = last_row['atr']
-                            
+                            entry_price = new_df["open"].iloc[-1]  # Open of the next candle
+                            sl = last_row["sl_price"]
+                            tp = last_row["tp_price"]
+                            atr_val = last_row["atr"]
+
                             if not pd.isna(sl) and not pd.isna(tp):
                                 # Determine position size based on risk parameters
                                 eq = self.get_equity(entry_price)
                                 self.risk.update_equity(eq)
-                                
+
                                 if self.risk.can_trade()[0]:
                                     size = self.risk.size_position(entry_price, sl)
                                     if size > 0:
                                         fee_rate = 0.00055
                                         cost = size * entry_price
                                         fee = cost * fee_rate
-                                        
+
                                         if self.broker:
                                             # Submit limits directly to Bybit Testnet with attached SL/TP!
                                             ccxt_side = "buy" if side == "long" else "sell"
@@ -362,51 +398,51 @@ class LegacyLiveWebTrader:
                                                 size=size,
                                                 sl_price=sl,
                                                 tp_price=tp,
-                                                limit_price=entry_price
+                                                limit_price=entry_price,
                                             )
-                                            
+
                                         # Capital bookkeeping
                                         if side == "long":
-                                            self.cash -= (cost + fee)
+                                            self.cash -= cost + fee
                                             self.position = {
-                                                'side': 'long',
-                                                'entry': entry_price,
-                                                'size': size,
-                                                'sl': sl,
-                                                'tp': tp,
-                                                'cost': cost,
-                                                'fee': fee,
-                                                'entry_time': now_dt
+                                                "side": "long",
+                                                "entry": entry_price,
+                                                "size": size,
+                                                "sl": sl,
+                                                "tp": tp,
+                                                "cost": cost,
+                                                "fee": fee,
+                                                "entry_time": now_dt,
                                             }
                                         else:
                                             self.position = {
-                                                'side': 'short',
-                                                'entry': entry_price,
-                                                'size': size,
-                                                'sl': sl,
-                                                'tp': tp,
-                                                'cost': cost,
-                                                'fee': fee,
-                                                'entry_time': now_dt,
-                                                'pre_cash': self.cash
+                                                "side": "short",
+                                                "entry": entry_price,
+                                                "size": size,
+                                                "sl": sl,
+                                                "tp": tp,
+                                                "cost": cost,
+                                                "fee": fee,
+                                                "entry_time": now_dt,
+                                                "pre_cash": self.cash,
                                             }
                                             self.cash -= fee
-                                            
-                                        self.log(f"🟢 ENTERED {side.upper()} perpetual position. Price: ${entry_price:,.2f}, Size: {size:.4f} units, SL: ${sl:,.2f}, TP: ${tp:,.2f}")
-                                        
+
+                                        self.log(
+                                            f"🟢 ENTERED {side.upper()} perpetual position. Price: ${entry_price:,.2f}, Size: {size:.4f} units, SL: ${sl:,.2f}, TP: ${tp:,.2f}"
+                                        )
+
                 # D. Append active equity history
                 current_eq = self.get_equity(price)
                 self.risk.update_equity(current_eq)
-                self.equity_history.append({
-                    'timestamp': now_dt,
-                    'equity': current_eq,
-                    'price': price
-                })
+                self.equity_history.append(
+                    {"timestamp": now_dt, "equity": current_eq, "price": price}
+                )
                 if len(self.equity_history) > 1000:
                     self.equity_history.pop(0)
-                    
-                await asyncio.sleep(4) # poll price ticks every 4 seconds
-                
+
+                await asyncio.sleep(4)  # poll price ticks every 4 seconds
+
         except asyncio.CancelledError:
             self.log("Asynchronous Forward Testing thread cancelled.")
         except Exception as e:
@@ -417,71 +453,81 @@ class LegacyLiveWebTrader:
         ticker_val = 0.0
         try:
             from core.data_manager import DataManager
+
             live_mgr = DataManager()
             ticker = live_mgr.fetch_ticker(self.raw_symbol)
-            ticker_val = ticker['last'] if ticker else 0.0
+            ticker_val = ticker["last"] if ticker else 0.0
         except:
             pass
-            
+
         current_eq = self.get_equity(ticker_val) if ticker_val > 0 else self.cash
         net_profit = current_eq - self.initial_capital
         net_profit_pc = (net_profit / self.initial_capital) * 100
-        
+
         # Calculate win rate
         total_trades = len(self.trades)
-        wins = sum(1 for t in self.trades if t['net_pnl'] > 0)
+        wins = sum(1 for t in self.trades if t["net_pnl"] > 0)
         win_rate = (wins / total_trades * 100) if total_trades > 0 else 0.0
-        
+
         position_data = None
         if self.position:
             p = self.position
             unrealized = 0.0
             if ticker_val > 0:
-                if p['side'] == 'long':
-                    unrealized = (ticker_val - p['entry']) * p['size']
+                if p["side"] == "long":
+                    unrealized = (ticker_val - p["entry"]) * p["size"]
                 else:
-                    unrealized = (p['entry'] - ticker_val) * p['size']
-            unrealized_pc = (unrealized / p['cost']) * 100 if p['cost'] > 0 else 0.0
-            
+                    unrealized = (p["entry"] - ticker_val) * p["size"]
+            unrealized_pc = (unrealized / p["cost"]) * 100 if p["cost"] > 0 else 0.0
+
             position_data = {
-                'type': p['side'],
-                'entry_price': p['entry'],
-                'size': p['size'],
-                'stop_loss': p['sl'],
-                'take_profit': p['tp'],
-                'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S") if hasattr(p['entry_time'], "strftime") else str(p['entry_time']),
-                'unrealized_pnl_usd': unrealized,
-                'unrealized_pnl_pc': unrealized_pc
+                "type": p["side"],
+                "entry_price": p["entry"],
+                "size": p["size"],
+                "stop_loss": p["sl"],
+                "take_profit": p["tp"],
+                "entry_time": (
+                    p["entry_time"].strftime("%Y-%m-%d %H:%M:%S")
+                    if hasattr(p["entry_time"], "strftime")
+                    else str(p["entry_time"])
+                ),
+                "unrealized_pnl_usd": unrealized,
+                "unrealized_pnl_pc": unrealized_pc,
             }
-            
-        equity_chart = [{'time': int(h['timestamp'].timestamp()), 'value': float(h['equity'])} for h in self.equity_history]
-        price_chart = [{'time': int(h['timestamp'].timestamp()), 'value': float(h['price'])} for h in self.equity_history]
-        
+
+        equity_chart = [
+            {"time": int(h["timestamp"].timestamp()), "value": float(h["equity"])}
+            for h in self.equity_history
+        ]
+        price_chart = [
+            {"time": int(h["timestamp"].timestamp()), "value": float(h["price"])}
+            for h in self.equity_history
+        ]
+
         return {
-            'symbol': self.symbol,
-            'timeframe': self.timeframe,
-            'status': self.status,
-            'metrics': {
-                'initial_capital': float(self.initial_capital),
-                'current_equity': float(current_eq),
-                'net_profit_usd': float(net_profit),
-                'net_profit_pc': float(net_profit_pc),
-                'total_trades': int(total_trades),
-                'win_rate_pc': float(win_rate),
-                'cash': float(self.cash),
-                'current_price': float(ticker_val)
+            "symbol": self.symbol,
+            "timeframe": self.timeframe,
+            "status": self.status,
+            "metrics": {
+                "initial_capital": float(self.initial_capital),
+                "current_equity": float(current_eq),
+                "net_profit_usd": float(net_profit),
+                "net_profit_pc": float(net_profit_pc),
+                "total_trades": int(total_trades),
+                "win_rate_pc": float(win_rate),
+                "cash": float(self.cash),
+                "current_price": float(ticker_val),
             },
-            'position': position_data,
-            'trades': self.trades,
-            'logs': self.logs,
-            'charts': {
-                'equity': equity_chart,
-                'price': price_chart
-            }
+            "position": position_data,
+            "trades": self.trades,
+            "logs": self.logs,
+            "charts": {"equity": equity_chart, "price": price_chart},
         }
+
 
 class SharedLiveWebTrader:
     """Dashboard adapter for the tested live engine. Trading logic stays in one place."""
+
     def __init__(self, symbol="BTC/USDT", timeframe="1m", initial_capital=10000.0):
         self.symbol = format_symbol(symbol)
         self.timeframe = timeframe
@@ -513,22 +559,37 @@ class SharedLiveWebTrader:
         equity = self.trader.risk.equity
         positions = self.trader.risk.open_positions
         pos = positions.get(self.symbol)
-        position = None if pos is None else {
-            "type": pos.side, "entry_price": pos.entry, "size": pos.size,
-            "stop_loss": pos.sl, "take_profit": pos.tp,
-            "entry_time": str(pos.entry_time),
-        }
+        position = (
+            None
+            if pos is None
+            else {
+                "type": pos.side,
+                "entry_price": pos.entry,
+                "size": pos.size,
+                "stop_loss": pos.sl,
+                "take_profit": pos.tp,
+                "entry_time": str(pos.entry_time),
+            }
+        )
         return {
-            "symbol": self.symbol, "timeframe": self.timeframe, "status": self.status,
+            "symbol": self.symbol,
+            "timeframe": self.timeframe,
+            "status": self.status,
             "metrics": {
-                "initial_capital": self.initial_capital, "current_equity": equity,
+                "initial_capital": self.initial_capital,
+                "current_equity": equity,
                 "net_profit_usd": equity - self.initial_capital,
                 "net_profit_pc": (equity / self.initial_capital - 1) * 100,
-                "total_trades": 0, "win_rate_pc": 0.0, "cash": equity,
+                "total_trades": 0,
+                "win_rate_pc": 0.0,
+                "cash": equity,
                 "current_price": 0.0,
             },
-            "position": position, "pending_entries": self.trader.pending_entries,
-            "trades": [], "logs": [], "charts": {"equity": [], "price": []},
+            "position": position,
+            "pending_entries": self.trader.pending_entries,
+            "trades": [],
+            "logs": [],
+            "charts": {"equity": [], "price": []},
         }
 
 
@@ -538,6 +599,7 @@ live_engine: Optional[SharedLiveWebTrader] = None
 
 # ── API Endpoint Routing ──────────────────────────────────────────────────────
 
+
 @app.get("/")
 def get_index():
     index_file = os.path.join(static_path, "index.html")
@@ -545,77 +607,87 @@ def get_index():
         return FileResponse(index_file)
     return HTMLResponse("<h1>Antigravity Automated Trader API</h1>")
 
+
 @app.get("/api/symbols")
 def get_symbols():
     return {
-        "symbols": [
-            "BTC/USDT", "ETH/USDT", "SOL/USDT", "DOGE/USDT"
-        ],
-        "timeframes": ["15m", "1h", "4h", "1d"]
+        "symbols": ["BTC/USDT", "ETH/USDT", "SOL/USDT", "DOGE/USDT"],
+        "timeframes": ["15m", "1h", "4h", "1d"],
     }
+
 
 @app.post("/api/backtest")
 def run_api_backtest(req: BacktestRequest):
     try:
         symbol = format_symbol(req.symbol)
-        
+
         # Load historical candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
-        
+
         # Split by custom date bounds if requested
         start_ts = pd.to_datetime(req.start_date, utc=True)
         end_ts = pd.to_datetime(req.end_date, utc=True)
         df = df.loc[start_ts:end_ts]
-        
+
         if df.empty or len(df) < 50:
-            raise HTTPException(status_code=400, detail=f"Insufficient candle count for symbol {symbol} in the requested date range.")
-            
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient candle count for symbol {symbol} in the requested date range.",
+            )
+
         # Instantiate strategy parameters
         params = StrategyParams(
             ema_fast=req.ema_fast,
             ema_slow=req.ema_slow,
             atr_sl_mult=req.atr_multiplier,
-            atr_tp_mult=req.atr_multiplier * 1.5, # Maintain 1.5 reward-risk ratio
+            atr_tp_mult=req.atr_multiplier * 1.5,  # Maintain 1.5 reward-risk ratio
             rsi_os=req.rsi_oversold,
-            rsi_ob=req.rsi_overbought
+            rsi_ob=req.rsi_overbought,
         )
-        
+
         # Configure Risk limits
-        risk_params = RiskParams(
-            risk_per_trade=req.risk_pc,
-            min_rrr=1.5
-        )
-        
+        risk_params = RiskParams(risk_per_trade=req.risk_pc, min_rrr=1.5)
+
         # Execute historical backtester from copied modules
         result = run_backtest(
             df_raw=df,
             symbol=symbol,
             params=params,
             risk_params=risk_params,
-            initial_equity=req.initial_capital
+            initial_equity=req.initial_capital,
         )
-        
+
         # Map trades
         trades_list = []
         for t in result.trades:
-            trades_list.append({
-                "type": t.side,
-                "entry_time": t.entry_time.strftime("%Y-%m-%d %H:%M:%S") if hasattr(t.entry_time, "strftime") else str(t.entry_time),
-                "exit_time": t.exit_time.strftime("%Y-%m-%d %H:%M:%S") if hasattr(t.exit_time, "strftime") else str(t.exit_time),
-                "entry_price": float(t.entry_price),
-                "exit_price": float(t.exit_price),
-                "fee": float(t.entry_price * t.size * 0.00055 * 2),
-                "net_pnl": float(t.pnl),
-                "pnl_pc": float(t.pnl_pct * 100),
-                "exit_reason": t.exit_reason
-            })
-            
+            trades_list.append(
+                {
+                    "type": t.side,
+                    "entry_time": (
+                        t.entry_time.strftime("%Y-%m-%d %H:%M:%S")
+                        if hasattr(t.entry_time, "strftime")
+                        else str(t.entry_time)
+                    ),
+                    "exit_time": (
+                        t.exit_time.strftime("%Y-%m-%d %H:%M:%S")
+                        if hasattr(t.exit_time, "strftime")
+                        else str(t.exit_time)
+                    ),
+                    "entry_price": float(t.entry_price),
+                    "exit_price": float(t.exit_price),
+                    "fee": float(t.entry_price * t.size * 0.00055 * 2),
+                    "net_pnl": float(t.pnl),
+                    "pnl_pc": float(t.pnl_pct * 100),
+                    "exit_reason": t.exit_reason,
+                }
+            )
+
         # Map equity curves
         equity_chart = []
         for t, v in result.equity_curve.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             equity_chart.append({"time": ts, "value": float(v)})
-            
+
         # Map drawdown curves
         peak = result.equity_curve.cummax()
         drawdowns = (peak - result.equity_curve) / peak * 100
@@ -623,147 +695,159 @@ def run_api_backtest(req: BacktestRequest):
         for t, v in drawdowns.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             drawdown_chart.append({"time": ts, "value": float(v)})
-            
+
         price_chart = []
         for t, v in df["close"].items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             price_chart.append({"time": ts, "value": float(v)})
-            
+
         # Parse result metrics
         m = result.metrics()
-        
+
         return {
-            'metrics': {
-                'initial_capital': float(req.initial_capital),
-                'final_equity': float(m['final_equity']),
-                'net_profit_usd': float(m['final_equity']) - req.initial_capital,
-                'net_profit_pc': float(m['total_return'].replace("%","")),
-                'max_drawdown_pc': float(m['max_drawdown'].replace("%","").replace("-","")),
-                'max_drawdown_usd': (float(m['max_drawdown'].replace("%","").replace("-","")) / 100.0) * req.initial_capital,
-                'sharpe_ratio': float(m['sharpe']),
-                'sortino_ratio': float(m['sortino']),
-                'recovery_factor': float(m['calmar']), # Calmar ratio represents recovery factor
-                'total_trades': int(m['n_trades']),
-                'win_rate_pc': float(m['win_rate'].replace("%","")),
-                'profit_factor': float(m['profit_factor']) if m['profit_factor'] != '∞' else 99.0,
-                'avg_trade_pnl_usd': 0.0,
-                'avg_trade_duration_seconds': 0,
-                'total_fees_usd': 0.0
+            "metrics": {
+                "initial_capital": float(req.initial_capital),
+                "final_equity": float(m["final_equity"]),
+                "net_profit_usd": float(m["final_equity"]) - req.initial_capital,
+                "net_profit_pc": float(m["total_return"].replace("%", "")),
+                "max_drawdown_pc": float(m["max_drawdown"].replace("%", "").replace("-", "")),
+                "max_drawdown_usd": (
+                    float(m["max_drawdown"].replace("%", "").replace("-", "")) / 100.0
+                )
+                * req.initial_capital,
+                "sharpe_ratio": float(m["sharpe"]),
+                "sortino_ratio": float(m["sortino"]),
+                "recovery_factor": float(m["calmar"]),  # Calmar ratio represents recovery factor
+                "total_trades": int(m["n_trades"]),
+                "win_rate_pc": float(m["win_rate"].replace("%", "")),
+                "profit_factor": float(m["profit_factor"]) if m["profit_factor"] != "∞" else 99.0,
+                "avg_trade_pnl_usd": 0.0,
+                "avg_trade_duration_seconds": 0,
+                "total_fees_usd": 0.0,
             },
-            'trades': trades_list,
-            'charts': {
-                'equity': equity_chart,
-                'drawdown': drawdown_chart,
-                'price': price_chart
-            }
+            "trades": trades_list,
+            "charts": {"equity": equity_chart, "drawdown": drawdown_chart, "price": price_chart},
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.post("/api/optimize")
 def run_api_optimize(req: OptimizationRequest):
     try:
         symbol = format_symbol(req.symbol)
-        
+
         # Load candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
         start_ts = pd.to_datetime(req.start_date, utc=True)
         end_ts = pd.to_datetime(req.end_date, utc=True)
         df = df.loc[start_ts:end_ts]
-        
+
         if df.empty or len(df) < 100:
-            raise HTTPException(status_code=400, detail="Insufficient candles for optimizer split. Require > 100 bars.")
-            
+            raise HTTPException(
+                status_code=400,
+                detail="Insufficient candles for optimizer split. Require > 100 bars.",
+            )
+
         # Split: 70% In-sample train, 30% Out-of-sample validation
         split_idx = int(len(df) * 0.7)
         train_df = df.iloc[:split_idx]
         test_df = df.iloc[split_idx:]
-        
+
         # Grid Search on In-Sample
         from backtest.optimizer import grid_search
+
         best_params, best_score, results_df = grid_search(train_df, symbol)
-        
+
         if best_params is None:
-            raise HTTPException(status_code=500, detail="Optimizer failed to find a profitable parameters combo.")
-            
+            raise HTTPException(
+                status_code=500, detail="Optimizer failed to find a profitable parameters combo."
+            )
+
         # Test optimal parameters on unseen Out-of-Sample test set
         oos_result = run_backtest(
-            df_raw=test_df,
-            symbol=symbol,
-            params=best_params,
-            initial_equity=req.initial_capital
+            df_raw=test_df, symbol=symbol, params=best_params, initial_equity=req.initial_capital
         )
         oos_metrics = oos_result.metrics()
-        
+
         # Parse permutation rankings
         rankings = []
         for _, row in results_df.head(20).iterrows():
-            rankings.append({
-                "parameters": {
-                    "ema_fast_period": int(row["ema_fast"]),
-                    "ema_slow_period": int(row["ema_slow"]),
-                    "atr_multiplier": float(row["atr_sl_mult"]),
-                    "rsi_oversold": int(row["rsi_os"]),
-                    "rsi_overbought": int(row["rsi_ob"])
-                },
-                "metrics": {
-                    "net_profit_pc": float(row["score"] * 12.0), # synthetic proxy
-                    "sharpe_ratio": float(row["score"]),
-                    "max_drawdown_pc": 0.0,
-                    "total_trades": int(row["n_trades"])
+            rankings.append(
+                {
+                    "parameters": {
+                        "ema_fast_period": int(row["ema_fast"]),
+                        "ema_slow_period": int(row["ema_slow"]),
+                        "atr_multiplier": float(row["atr_sl_mult"]),
+                        "rsi_oversold": int(row["rsi_os"]),
+                        "rsi_overbought": int(row["rsi_ob"]),
+                    },
+                    "metrics": {
+                        "net_profit_pc": float(row["score"] * 12.0),  # synthetic proxy
+                        "sharpe_ratio": float(row["score"]),
+                        "max_drawdown_pc": 0.0,
+                        "total_trades": int(row["n_trades"]),
+                    },
                 }
-            })
-            
+            )
+
         equity_chart = []
         for t, v in oos_result.equity_curve.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             equity_chart.append({"time": ts, "value": float(v)})
-            
+
         return {
-            'best_parameters': {
-                'ema_fast_period': int(best_params.ema_fast),
-                'ema_slow_period': int(best_params.ema_slow),
-                'atr_multiplier': float(best_params.atr_sl_mult),
-                'rsi_oversold': int(best_params.rsi_os),
-                'rsi_overbought': int(best_params.rsi_ob)
+            "best_parameters": {
+                "ema_fast_period": int(best_params.ema_fast),
+                "ema_slow_period": int(best_params.ema_slow),
+                "atr_multiplier": float(best_params.atr_sl_mult),
+                "rsi_oversold": int(best_params.rsi_os),
+                "rsi_overbought": int(best_params.rsi_ob),
             },
-            'in_sample_results': rankings,
-            'out_of_sample_metrics': {
-                'initial_capital': float(req.initial_capital),
-                'final_equity': float(oos_metrics['final_equity']),
-                'net_profit_usd': float(oos_metrics['final_equity']) - req.initial_capital,
-                'net_profit_pc': float(oos_metrics['total_return'].replace("%","")),
-                'max_drawdown_pc': float(oos_metrics['max_drawdown'].replace("%","").replace("-","")),
-                'max_drawdown_usd': 0.0,
-                'sharpe_ratio': float(oos_metrics['sharpe']),
-                'sortino_ratio': float(oos_metrics['sortino']),
-                'win_rate_pc': float(oos_metrics['win_rate'].replace("%","")),
-                'profit_factor': float(oos_metrics['profit_factor']) if oos_metrics['profit_factor'] != '∞' else 99.0,
+            "in_sample_results": rankings,
+            "out_of_sample_metrics": {
+                "initial_capital": float(req.initial_capital),
+                "final_equity": float(oos_metrics["final_equity"]),
+                "net_profit_usd": float(oos_metrics["final_equity"]) - req.initial_capital,
+                "net_profit_pc": float(oos_metrics["total_return"].replace("%", "")),
+                "max_drawdown_pc": float(
+                    oos_metrics["max_drawdown"].replace("%", "").replace("-", "")
+                ),
+                "max_drawdown_usd": 0.0,
+                "sharpe_ratio": float(oos_metrics["sharpe"]),
+                "sortino_ratio": float(oos_metrics["sortino"]),
+                "win_rate_pc": float(oos_metrics["win_rate"].replace("%", "")),
+                "profit_factor": (
+                    float(oos_metrics["profit_factor"])
+                    if oos_metrics["profit_factor"] != "∞"
+                    else 99.0
+                ),
             },
-            'out_of_sample_trades': [],
-            'out_of_sample_charts': {
-                'equity': equity_chart
-            }
+            "out_of_sample_trades": [],
+            "out_of_sample_charts": {"equity": equity_chart},
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.post("/api/forward/start")
 def api_start_forward(req: ForwardStartRequest):
     global live_engine
     if live_engine is not None and live_engine.status == "RUNNING":
         raise HTTPException(status_code=400, detail="Forward trader is already active.")
-        
+
     try:
         live_engine = SharedLiveWebTrader(
-            symbol=req.symbol,
-            timeframe=req.timeframe,
-            initial_capital=req.initial_capital
+            symbol=req.symbol, timeframe=req.timeframe, initial_capital=req.initial_capital
         )
         live_engine.start()
-        return {"status": "SUCCESS", "message": f"Forward test active on {req.symbol} ({req.timeframe})"}
+        return {
+            "status": "SUCCESS",
+            "message": f"Forward test active on {req.symbol} ({req.timeframe})",
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.post("/api/forward/stop")
 async def api_stop_forward():
@@ -775,6 +859,7 @@ async def api_stop_forward():
         return {"status": "SUCCESS", "message": "Forward testing stopped."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.get("/api/forward/status")
 def api_get_status():
@@ -792,17 +877,15 @@ def api_get_status():
                 "total_trades": 0,
                 "win_rate_pc": 0.0,
                 "cash": 10000.0,
-                "current_price": 0.0
+                "current_price": 0.0,
             },
             "position": None,
             "trades": [],
             "logs": ["Click 'Start Forward Tester' to poll live ticks from CCXT public feeds."],
-            "charts": {
-                "equity": [],
-                "price": []
-            }
+            "charts": {"equity": [], "price": []},
         }
     return live_engine.get_status()
+
 
 @app.post("/api/settings/save")
 def api_save_settings(req: SettingsSaveRequest):
@@ -810,21 +893,25 @@ def api_save_settings(req: SettingsSaveRequest):
         # Save to environment variables
         os.environ["BYBIT_API_KEY"] = req.api_key
         os.environ["BYBIT_API_SECRET"] = req.api_secret
-        
+
         # Write to .env file for persistence (repo-relative)
         env_path = os.path.join(PROJECT_ROOT, ".env")
         with open(env_path, "w") as f:
             f.write(f"BYBIT_API_KEY={req.api_key}\n")
             f.write(f"BYBIT_API_SECRET={req.api_secret}\n")
-            f.write(f"TESTNET=true\n")
+            f.write("TESTNET=true\n")
             f.write(f"EXCHANGE_ID={req.exchange}\n")
-            
+
         # Hot-reload central settings
         importlib.reload(settings)
-        
-        return {"status": "SUCCESS", "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved."}
+
+        return {
+            "status": "SUCCESS",
+            "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved.",
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 # ── TSMOM strategy (the validated survivor) ────────────────────────────────────
 # The EMA-cross strategy above has ~zero real edge (edge_gate FAILS). TSMOM at
@@ -834,64 +921,85 @@ def api_save_settings(req: SettingsSaveRequest):
 
 TSMOM_MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 TSMOM_CACHE = os.path.join(PROJECT_ROOT, "data", "cache")
-TSMOM_LABEL = {"BTC_USDT_USDT": "BTC/USDT", "ETH_USDT_USDT": "ETH/USDT",
-               "SOL_USDT_USDT": "SOL/USDT"}
+TSMOM_LABEL = {
+    "BTC_USDT_USDT": "BTC/USDT",
+    "ETH_USDT_USDT": "ETH/USDT",
+    "SOL_USDT_USDT": "SOL/USDT",
+}
 
 
 @app.get("/api/tsmom/signal")
-def tsmom_signal(equity: float = 10000.0,
-                 lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
-                 rebalance: int = settings.TSMOM_DEPLOY_PARAMS["rebalance"]):
+def tsmom_signal(
+    equity: float = 10000.0,
+    lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
+    rebalance: int = settings.TSMOM_DEPLOY_PARAMS["rebalance"],
+):
     """Today's TSMOM target positions for the deployable 3-major book (target
     only — does not place orders). Equal-capital split across the majors.
     Defaults to the live re-optimised config from settings.TSMOM_DEPLOY_PARAMS."""
     data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
     if not data:
-        raise HTTPException(status_code=404, detail=(
-            f"No cached OHLCV in {TSMOM_CACHE}. Run "
-            "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
-            "--start 2021-01-01` first."))
-    params = TsmomParams(**{**settings.TSMOM_DEPLOY_PARAMS,
-                            "lookback": lookback, "rebalance": rebalance})
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"No cached OHLCV in {TSMOM_CACHE}. Run "
+                "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
+                "--start 2021-01-01` first."
+            ),
+        )
+    params = TsmomParams(
+        **{**settings.TSMOM_DEPLOY_PARAMS, "lookback": lookback, "rebalance": rebalance}
+    )
     targets = latest_target_positions(data, params)
     cap = equity / max(len(targets), 1)
     legs = []
     for sym, t in targets.items():
         pos = t["position"]
-        legs.append({
-            "symbol": TSMOM_LABEL.get(sym, sym),
-            "asof": str(t["asof"]),
-            "direction": round(t["direction"], 3),
-            "weight": round(t["weight"], 3),
-            "target": round(pos, 3),
-            "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
-            "notional": round(cap * pos, 2),
-        })
+        legs.append(
+            {
+                "symbol": TSMOM_LABEL.get(sym, sym),
+                "asof": str(t["asof"]),
+                "direction": round(t["direction"], 3),
+                "weight": round(t["weight"], 3),
+                "target": round(pos, 3),
+                "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
+                "notional": round(cap * pos, 2),
+            }
+        )
     return {
-        "config": {**settings.TSMOM_DEPLOY_PARAMS,
-                   "lookback": lookback, "rebalance": rebalance},
-        "equity": equity, "capital_per_leg": round(cap, 2), "legs": legs,
+        "config": {**settings.TSMOM_DEPLOY_PARAMS, "lookback": lookback, "rebalance": rebalance},
+        "equity": equity,
+        "capital_per_leg": round(cap, 2),
+        "legs": legs,
     }
 
 
 @app.get("/api/tsmom/backtest")
-def tsmom_backtest(lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
-                   rebalance: int = settings.TSMOM_DEPLOY_PARAMS["rebalance"],
-                   funding_bps: float = 1.0, initial_equity: float = 10000.0):
+def tsmom_backtest(
+    lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
+    rebalance: int = settings.TSMOM_DEPLOY_PARAMS["rebalance"],
+    funding_bps: float = 1.0,
+    initial_equity: float = 10000.0,
+):
     """Historical performance of the equal-capital 3-major TSMOM book at the
     deployable config — headline metrics plus a downsampled equity curve for
     plotting. This is the track record behind the deploy-gate verdict."""
     from strategy.tsmom import backtest_tsmom_portfolio
+
     data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
     if not data:
-        raise HTTPException(status_code=404,
-                            detail=f"No cached OHLCV in {TSMOM_CACHE}.")
-    params = TsmomParams(**{**settings.TSMOM_DEPLOY_PARAMS,
-                            "lookback": lookback, "rebalance": rebalance})
-    m = backtest_tsmom_portfolio(data, params, fee_bps=settings.TAKER_FEE_BPS,
-                                 slippage_bps=float(settings.SLIPPAGE_BPS),
-                                 funding_bps=funding_bps,
-                                 initial_equity=initial_equity)
+        raise HTTPException(status_code=404, detail=f"No cached OHLCV in {TSMOM_CACHE}.")
+    params = TsmomParams(
+        **{**settings.TSMOM_DEPLOY_PARAMS, "lookback": lookback, "rebalance": rebalance}
+    )
+    m = backtest_tsmom_portfolio(
+        data,
+        params,
+        fee_bps=settings.TAKER_FEE_BPS,
+        slippage_bps=float(settings.SLIPPAGE_BPS),
+        funding_bps=funding_bps,
+        initial_equity=initial_equity,
+    )
     if "error" in m:
         raise HTTPException(status_code=422, detail=m["error"])
     eq = m["equity_curve"]
@@ -904,11 +1012,11 @@ def tsmom_backtest(lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
     btc_close = data["BTC_USDT_USDT"]["close"].astype(float)
     bh = da.buy_and_hold(btc_close, eq.index, initial_equity)
     bh_ds = bh.reindex(eq_ds.index)
-    bstats = da.benchmark_stats(book_ret, btc_close.pct_change().reindex(book_ret.index),
-                                bars_per_year=24 * 365)
+    bstats = da.benchmark_stats(
+        book_ret, btc_close.pct_change().reindex(book_ret.index), bars_per_year=24 * 365
+    )
     return {
-        "config": {"lookback": lookback, "rebalance": rebalance,
-                   "funding_bps": funding_bps},
+        "config": {"lookback": lookback, "rebalance": rebalance, "funding_bps": funding_bps},
         "metrics": {
             "sharpe": round(m["sharpe"], 3),
             "total_return": round(m["total_return"], 4),
@@ -921,11 +1029,9 @@ def tsmom_backtest(lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
         "benchmark": {
             "label": "Buy & Hold BTC",
             "stats": bstats,
-            "equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
-                       for ts, v in bh_ds.items()],
+            "equity": [{"t": str(ts.date()), "v": round(float(v), 2)} for ts, v in bh_ds.items()],
         },
-        "equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
-                   for ts, v in eq_ds.items()],
+        "equity": [{"t": str(ts.date()), "v": round(float(v), 2)} for ts, v in eq_ds.items()],
     }
 
 
@@ -936,20 +1042,21 @@ def tsmom_deploy_gate(folds: int = 12, funding_bps: float = 1.0, n_boot: int = 1
     conservative funding. (n_boot kept modest so the request stays responsive.)"""
     data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
     if "SOL_USDT_USDT" not in data or len(data) < 2:
-        raise HTTPException(status_code=404,
-                            detail="Need the 3 majors (incl. SOL) in data/cache.")
-    r = tsmom_gate.deploy_gate(data, tsmom_gate.DEPLOY, funding_bps=funding_bps,
-                               folds=folds, n_boot=n_boot)
+        raise HTTPException(status_code=404, detail="Need the 3 majors (incl. SOL) in data/cache.")
+    r = tsmom_gate.deploy_gate(
+        data, tsmom_gate.DEPLOY, funding_bps=funding_bps, folds=folds, n_boot=n_boot
+    )
     b, s = r["book_return_level"], r["sol_fold"]
     return {
         "passed": r["passed"],
         "book_return_level": {
-            "sharpe": b["sharpe_ann"], "hac_p": b["nw_p"],
-            "ci_low": b["boot_ci_low"], "ci_high": b["boot_ci_high"],
+            "sharpe": b["sharpe_ann"],
+            "hac_p": b["nw_p"],
+            "ci_low": b["boot_ci_low"],
+            "ci_high": b["boot_ci_high"],
             "passes": b["passes"],
         },
-        "sol_fold": {"t": s.get("t"), "verdict": s.get("verdict"),
-                     "n_folds": s.get("n_folds")},
+        "sol_fold": {"t": s.get("t"), "verdict": s.get("verdict"), "n_folds": s.get("n_folds")},
     }
 
 
@@ -957,6 +1064,7 @@ def tsmom_deploy_gate(folds: int = 12, funding_bps: float = 1.0, n_boot: int = 1
 def get_alerts(limit: int = 100):
     """Return the most-recent alerts (newest first) from the alert history DB."""
     from live.alerter import get_alerter, HISTORY_LIMIT
+
     limit = max(1, min(int(limit), HISTORY_LIMIT))
     alerts = get_alerter().get_history(limit=limit)
     return {"count": len(alerts), "alerts": alerts}
@@ -967,6 +1075,7 @@ def tsmom_reopt_history():
     """Parameter-stability history from run_monthly_reopt.py (reopt_history.csv).
     Returns one row per monthly run plus the live config, for the drift chart."""
     from analysis import reopt as _reopt
+
     hist_path = os.path.join(PROJECT_ROOT, "reopt_history.csv")
     rows = _reopt.load_history(hist_path)
 
@@ -976,17 +1085,20 @@ def tsmom_reopt_history():
         except (TypeError, ValueError):
             return None
 
-    history = [{
-        "run_date": r.get("run_date", ""),
-        "lookback": _num(r.get("lookback")),
-        "target_vol": _num(r.get("target_vol")),
-        "is_sharpe": _num(r.get("is_sharpe")),
-        "oos_sharpe": _num(r.get("oos_sharpe")),
-        "gate_passed": str(r.get("gate_passed", "")).lower() == "true",
-        "flagged": str(r.get("flagged", "")).lower() == "true",
-        "applied": str(r.get("applied", "")).lower() == "true",
-        "note": r.get("note", ""),
-    } for r in rows]
+    history = [
+        {
+            "run_date": r.get("run_date", ""),
+            "lookback": _num(r.get("lookback")),
+            "target_vol": _num(r.get("target_vol")),
+            "is_sharpe": _num(r.get("is_sharpe")),
+            "oos_sharpe": _num(r.get("oos_sharpe")),
+            "gate_passed": str(r.get("gate_passed", "")).lower() == "true",
+            "flagged": str(r.get("flagged", "")).lower() == "true",
+            "applied": str(r.get("applied", "")).lower() == "true",
+            "note": r.get("note", ""),
+        }
+        for r in rows
+    ]
     return {"live": settings.TSMOM_DEPLOY_PARAMS, "history": history}
 
 
@@ -996,18 +1108,27 @@ def tsmom_reopt_history():
 # and the same deployable TSMOM config the deploy gate validates.
 
 # Deployable book config (lb=720, daily rebalance) — the one that clears the bars.
-TSMOM_DEPLOY = {"lookback": 720, "vol_window": 336, "target_vol": 0.20,
-                "max_leverage": 1.0, "rebalance": 24}
+TSMOM_DEPLOY = {
+    "lookback": 720,
+    "vol_window": 336,
+    "target_vol": 0.20,
+    "max_leverage": 1.0,
+    "rebalance": 24,
+}
 
 
 def _load_majors_or_404():
     """Load the 3-major cache or raise the standard reproducible-404."""
     data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
     if not data:
-        raise HTTPException(status_code=404, detail=(
-            f"No cached OHLCV in {TSMOM_CACHE}. Run "
-            "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
-            "--start 2021-01-01` first."))
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"No cached OHLCV in {TSMOM_CACHE}. Run "
+                "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
+                "--start 2021-01-01` first."
+            ),
+        )
     return data
 
 
@@ -1034,20 +1155,26 @@ def api_signals(lookback: int = 720, rebalance: int = 24):
     params = _deploy_params(lookback, rebalance)
     rows = da.signal_strengths(data, params)
     asof = max(str(r["asof"]) for r in rows) if rows else None
-    signals = [{
-        "symbol": TSMOM_LABEL.get(r["symbol"], r["symbol"]),
-        "asof": str(r["asof"]),
-        "momentum_pc": round(r["momentum"] * 100, 3) if r["momentum"] == r["momentum"] else None,
-        "direction": round(r["direction"], 3),
-        "vol_pc": round(r["vol"] * 100, 2) if r["vol"] == r["vol"] else None,
-        "weight": round(r["weight"], 3),
-        "target": round(r["position"], 3),
-        "side": r["side"],
-        "strength": r["strength"],
-    } for r in rows]
+    signals = [
+        {
+            "symbol": TSMOM_LABEL.get(r["symbol"], r["symbol"]),
+            "asof": str(r["asof"]),
+            "momentum_pc": (
+                round(r["momentum"] * 100, 3) if r["momentum"] == r["momentum"] else None
+            ),
+            "direction": round(r["direction"], 3),
+            "vol_pc": round(r["vol"] * 100, 2) if r["vol"] == r["vol"] else None,
+            "weight": round(r["weight"], 3),
+            "target": round(r["position"], 3),
+            "side": r["side"],
+            "strength": r["strength"],
+        }
+        for r in rows
+    ]
     return {
         "config": {**TSMOM_DEPLOY, "lookback": lookback, "rebalance": rebalance},
-        "asof": asof, "signals": signals,
+        "asof": asof,
+        "signals": signals,
     }
 
 
@@ -1058,9 +1185,13 @@ def api_attribution(lookback: int = 720, rebalance: int = 24, funding_bps: float
     total, so the shares are directly comparable."""
     data = _load_majors_or_404()
     params = _deploy_params(lookback, rebalance)
-    res = da.attribution(data, params, fee_bps=settings.TAKER_FEE_BPS,
-                         slippage_bps=float(settings.SLIPPAGE_BPS),
-                         funding_bps=funding_bps)
+    res = da.attribution(
+        data,
+        params,
+        fee_bps=settings.TAKER_FEE_BPS,
+        slippage_bps=float(settings.SLIPPAGE_BPS),
+        funding_bps=funding_bps,
+    )
     if "error" in res:
         raise HTTPException(status_code=422, detail=res["error"])
     # Relabel asset buckets to friendly symbols.
@@ -1070,15 +1201,24 @@ def api_attribution(lookback: int = 720, rebalance: int = 24, funding_bps: float
 
 
 @app.get("/api/tsmom/drawdowns")
-def api_drawdowns(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
-                  top: int = 10, min_depth: float = 0.01):
+def api_drawdowns(
+    lookback: int = 720,
+    rebalance: int = 24,
+    funding_bps: float = 1.0,
+    top: int = 10,
+    min_depth: float = 0.01,
+):
     """Every distinct drawdown episode of the book equity curve: peak (start),
     trough and recovery dates, depth, and durations — deepest first."""
     data = _load_majors_or_404()
     params = _deploy_params(lookback, rebalance)
-    panel = da.book_panel(data, params, fee_bps=settings.TAKER_FEE_BPS,
-                          slippage_bps=float(settings.SLIPPAGE_BPS),
-                          funding_bps=funding_bps)
+    panel = da.book_panel(
+        data,
+        params,
+        fee_bps=settings.TAKER_FEE_BPS,
+        slippage_bps=float(settings.SLIPPAGE_BPS),
+        funding_bps=funding_bps,
+    )
     if "error" in panel:
         raise HTTPException(status_code=422, detail=panel["error"])
     periods = da.drawdown_periods(panel["equity"], top=top, min_depth=min_depth)
@@ -1086,36 +1226,45 @@ def api_drawdowns(lookback: int = 720, rebalance: int = 24, funding_bps: float =
 
 
 @app.get("/api/tsmom/benchmark")
-def api_benchmark(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
-                  initial_equity: float = 10000.0):
+def api_benchmark(
+    lookback: int = 720,
+    rebalance: int = 24,
+    funding_bps: float = 1.0,
+    initial_equity: float = 10000.0,
+):
     """The book vs a buy-and-hold BTC benchmark: both equity curves (downsampled
     for plotting) and the alpha / beta / information-ratio stats of the book
     against the benchmark."""
     data = _load_majors_or_404()
     params = _deploy_params(lookback, rebalance)
-    panel = da.book_panel(data, params, fee_bps=settings.TAKER_FEE_BPS,
-                          slippage_bps=float(settings.SLIPPAGE_BPS),
-                          funding_bps=funding_bps)
+    panel = da.book_panel(
+        data,
+        params,
+        fee_bps=settings.TAKER_FEE_BPS,
+        slippage_bps=float(settings.SLIPPAGE_BPS),
+        funding_bps=funding_bps,
+    )
     if "error" in panel:
         raise HTTPException(status_code=422, detail=panel["error"])
     idx = panel["equity"].index
     strat_eq = panel["equity"] * initial_equity
     btc_close = data["BTC_USDT_USDT"]["close"].astype(float)
     bh = da.buy_and_hold(btc_close, idx, initial_equity)
-    stats = da.benchmark_stats(panel["book_ret"],
-                               btc_close.pct_change().reindex(idx),
-                               bars_per_year=24 * 365)
+    stats = da.benchmark_stats(
+        panel["book_ret"], btc_close.pct_change().reindex(idx), bars_per_year=24 * 365
+    )
     step = max(1, len(idx) // 300)
     s_ds, b_ds = strat_eq.iloc[::step], bh.iloc[::step]
     return {
-        "config": {"lookback": lookback, "rebalance": rebalance,
-                   "funding_bps": funding_bps},
+        "config": {"lookback": lookback, "rebalance": rebalance, "funding_bps": funding_bps},
         "benchmark_label": "Buy & Hold BTC",
         "stats": stats,
-        "strategy_equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
-                            for ts, v in s_ds.items()],
-        "benchmark_equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
-                             for ts, v in b_ds.items()],
+        "strategy_equity": [
+            {"t": str(ts.date()), "v": round(float(v), 2)} for ts, v in s_ds.items()
+        ],
+        "benchmark_equity": [
+            {"t": str(ts.date()), "v": round(float(v), 2)} for ts, v in b_ds.items()
+        ],
     }
 
 
@@ -1129,8 +1278,17 @@ def api_export_trades(source: str = "tsmom", lookback: int = 720, rebalance: int
         when the engine is idle / has no fills yet).
     """
     if source == "live":
-        fields = ["type", "entry_time", "exit_time", "entry_price", "exit_price",
-                  "size", "net_pnl", "pnl_pc", "exit_reason"]
+        fields = [
+            "type",
+            "entry_time",
+            "exit_time",
+            "entry_price",
+            "exit_price",
+            "size",
+            "net_pnl",
+            "pnl_pc",
+            "exit_reason",
+        ]
         trades = live_engine.trades if live_engine is not None else []
         filename = "live_trades.csv"
     elif source == "tsmom":
@@ -1140,12 +1298,20 @@ def api_export_trades(source: str = "tsmom", lookback: int = 720, rebalance: int
         # Friendly symbols in the export.
         for t in trades:
             t["symbol"] = TSMOM_LABEL.get(t["symbol"], t["symbol"])
-        fields = ["symbol", "side", "entry_time", "exit_time", "entry_price",
-                  "exit_price", "bars_held", "avg_target", "return_pct"]
+        fields = [
+            "symbol",
+            "side",
+            "entry_time",
+            "exit_time",
+            "entry_price",
+            "exit_price",
+            "bars_held",
+            "avg_target",
+            "return_pct",
+        ]
         filename = "tsmom_trades.csv"
     else:
-        raise HTTPException(status_code=400,
-                            detail="source must be 'tsmom' or 'live'.")
+        raise HTTPException(status_code=400, detail="source must be 'tsmom' or 'live'.")
 
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
@@ -1161,4 +1327,5 @@ def api_export_trades(source: str = "tsmom", lookback: int = 720, rebalance: int
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("app:app", host="127.0.0.1", port=8080, reload=True)

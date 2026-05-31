@@ -9,19 +9,23 @@ default (so the legacy test suite is unaffected):
   4. Liquidation of leveraged positions at the maintenance-margin price
   5. Monte-Carlo bootstrap confidence intervals on Sharpe (+ existing return/maxDD)
 """
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from backtest.engine import (
-    run_backtest, Trade, BacktestResult, RealismParams,
-    _impact_fraction, _liquidation_price,
+    run_backtest,
+    Trade,
+    RealismParams,
+    _impact_fraction,
+    _liquidation_price,
 )
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 from analysis.montecarlo import bootstrap
 
-
 # ── Fixtures / helpers ──────────────────────────────────────────────────────
+
 
 def _uptrend(n=1200, vol_scale=1.0, seed=7, start=100.0, drift=0.0010):
     """Steady uptrend with controllable per-bar volume magnitude.
@@ -35,7 +39,8 @@ def _uptrend(n=1200, vol_scale=1.0, seed=7, start=100.0, drift=0.0010):
     cr = np.abs(rng.normal(0, 0.002, n))
     high = close * (1 + cr)
     low = close * (1 - cr)
-    open_ = np.roll(close, 1); open_[0] = close[0]
+    open_ = np.roll(close, 1)
+    open_[0] = close[0]
     volume = rng.lognormal(8, 0.3, n) * vol_scale
     idx = pd.date_range("2022-01-01", periods=n, freq="1h", tz="UTC")
     return pd.DataFrame(
@@ -45,12 +50,17 @@ def _uptrend(n=1200, vol_scale=1.0, seed=7, start=100.0, drift=0.0010):
 
 
 _STATE_LONG = StrategyParams(
-    adx_filter=False, entry_mode="state", long_only=True,
-    partial_tp_enable=False, vol_filter=False, min_edge_filter=False,
+    adx_filter=False,
+    entry_mode="state",
+    long_only=True,
+    partial_tp_enable=False,
+    vol_filter=False,
+    min_edge_filter=False,
 )
 
 
 # ── 0. Defaults are inert (legacy behaviour preserved) ──────────────────────
+
 
 class TestRealismDefaultsInert:
     def test_default_realism_matches_no_realism(self):
@@ -65,9 +75,18 @@ class TestRealismDefaultsInert:
         assert a.equity_curve.iloc[-1] == pytest.approx(b.equity_curve.iloc[-1])
 
     def test_new_trade_fields_have_safe_defaults(self):
-        t = Trade(symbol="X", side="long", entry_time=0, entry_price=100.0,
-                  exit_time=1, exit_price=110.0, size=1.0, sl=90.0, tp=110.0,
-                  exit_reason="tp")
+        t = Trade(
+            symbol="X",
+            side="long",
+            entry_time=0,
+            entry_price=100.0,
+            exit_time=1,
+            exit_price=110.0,
+            size=1.0,
+            sl=90.0,
+            tp=110.0,
+            exit_reason="tp",
+        )
         assert t.gap_risk is False
         assert t.liquidated is False
         assert t.impact_cost == 0.0
@@ -75,6 +94,7 @@ class TestRealismDefaultsInert:
 
 
 # ── 1. Market impact ────────────────────────────────────────────────────────
+
 
 class TestImpactFraction:
     def test_zero_when_volume_huge(self):
@@ -110,38 +130,36 @@ class TestImpactIntegration:
         df = _uptrend(1000, vol_scale=0.05, seed=21)  # thin volume → real impact
         rp_off = RealismParams(market_impact=False)
         rp_on = RealismParams(market_impact=True, impact_coef=0.1)
-        r_off = run_backtest(df, "X", params=_STATE_LONG, realism=rp_off,
-                             initial_equity=1_000_000)  # large book → big orders
-        r_on = run_backtest(df, "X", params=_STATE_LONG, realism=rp_on,
-                            initial_equity=1_000_000)
+        r_off = run_backtest(
+            df, "X", params=_STATE_LONG, realism=rp_off, initial_equity=1_000_000
+        )  # large book → big orders
+        r_on = run_backtest(df, "X", params=_STATE_LONG, realism=rp_on, initial_equity=1_000_000)
         assert r_on.equity_curve.iloc[-1] <= r_off.equity_curve.iloc[-1]
         assert any(t.impact_cost > 0 for t in r_on.trades)
 
     def test_impact_recorded_as_cost(self):
         df = _uptrend(1000, vol_scale=0.05, seed=22)
         rp = RealismParams(market_impact=True, impact_coef=0.1)
-        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp,
-                         initial_equity=1_000_000)
+        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp, initial_equity=1_000_000)
         assert all(t.impact_cost >= 0 for t in r.trades)
         assert sum(t.impact_cost for t in r.trades) > 0
 
 
 # ── 2. Partial fills ────────────────────────────────────────────────────────
 
+
 class TestPartialFills:
     def test_large_order_fills_over_multiple_bars(self):
         """A target far exceeding per-bar volume capacity must take >1 bar."""
         df = _uptrend(1000, vol_scale=0.02, seed=31)
         rp = RealismParams(partial_fills=True, max_vol_fraction=0.10, max_fill_bars=6)
-        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp,
-                         initial_equity=2_000_000)
+        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp, initial_equity=2_000_000)
         assert any(t.fill_bars > 1 for t in r.trades), "no multi-bar fills observed"
 
     def test_filled_size_never_exceeds_requested(self):
         df = _uptrend(1000, vol_scale=0.02, seed=32)
         rp = RealismParams(partial_fills=True, max_vol_fraction=0.10, max_fill_bars=6)
-        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp,
-                         initial_equity=2_000_000)
+        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp, initial_equity=2_000_000)
         for t in r.trades:
             assert t.size <= t.requested_size + 1e-9
 
@@ -151,31 +169,28 @@ class TestPartialFills:
         df = _uptrend(1000, vol_scale=0.02, seed=33)
         frac = 0.10
         rp = RealismParams(partial_fills=True, max_vol_fraction=frac, max_fill_bars=20)
-        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp,
-                         initial_equity=2_000_000)
+        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp, initial_equity=2_000_000)
         multi = [t for t in r.trades if t.fill_bars > 1]
         assert multi, "expected at least one multi-bar fill"
 
     def test_disabled_fills_in_one_bar(self):
         df = _uptrend(1000, vol_scale=0.02, seed=34)
         rp = RealismParams(partial_fills=False)
-        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp,
-                         initial_equity=2_000_000)
+        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp, initial_equity=2_000_000)
         assert all(t.fill_bars == 1 for t in r.trades)
 
     def test_pnl_invariant_holds_with_partial_fills(self):
         """Even with VWAP entries, Trade.pnl == dir*(exit-entry)*size."""
         df = _uptrend(1000, vol_scale=0.02, seed=35)
         rp = RealismParams(partial_fills=True, max_vol_fraction=0.10)
-        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp,
-                         initial_equity=2_000_000)
+        r = run_backtest(df, "X", params=_STATE_LONG, realism=rp, initial_equity=2_000_000)
         for t in r.trades:
             d = 1 if t.side == "long" else -1
-            assert t.pnl == pytest.approx(d * (t.exit_price - t.entry_price) * t.size,
-                                          rel=1e-6)
+            assert t.pnl == pytest.approx(d * (t.exit_price - t.entry_price) * t.size, rel=1e-6)
 
 
 # ── 3. Overnight gap risk ───────────────────────────────────────────────────
+
 
 class TestGapRisk:
     def _inject_gap(self, df, bar, gap_pct):
@@ -219,6 +234,7 @@ class TestGapRisk:
 
 # ── 4. Liquidation ──────────────────────────────────────────────────────────
 
+
 class TestLiquidationPrice:
     def test_long_liq_below_entry(self):
         liq = _liquidation_price("long", 100.0, leverage=10.0, maint_margin_rate=0.005)
@@ -253,8 +269,9 @@ class TestLiquidationIntegration:
         df = self._inject_gap(_uptrend(1000, seed=51), bar=600, gap_pct=-0.04)
         rp = RealismParams(liquidation=True, leverage=100.0, maint_margin_rate=0.005)
         r = run_backtest(df, "X", params=_STATE_LONG, realism=rp)
-        assert any(t.liquidated and t.exit_reason == "liquidation"
-                   for t in r.trades), "expected a liquidation"
+        assert any(
+            t.liquidated and t.exit_reason == "liquidation" for t in r.trades
+        ), "expected a liquidation"
 
     def test_low_leverage_never_liquidates(self):
         df = self._inject_gap(_uptrend(1000, seed=52), bar=600, gap_pct=-0.04)
@@ -269,6 +286,7 @@ class TestLiquidationIntegration:
 
 
 # ── 5. Monte-Carlo Sharpe CIs ───────────────────────────────────────────────
+
 
 class TestMonteCarloSharpe:
     def _result(self, seed=61):
@@ -286,8 +304,7 @@ class TestMonteCarloSharpe:
 
     def test_sharpe_finite(self):
         s = bootstrap(self._result(), n_sims=300, seed=3)
-        assert all(np.isfinite(s[k]) for k in
-                   ("sharpe_p5", "sharpe_median", "sharpe_p95"))
+        assert all(np.isfinite(s[k]) for k in ("sharpe_p5", "sharpe_median", "sharpe_p95"))
 
     def test_deterministic_with_seed(self):
         r = self._result()

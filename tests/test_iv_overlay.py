@@ -8,13 +8,16 @@ The properties that matter for a deployable overlay:
   * 'derisk' shrinks exposure when implied vol is in a high regime.
   * the overlay respects the rebalance grid (no hourly churn reintroduced).
 """
+
 import numpy as np
 import pandas as pd
-import pytest
 
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from strategy.iv_overlay import (
-    dvol_zscore, iv_multiplier, tsmom_position_iv, tsmom_net_returns_iv,
+    dvol_zscore,
+    iv_multiplier,
+    tsmom_position_iv,
+    tsmom_net_returns_iv,
 )
 
 
@@ -24,9 +27,10 @@ def _series(n=1500, seed=0):
     idx = pd.date_range("2022-01-01", periods=n, freq="1h", tz="UTC")
     ret = rng.normal(0.0002, 0.01, n)
     close = 100 * np.exp(np.cumsum(ret))
-    df = pd.DataFrame({"open": close, "high": close * 1.001,
-                       "low": close * 0.999, "close": close, "volume": 1.0},
-                      index=idx)
+    df = pd.DataFrame(
+        {"open": close, "high": close * 1.001, "low": close * 0.999, "close": close, "volume": 1.0},
+        index=idx,
+    )
     # DVOL: a mean-reverting vol index with occasional spikes
     dvol = 60 + 10 * rng.standard_normal(n).cumsum() / np.sqrt(n)
     dvol = pd.Series(np.clip(dvol, 20, 150), index=idx, name="dvol_close")
@@ -37,6 +41,7 @@ P = TsmomParams(lookback=168, vol_window=168, rebalance=24, max_leverage=2.0)
 
 
 # ── leak-freeness ────────────────────────────────────────────────────────────
+
 
 def test_dvol_zscore_is_causal_truncation_invariant():
     _, dvol = _series()
@@ -54,21 +59,23 @@ def test_overlay_position_truncation_invariant():
     cut = len(df) - 200
     trunc = tsmom_position_iv(df.iloc[:cut], dvol.iloc[:cut], P, mode="derisk")["position"]
     # Historical overlaid positions must not move when future bars are added.
-    pd.testing.assert_series_equal(full.iloc[:cut], trunc.iloc[:cut],
-                                   check_freq=False)
+    pd.testing.assert_series_equal(full.iloc[:cut], trunc.iloc[:cut], check_freq=False)
 
 
 # ── baseline equivalence ─────────────────────────────────────────────────────
 
+
 def test_mode_none_equals_baseline():
     df, dvol = _series()
     base = tsmom_net_returns(df, P, fee_bps=5.5, slippage_bps=5.0, funding_bps=1.0)
-    none = tsmom_net_returns_iv(df, dvol, P, mode="none", fee_bps=5.5,
-                                slippage_bps=5.0, funding_bps=1.0)
+    none = tsmom_net_returns_iv(
+        df, dvol, P, mode="none", fee_bps=5.5, slippage_bps=5.0, funding_bps=1.0
+    )
     pd.testing.assert_series_equal(base, none, check_names=False)
 
 
 # ── economic behaviour ───────────────────────────────────────────────────────
+
 
 def test_derisk_shrinks_exposure_when_iv_high():
     df, dvol = _series()

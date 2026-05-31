@@ -1,4 +1,5 @@
 """Failure-mode tests for explicit broker position states."""
+
 from execution.broker import Broker, PositionStatus
 
 
@@ -21,7 +22,10 @@ def _broker(ex):
 
 def test_position_query_distinguishes_closed_from_api_error():
     assert _broker(FakeExchange()).get_position_state("BTC").status == PositionStatus.CLOSED
-    assert _broker(FakeExchange(error="outage")).get_position_state("BTC").status == PositionStatus.UNKNOWN
+    assert (
+        _broker(FakeExchange(error="outage")).get_position_state("BTC").status
+        == PositionStatus.UNKNOWN
+    )
 
 
 def test_position_query_returns_open_position():

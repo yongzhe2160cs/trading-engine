@@ -30,6 +30,7 @@ Data: download the wider universe first (keyless Binance mirror):
 Run:
   python3 run_tsmom_universe.py --dir data/cache --folds 12
 """
+
 from __future__ import annotations
 import argparse
 import math
@@ -48,9 +49,17 @@ from strategy.tsmom import TsmomParams, tsmom_net_returns
 # Wider liquid-perp universe (perp-label cache names). All have 1h history to
 # 2021-01-01 on the Binance public mirror.
 UNIVERSE = [
-    "BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT", "BNB_USDT_USDT",
-    "XRP_USDT_USDT", "ADA_USDT_USDT", "DOGE_USDT_USDT", "LTC_USDT_USDT",
-    "LINK_USDT_USDT", "DOT_USDT_USDT", "AVAX_USDT_USDT",
+    "BTC_USDT_USDT",
+    "ETH_USDT_USDT",
+    "SOL_USDT_USDT",
+    "BNB_USDT_USDT",
+    "XRP_USDT_USDT",
+    "ADA_USDT_USDT",
+    "DOGE_USDT_USDT",
+    "LTC_USDT_USDT",
+    "LINK_USDT_USDT",
+    "DOT_USDT_USDT",
+    "AVAX_USDT_USDT",
 ]
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 
@@ -84,7 +93,7 @@ def tstat(sh: list[float]) -> tuple[float, float]:
 def sign_test(rets: list[float]) -> tuple[int, int, float]:
     n = len(rets)
     k = sum(1 for r in rets if r > 0)
-    p = sum(math.comb(n, j) for j in range(k, n + 1)) / (2 ** n) if n else 1.0
+    p = sum(math.comb(n, j) for j in range(k, n + 1)) / (2**n) if n else 1.0
     return k, n, p
 
 
@@ -94,8 +103,8 @@ def book_walkforward(nets, idx, folds, ann, select):
     b = [int(len(idx) * k / folds) for k in range(folds + 1)]
     sh, rets, sizes = [], [], []
     for i in range(folds):
-        win = idx[b[i]:b[i + 1]]
-        chosen = select(idx[:b[i]]) or list(nets.keys())
+        win = idx[b[i] : b[i + 1]]
+        chosen = select(idx[: b[i]]) or list(nets.keys())
         frame = pd.DataFrame({s: nets[s].loc[win] for s in chosen}).dropna(how="any")
         if frame.empty:
             continue
@@ -112,8 +121,10 @@ def report_book(name, nets, idx, folds, ann, select):
     k, n, p = sign_test(rets)
     avg_univ = st.mean(sizes) if sizes else 0
     flag = "PASS" if abs(t) >= 2 else "fail"
-    print(f"  {name:<26} t={t:+.2f} [{flag}]  mean_fold_sharpe={mean:+.2f}  "
-          f"sign={k}/{n} p={p:.3f}  avg_universe={avg_univ:.1f}")
+    print(
+        f"  {name:<26} t={t:+.2f} [{flag}]  mean_fold_sharpe={mean:+.2f}  "
+        f"sign={k}/{n} p={p:.3f}  avg_universe={avg_univ:.1f}"
+    )
 
 
 def per_asset_table(data, params, folds, ann, fee, slip):
@@ -125,12 +136,14 @@ def per_asset_table(data, params, folds, ann, fee, slip):
         full_sh = sharpe(net, ann)
         full_ret = float((1.0 + net).cumprod().iloc[-1] - 1.0)
         b = [int(len(df) * k / folds) for k in range(folds + 1)]
-        fold_sh = [sharpe(net.iloc[b[i]:b[i + 1]], ann) for i in range(folds)]
+        fold_sh = [sharpe(net.iloc[b[i] : b[i + 1]], ann) for i in range(folds)]
         fold_sh = [s for s in fold_sh if s != 0.0]
         _, t = tstat(fold_sh)
         pos = sum(1 for s in fold_sh if s > 0)
-        print(f"  {sym:<16} {full_sh:>+11.2f} {full_ret*100:>+8.0f}% "
-              f"{t:>+6.2f} {pos:>3}/{len(fold_sh)}")
+        print(
+            f"  {sym:<16} {full_sh:>+11.2f} {full_ret*100:>+8.0f}% "
+            f"{t:>+6.2f} {pos:>3}/{len(fold_sh)}"
+        )
 
 
 def main():
@@ -151,14 +164,17 @@ def main():
     ann = 24 * 365
 
     configs = {
-        "single lb=720":        TsmomParams(lookback=720, vol_window=336),
-        "blend(168,336,720)":   TsmomParams(lookbacks=(168, 336, 720), vol_window=336),
+        "single lb=720": TsmomParams(lookback=720, vol_window=336),
+        "blend(168,336,720)": TsmomParams(lookbacks=(168, 336, 720), vol_window=336),
     }
 
-    print(f"\nTSMOM UNIVERSE STUDY — {len(data)} assets, {len(idx)} common bars, "
-          f"{args.folds} folds\n" + "=" * 84)
-    per_asset_table(data, configs["single lb=720"], args.folds, ann,
-                    args.fee_bps, args.slippage_bps)
+    print(
+        f"\nTSMOM UNIVERSE STUDY — {len(data)} assets, {len(idx)} common bars, "
+        f"{args.folds} folds\n" + "=" * 84
+    )
+    per_asset_table(
+        data, configs["single lb=720"], args.folds, ann, args.fee_bps, args.slippage_bps
+    )
 
     majors = [s for s in MAJORS if s in data]
 
@@ -168,22 +184,29 @@ def main():
         return [s for s in nets.keys() if sharpe(nets[s].loc[past], ann) > 0]
 
     for cfg_name, p in configs.items():
-        nets = {s: tsmom_net_returns(df, p, args.fee_bps, args.slippage_bps)
-                for s, df in data.items()}
+        nets = {
+            s: tsmom_net_returns(df, p, args.fee_bps, args.slippage_bps) for s, df in data.items()
+        }
         print(f"\nconfig {cfg_name}")
         print("-" * 84)
-        report_book("all (naive pool)", nets, idx, args.folds, ann,
-                    lambda past: list(nets.keys()))
-        report_book("filtered (leak-free)", nets, idx, args.folds, ann,
-                    lambda past, nets=nets: past_positive(past, nets))
-        report_book("majors (BTC/ETH/SOL)", nets, idx, args.folds, ann,
-                    lambda past: majors)
+        report_book("all (naive pool)", nets, idx, args.folds, ann, lambda past: list(nets.keys()))
+        report_book(
+            "filtered (leak-free)",
+            nets,
+            idx,
+            args.folds,
+            ann,
+            lambda past, nets=nets: past_positive(past, nets),
+        )
+        report_book("majors (BTC/ETH/SOL)", nets, idx, args.folds, ann, lambda past: majors)
 
     print("\n" + "=" * 84)
-    print("Read: if 'all' does not beat 'majors', the textbook 'more assets'\n"
-          "diversification claim fails on this crypto universe — the altcoins are\n"
-          "momentum-heterogeneous (some mean-revert) and dilute the edge. The\n"
-          "leak-free filter is the disciplined test that this is structural, not luck.")
+    print(
+        "Read: if 'all' does not beat 'majors', the textbook 'more assets'\n"
+        "diversification claim fails on this crypto universe — the altcoins are\n"
+        "momentum-heterogeneous (some mean-revert) and dilute the edge. The\n"
+        "leak-free filter is the disciplined test that this is structural, not luck."
+    )
     return 0
 
 

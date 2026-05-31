@@ -4,6 +4,7 @@ Signal generation: returns a DataFrame with columns
 
 signal:  +1 = long entry, -1 = short entry, 0 = no trade
 """
+
 import pandas as pd
 import numpy as np
 from config.settings import STRATEGY as P
@@ -44,30 +45,30 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     # the RSI overbought/oversold bounds to avoid filtering out trend entries.
     rsi_ob_trending = getattr(p, "rsi_ob_trending", p.rsi_ob)
     rsi_os_trending = getattr(p, "rsi_os_trending", p.rsi_os)
-    strong_mult     = getattr(p, "adx_strong_mult", 1.5)
+    strong_mult = getattr(p, "adx_strong_mult", 1.5)
     if "adx" in df.columns and rsi_ob_trending != p.rsi_ob:
         strong_trend = df["adx"] > p.adx_threshold * strong_mult
-        rsi_ob_eff   = strong_trend.map({True: rsi_ob_trending, False: p.rsi_ob})
-        rsi_os_eff   = strong_trend.map({True: rsi_os_trending, False: p.rsi_os})
+        rsi_ob_eff = strong_trend.map({True: rsi_ob_trending, False: p.rsi_ob})
+        rsi_os_eff = strong_trend.map({True: rsi_os_trending, False: p.rsi_os})
     else:
-        rsi_ob_eff   = pd.Series(p.rsi_ob,  index=df.index)
-        rsi_os_eff   = pd.Series(p.rsi_os,  index=df.index)
+        rsi_ob_eff = pd.Series(p.rsi_ob, index=df.index)
+        rsi_os_eff = pd.Series(p.rsi_os, index=df.index)
 
     # ── Volatility percentile filter ──────────────────────────────────
     # Block entries when current ATR/price is in the top (1 - vol_filter_pct)
     # of the rolling distribution — prevents entering in spike-volatility.
     if getattr(p, "vol_filter", False) and "atr_pct_rank" in df.columns:
-        pct     = getattr(p, "vol_filter_pct", 0.80)
-        vol_ok  = df["atr_pct_rank"] <= pct
+        pct = getattr(p, "vol_filter_pct", 0.80)
+        vol_ok = df["atr_pct_rank"] <= pct
     else:
-        vol_ok  = pd.Series(True, index=df.index)
+        vol_ok = pd.Series(True, index=df.index)
 
     # ── Trend consensus regime filter ────────────────────────────────────
     if getattr(p, "regime_filter", False):
-        long_regime  = df.get("regime_bull", pd.Series(True,  index=df.index))
-        short_regime = df.get("regime_bear", pd.Series(True,  index=df.index))
+        long_regime = df.get("regime_bull", pd.Series(True, index=df.index))
+        short_regime = df.get("regime_bear", pd.Series(True, index=df.index))
     else:
-        long_regime  = pd.Series(True, index=df.index)
+        long_regime = pd.Series(True, index=df.index)
         short_regime = pd.Series(True, index=df.index)
 
     # ── Per-bar adaptive SL/TP multipliers (needed by the edge filter too) ─
@@ -83,26 +84,27 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     # estimated round-trip trading cost — those trades cannot beat fees.
     if getattr(p, "min_edge_filter", False):
         tp_move_pct = tp_mults * df["atr"] / df["close"]
-        cost_pct    = getattr(p, "est_round_trip_cost_bps", 12.0) / 10_000
-        edge_ok     = tp_move_pct >= getattr(p, "min_edge_cost_mult", 6.0) * cost_pct
+        cost_pct = getattr(p, "est_round_trip_cost_bps", 12.0) / 10_000
+        edge_ok = tp_move_pct >= getattr(p, "min_edge_cost_mult", 6.0) * cost_pct
     else:
-        edge_ok     = pd.Series(True, index=df.index)
+        edge_ok = pd.Series(True, index=df.index)
 
     # ── Entry trigger: crossover event vs. trend-state participation ──────
     # "state" enters on any bar the trend regime holds (the engine only holds
     # one position per symbol, so this re-enters after a stop-out while the
     # trend persists rather than waiting for the next fresh crossover).
     if getattr(p, "entry_mode", "cross") == "state":
-        long_trigger  = df["ema_bull"]
+        long_trigger = df["ema_bull"]
         short_trigger = ~df["ema_bull"]
     else:
-        long_trigger  = df["ema_cross_up"]
+        long_trigger = df["ema_cross_up"]
         short_trigger = df["ema_cross_down"]
 
     long_cond = (
         long_trigger
         & df["trend_bull"]
-        & (df["rsi"] >= 40) & (df["rsi"] <= rsi_ob_eff)
+        & (df["rsi"] >= 40)
+        & (df["rsi"] <= rsi_ob_eff)
         & (df["vol_ratio"] > 1.0)
         & adx_ok
         & vol_ok
@@ -112,7 +114,8 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     short_cond = (
         short_trigger
         & ~df["trend_bull"]
-        & (df["rsi"] >= rsi_os_eff) & (df["rsi"] <= 60)
+        & (df["rsi"] >= rsi_os_eff)
+        & (df["rsi"] <= 60)
         & (df["vol_ratio"] > 1.0)
         & adx_ok
         & vol_ok
@@ -127,7 +130,7 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
         long_cond = long_cond & False
 
     df["signal"] = 0
-    df.loc[long_cond, "signal"]  =  1
+    df.loc[long_cond, "signal"] = 1
     df.loc[short_cond, "signal"] = -1
 
     # ── SL / TP levels with adaptive ATR multiplier ───────────────────
@@ -137,11 +140,11 @@ def generate_signals(df: pd.DataFrame, params=None) -> pd.DataFrame:
     trade_mask = df["signal"] != 0
     df["sl_price"] = np.nan
     df["tp_price"] = np.nan
-    longs  = df["signal"] ==  1
+    longs = df["signal"] == 1
     shorts = df["signal"] == -1
-    df.loc[longs,  "sl_price"] = df.loc[longs,  "close"] - sl_mults[longs]  * df.loc[longs,  "atr"]
+    df.loc[longs, "sl_price"] = df.loc[longs, "close"] - sl_mults[longs] * df.loc[longs, "atr"]
     df.loc[shorts, "sl_price"] = df.loc[shorts, "close"] + sl_mults[shorts] * df.loc[shorts, "atr"]
-    df.loc[longs,  "tp_price"] = df.loc[longs,  "close"] + tp_mults[longs]  * df.loc[longs,  "atr"]
+    df.loc[longs, "tp_price"] = df.loc[longs, "close"] + tp_mults[longs] * df.loc[longs, "atr"]
     df.loc[shorts, "tp_price"] = df.loc[shorts, "close"] - tp_mults[shorts] * df.loc[shorts, "atr"]
 
     return df[["signal", "sl_price", "tp_price", "atr", "close"]]

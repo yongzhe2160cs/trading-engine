@@ -14,12 +14,17 @@ critical problem:
 them and raises ``PreflightError`` if any *critical* check failed, so an
 entry-point can simply call it and let the process die with a clear message.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from config.settings import (
-    SYMBOLS, RISK, STRATEGY, API_KEY, API_SECRET, TESTNET,
+    SYMBOLS,
+    RISK,
+    STRATEGY,
+    API_KEY,
+    API_SECRET,
 )
 from config.validate import validate_config
 from live.reconcile import _exchange_side, _exchange_size
@@ -66,38 +71,60 @@ def run_preflight(
     # 1. Credentials present ------------------------------------------------
     if require_credentials:
         have_creds = bool(API_KEY) and bool(API_SECRET)
-        results.append(CheckResult(
-            "api_credentials", have_creds,
-            "API key & secret present" if have_creds
-            else "BYBIT_API_KEY / BYBIT_API_SECRET missing from environment",
-        ))
+        results.append(
+            CheckResult(
+                "api_credentials",
+                have_creds,
+                (
+                    "API key & secret present"
+                    if have_creds
+                    else "BYBIT_API_KEY / BYBIT_API_SECRET missing from environment"
+                ),
+            )
+        )
     else:
-        results.append(CheckResult("api_credentials", True,
-                                   "skipped (credentials not required in this mode)",
-                                   critical=False))
+        results.append(
+            CheckResult(
+                "api_credentials",
+                True,
+                "skipped (credentials not required in this mode)",
+                critical=False,
+            )
+        )
 
     # 2 + 3. Connectivity + balance (one equity read) -----------------------
     equity = None
     try:
         equity = float(broker.get_equity())
     except Exception as e:
-        results.append(CheckResult("api_connectivity", False,
-                                   f"equity query raised: {e}"))
+        results.append(CheckResult("api_connectivity", False, f"equity query raised: {e}"))
     else:
         connected = equity > 0
-        results.append(CheckResult(
-            "api_connectivity", connected,
-            f"exchange reachable, equity={equity:.2f} USDT" if connected
-            else "equity query returned 0 — keys invalid, wrong network, or empty account",
-        ))
+        results.append(
+            CheckResult(
+                "api_connectivity",
+                connected,
+                (
+                    f"exchange reachable, equity={equity:.2f} USDT"
+                    if connected
+                    else "equity query returned 0 — keys invalid, wrong network, or empty account"
+                ),
+            )
+        )
 
     if equity is not None:
         enough = equity >= min_balance
-        results.append(CheckResult(
-            "min_balance", enough,
-            f"balance {equity:.2f} ≥ minimum {min_balance:.2f} USDT" if enough
-            else f"balance {equity:.2f} < minimum {min_balance:.2f} USDT",
-        ))
+        results.append(
+            CheckResult(
+                "min_balance",
+                enough,
+                (
+                    f"balance {equity:.2f} ≥ minimum {min_balance:.2f} USDT"
+                    if enough
+                    else f"balance {equity:.2f} < minimum {min_balance:.2f} USDT"
+                ),
+            )
+        )
 
     # 4. No stuck / unmanaged positions ------------------------------------
     try:
@@ -118,14 +145,19 @@ def run_preflight(
         (managed if sym in local else orphans).append(desc)
 
     if query_failed is not None:
-        results.append(CheckResult("no_stuck_positions", False,
-                                   f"could not query positions: {query_failed}"))
+        results.append(
+            CheckResult("no_stuck_positions", False, f"could not query positions: {query_failed}")
+        )
     elif orphans:
-        results.append(CheckResult(
-            "no_stuck_positions", False,
-            "unmanaged exchange position(s) with no local state: " + "; ".join(orphans)
-            + " — reconcile or close before starting",
-        ))
+        results.append(
+            CheckResult(
+                "no_stuck_positions",
+                False,
+                "unmanaged exchange position(s) with no local state: "
+                + "; ".join(orphans)
+                + " — reconcile or close before starting",
+            )
+        )
     else:
         detail = "no open positions"
         if managed:
@@ -137,8 +169,11 @@ def run_preflight(
     errors = [i for i in issues if i.startswith("ERROR")]
     warnings = [i for i in issues if i.startswith("WARNING")]
     if errors:
-        results.append(CheckResult("risk_limits", False,
-                                   f"{len(errors)} config error(s): " + " | ".join(errors)))
+        results.append(
+            CheckResult(
+                "risk_limits", False, f"{len(errors)} config error(s): " + " | ".join(errors)
+            )
+        )
     else:
         detail = "config valid"
         if warnings:
@@ -154,11 +189,17 @@ def run_preflight(
         bad.append(f"max_total_dd={risk.max_total_dd}")
     if getattr(risk, "min_rrr", 0) < 1:
         bad.append(f"min_rrr={risk.min_rrr}")
-    results.append(CheckResult(
-        "risk_limits_sane", not bad,
-        "core risk limits present and sane" if not bad
-        else "implausible risk limits: " + ", ".join(bad),
-    ))
+    results.append(
+        CheckResult(
+            "risk_limits_sane",
+            not bad,
+            (
+                "core risk limits present and sane"
+                if not bad
+                else "implausible risk limits: " + ", ".join(bad)
+            ),
+        )
+    )
 
     return results
 

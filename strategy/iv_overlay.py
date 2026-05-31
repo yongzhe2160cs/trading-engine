@@ -26,13 +26,13 @@ LEAK-FREENESS: the overlay multiplier at bar t is a function of the expanding
 TSMOM position at bar t already uses. Both are applied to the t→t+1 return, so the
 overlay introduces no look-ahead (verified by a truncation-invariance test).
 """
+
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from strategy.tsmom import (TsmomParams, tsmom_signals, funding_drag,
-                            realised_vol)
+from strategy.tsmom import TsmomParams, tsmom_signals, funding_drag
 
 
 def dvol_zscore(dvol_close: pd.Series, min_periods: int = 24 * 30) -> pd.Series:
@@ -44,10 +44,15 @@ def dvol_zscore(dvol_close: pd.Series, min_periods: int = 24 * 30) -> pd.Series:
     return ((s - mean) / std.replace(0.0, np.nan)).fillna(0.0)
 
 
-def iv_multiplier(dvol_close: pd.Series, index: pd.DatetimeIndex,
-                  mode: str = "derisk", strength: float = 0.5,
-                  floor: float = 0.4, ceil: float = 1.5,
-                  min_periods: int = 24 * 30) -> pd.Series:
+def iv_multiplier(
+    dvol_close: pd.Series,
+    index: pd.DatetimeIndex,
+    mode: str = "derisk",
+    strength: float = 0.5,
+    floor: float = 0.4,
+    ceil: float = 1.5,
+    min_periods: int = 24 * 30,
+) -> pd.Series:
     """Per-bar exposure multiplier aligned to ``index`` (the asset's bar grid).
 
     DVOL is reindexed onto the asset's bars and forward-filled (a DVOL print is
@@ -62,8 +67,12 @@ def iv_multiplier(dvol_close: pd.Series, index: pd.DatetimeIndex,
     return pd.Series(1.0, index=index)
 
 
-def iv_direction_tilt(dvol_close: pd.Series, index: pd.DatetimeIndex,
-                      strength: float = 0.25, min_periods: int = 24 * 30) -> pd.Series:
+def iv_direction_tilt(
+    dvol_close: pd.Series,
+    index: pd.DatetimeIndex,
+    strength: float = 0.25,
+    min_periods: int = 24 * 30,
+) -> pd.Series:
     """Additive directional tilt aligned to ``index``: strength * DVOL-z, the
     empirical "fear → next-day bounce" long bias the research found. Returns a
     signed exposure to ADD to the TSMOM position (caller clips the total)."""
@@ -71,10 +80,16 @@ def iv_direction_tilt(dvol_close: pd.Series, index: pd.DatetimeIndex,
     return strength * z
 
 
-def tsmom_position_iv(df: pd.DataFrame, dvol_close: pd.Series,
-                      params: TsmomParams | None = None, mode: str = "derisk",
-                      strength: float = 0.5, floor: float = 0.4, ceil: float = 1.5,
-                      tilt_strength: float = 0.25) -> pd.DataFrame:
+def tsmom_position_iv(
+    df: pd.DataFrame,
+    dvol_close: pd.Series,
+    params: TsmomParams | None = None,
+    mode: str = "derisk",
+    strength: float = 0.5,
+    floor: float = 0.4,
+    ceil: float = 1.5,
+    tilt_strength: float = 0.25,
+) -> pd.DataFrame:
     """TSMOM signal frame with the DVOL overlay applied to ``position``.
 
     ``derisk`` multiplies the position by the IV multiplier; ``tilt`` adds the IV
@@ -94,7 +109,8 @@ def tsmom_position_iv(df: pd.DataFrame, dvol_close: pd.Series,
         tilt = iv_direction_tilt(dvol_close, df.index, tilt_strength)
         # add tilt only where TSMOM holds a view; re-cap at leverage limit
         pos = (pos + tilt * sig["weight"].clip(upper=p.max_leverage)).clip(
-            lower=-p.max_leverage, upper=p.max_leverage)
+            lower=-p.max_leverage, upper=p.max_leverage
+        )
     # On non-rebalance bars TSMOM holds; keep the overlay on the same held grid so
     # we don't reintroduce hourly churn the rebalance throttle was built to remove.
     if p.rebalance > 1:
@@ -106,12 +122,19 @@ def tsmom_position_iv(df: pd.DataFrame, dvol_close: pd.Series,
     return sig
 
 
-def tsmom_net_returns_iv(df: pd.DataFrame, dvol_close: pd.Series,
-                         params: TsmomParams | None = None, mode: str = "derisk",
-                         fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                         funding_bps: float = 0.0, strength: float = 0.5,
-                         floor: float = 0.4, ceil: float = 1.5,
-                         tilt_strength: float = 0.25) -> pd.Series:
+def tsmom_net_returns_iv(
+    df: pd.DataFrame,
+    dvol_close: pd.Series,
+    params: TsmomParams | None = None,
+    mode: str = "derisk",
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+    strength: float = 0.5,
+    floor: float = 0.4,
+    ceil: float = 1.5,
+    tilt_strength: float = 0.25,
+) -> pd.Series:
     """Per-bar net return of a single-asset TSMOM book WITH the DVOL overlay.
     Mirrors strategy.tsmom.tsmom_net_returns exactly (same cost model) but with
     the IV-adjusted position, so baseline-vs-overlay is an apples-to-apples diff.
@@ -119,6 +142,7 @@ def tsmom_net_returns_iv(df: pd.DataFrame, dvol_close: pd.Series,
     p = params or TsmomParams()
     if mode == "none":
         from strategy.tsmom import tsmom_net_returns
+
         return tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
 
     sig = tsmom_position_iv(df, dvol_close, p, mode, strength, floor, ceil, tilt_strength)

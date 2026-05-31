@@ -1,6 +1,7 @@
 """
 Tests for analysis/benchmark.py — the multi-seed harness and report card.
 """
+
 import pytest
 from dataclasses import replace
 
@@ -28,14 +29,17 @@ def test_benchmark_returns_aggregates():
 
 
 def test_benchmark_realistic_generator_runs():
-    a = benchmark(seeds=range(40, 42), days=120, params=P,
-                  generator="realistic", verbose=False)
+    a = benchmark(seeds=range(40, 42), days=120, params=P, generator="realistic", verbose=False)
     assert "sharpeD" in a or "error" in a
 
 
 def test_report_card_covers_all_scenarios(capsys):
     rows = report_card(params=P, seeds=range(40, 42), days=120)
-    assert set(rows) == {"gbm/no-cost", "gbm/realistic-cost",
-                         "realistic/no-cost", "realistic/realistic-cost"}
+    assert set(rows) == {
+        "gbm/no-cost",
+        "gbm/realistic-cost",
+        "realistic/no-cost",
+        "realistic/realistic-cost",
+    }
     out = capsys.readouterr().out
     assert "REPORT CARD" in out

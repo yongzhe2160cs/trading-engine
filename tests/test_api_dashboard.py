@@ -8,6 +8,7 @@ Like test_api_tsmom.py these depend on the cached real OHLCV (data/cache/*_1h.cs
 gitignored, reproducible via data/download_binance.py) and SKIP cleanly when the
 cache is absent. fastapi/httpx are optional; the module skips if they're missing.
 """
+
 import csv
 import io
 import os
@@ -20,19 +21,18 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import app as appmod  # noqa: E402
 
-CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "data", "cache")
+CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "cache")
 HAVE_CACHE = all(
     os.path.exists(os.path.join(CACHE, f"{s}_1h.csv"))
     for s in ("BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT")
 )
-needs_cache = pytest.mark.skipif(not HAVE_CACHE,
-                                 reason="real OHLCV cache not present")
+needs_cache = pytest.mark.skipif(not HAVE_CACHE, reason="real OHLCV cache not present")
 
 client = TestClient(appmod.app)
 
 
 # ── Live signals ────────────────────────────────────────────────────────────────
+
 
 def test_signals_page_served():
     r = client.get("/signals")
@@ -53,7 +53,7 @@ def test_api_signals_three_majors_with_strength():
     for s in body["signals"]:
         assert s["side"] in ("LONG", "SHORT", "FLAT")
         assert 0.0 <= s["strength"] <= 100.0
-        assert abs(s["target"]) <= 1.0 + 1e-9          # leverage cap 1.0
+        assert abs(s["target"]) <= 1.0 + 1e-9  # leverage cap 1.0
         assert -1.0 <= s["direction"] <= 1.0
 
 
@@ -65,6 +65,7 @@ def test_api_signals_404_when_cache_missing(tmp_path, monkeypatch):
 
 
 # ── Attribution ─────────────────────────────────────────────────────────────────
+
 
 @needs_cache
 def test_api_attribution_breakdowns_and_shares():
@@ -90,6 +91,7 @@ def test_api_attribution_404_when_cache_missing(tmp_path, monkeypatch):
 
 # ── Drawdowns ───────────────────────────────────────────────────────────────────
 
+
 @needs_cache
 def test_api_drawdowns_ordered_and_shaped():
     r = client.get("/api/tsmom/drawdowns?top=5")
@@ -97,7 +99,7 @@ def test_api_drawdowns_ordered_and_shaped():
     body = r.json()
     assert body["count"] == len(body["drawdowns"]) <= 5
     depths = [d["depth"] for d in body["drawdowns"]]
-    assert depths == sorted(depths)          # deepest (most negative) first
+    assert depths == sorted(depths)  # deepest (most negative) first
     for d in body["drawdowns"]:
         assert d["depth"] <= 0.0
         assert d["start"] and d["trough"]
@@ -110,19 +112,27 @@ def test_api_drawdowns_ordered_and_shaped():
 
 # ── Benchmark ───────────────────────────────────────────────────────────────────
 
+
 @needs_cache
 def test_api_benchmark_stats_and_two_curves():
     r = client.get("/api/tsmom/benchmark?initial_equity=10000")
     assert r.status_code == 200
     body = r.json()
     s = body["stats"]
-    for k in ("alpha_ann", "beta", "information_ratio", "correlation",
-              "up_capture", "down_capture", "n_obs"):
+    for k in (
+        "alpha_ann",
+        "beta",
+        "information_ratio",
+        "correlation",
+        "up_capture",
+        "down_capture",
+        "n_obs",
+    ):
         assert k in s
     assert body["benchmark_label"] == "Buy & Hold BTC"
     se, be = body["strategy_equity"], body["benchmark_equity"]
     assert 2 <= len(se) <= 320
-    assert len(se) == len(be)                 # aligned, same downsample grid
+    assert len(se) == len(be)  # aligned, same downsample grid
     assert se[0]["v"] == pytest.approx(10000.0, rel=1e-6)
     assert be[0]["v"] == pytest.approx(10000.0, rel=1e-6)  # both rebased to start
 
@@ -133,7 +143,7 @@ def test_backtest_now_includes_benchmark_line():
     r = client.get("/api/tsmom/backtest?initial_equity=10000")
     assert r.status_code == 200
     body = r.json()
-    assert body["metrics"]["n_assets"] == 3          # existing contract intact
+    assert body["metrics"]["n_assets"] == 3  # existing contract intact
     assert body["equity"][0]["v"] == pytest.approx(10000.0, rel=1e-6)
     bench = body["benchmark"]
     assert bench["label"] == "Buy & Hold BTC"
@@ -142,6 +152,7 @@ def test_backtest_now_includes_benchmark_line():
 
 
 # ── CSV export ──────────────────────────────────────────────────────────────────
+
 
 @needs_cache
 def test_export_tsmom_trades_csv():
@@ -152,9 +163,17 @@ def test_export_tsmom_trades_csv():
     assert "tsmom_trades.csv" in r.headers["content-disposition"]
     rows = list(csv.DictReader(io.StringIO(r.text)))
     assert rows, "expected at least one exported trade"
-    assert set(rows[0]) == {"symbol", "side", "entry_time", "exit_time",
-                            "entry_price", "exit_price", "bars_held",
-                            "avg_target", "return_pct"}
+    assert set(rows[0]) == {
+        "symbol",
+        "side",
+        "entry_time",
+        "exit_time",
+        "entry_price",
+        "exit_price",
+        "bars_held",
+        "avg_target",
+        "return_pct",
+    }
     assert rows[0]["side"] in ("LONG", "SHORT")
     assert rows[0]["symbol"] in ("BTC/USDT", "ETH/USDT", "SOL/USDT")
 

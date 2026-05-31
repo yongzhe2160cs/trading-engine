@@ -5,30 +5,44 @@ Every fill (entry + each exit, including partial TP legs) should incur a
 trading fee of notional * fee_rate, deducted from equity. Trade.pnl stays
 GROSS (price-based); Trade.fee carries the cost; net_pnl = pnl - fee.
 """
-import numpy as np
-import pandas as pd
+
 import pytest
 from tests.conftest import _make_ohlcv
 
 from backtest.engine import run_backtest, Trade
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 
 
 class TestTradeFeeField:
     def test_trade_has_fee_and_net_pnl(self):
         t = Trade(
-            symbol="X", side="long", entry_time=0, entry_price=100.0,
-            exit_time=1, exit_price=110.0, size=2.0, sl=95.0, tp=115.0,
-            exit_reason="tp", fee=3.0,
+            symbol="X",
+            side="long",
+            entry_time=0,
+            entry_price=100.0,
+            exit_time=1,
+            exit_price=110.0,
+            size=2.0,
+            sl=95.0,
+            tp=115.0,
+            exit_reason="tp",
+            fee=3.0,
         )
-        assert t.pnl == pytest.approx(20.0)        # gross: (110-100)*2
+        assert t.pnl == pytest.approx(20.0)  # gross: (110-100)*2
         assert t.fee == pytest.approx(3.0)
-        assert t.net_pnl == pytest.approx(17.0)    # 20 - 3
+        assert t.net_pnl == pytest.approx(17.0)  # 20 - 3
 
     def test_fee_defaults_to_zero(self):
         t = Trade(
-            symbol="X", side="short", entry_time=0, entry_price=100.0,
-            exit_time=1, exit_price=90.0, size=1.0, sl=105.0, tp=85.0,
+            symbol="X",
+            side="short",
+            entry_time=0,
+            entry_price=100.0,
+            exit_time=1,
+            exit_price=90.0,
+            size=1.0,
+            sl=105.0,
+            tp=85.0,
             exit_reason="tp",
         )
         assert t.fee == 0.0
@@ -41,8 +55,9 @@ _TRADING_PARAMS = StrategyParams(adx_filter=False)
 class TestFeesReduceEquity:
     def test_zero_fee_matches_legacy(self, bull_ohlcv):
         """fee_bps=0 must reproduce the old (feeless) equity exactly."""
-        r0 = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                          fee_bps=0.0, maker_bps=0.0, funding_bps=0.0)
+        r0 = run_backtest(
+            bull_ohlcv, "BULL", params=_TRADING_PARAMS, fee_bps=0.0, maker_bps=0.0, funding_bps=0.0
+        )
         total_pnl = sum(t.pnl for t in r0.trades)
         assert r0.equity_curve.iloc[-1] == pytest.approx(10_000 + total_pnl, rel=1e-9)
         assert all(t.fee == 0.0 for t in r0.trades)
@@ -57,10 +72,16 @@ class TestFeesReduceEquity:
     def test_equity_reflects_net_pnl(self, bull_ohlcv):
         """final_equity == initial + sum(gross pnl) - sum(fees)."""
         initial = 10_000.0
-        rf = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                          initial_equity=initial, fee_bps=5.5, funding_bps=0.0)
+        rf = run_backtest(
+            bull_ohlcv,
+            "BULL",
+            params=_TRADING_PARAMS,
+            initial_equity=initial,
+            fee_bps=5.5,
+            funding_bps=0.0,
+        )
         gross = sum(t.pnl for t in rf.trades)
-        fees  = sum(t.fee for t in rf.trades)
+        fees = sum(t.fee for t in rf.trades)
         assert rf.equity_curve.iloc[-1] == pytest.approx(initial + gross - fees, rel=1e-6)
 
     def test_fee_magnitude_reasonable(self, bull_ohlcv):
@@ -84,20 +105,24 @@ class TestMakerTakerFees:
 
     def test_maker_lowers_total_fees_when_tp_exits_present(self, bull_ohlcv):
         # Strong uptrend → many TP exits
-        r_taker = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                               fee_bps=5.5, maker_bps=5.5, funding_bps=0.0)
-        r_maker = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                               fee_bps=5.5, maker_bps=2.0, funding_bps=0.0)
+        r_taker = run_backtest(
+            bull_ohlcv, "BULL", params=_TRADING_PARAMS, fee_bps=5.5, maker_bps=5.5, funding_bps=0.0
+        )
+        r_maker = run_backtest(
+            bull_ohlcv, "BULL", params=_TRADING_PARAMS, fee_bps=5.5, maker_bps=2.0, funding_bps=0.0
+        )
         tp_legs = [t for t in r_taker.trades if t.exit_reason in ("tp", "tp1", "tp2")]
         if not tp_legs:
             pytest.skip("no TP exits in this dataset")
         assert sum(t.fee for t in r_maker.trades) < sum(t.fee for t in r_taker.trades)
 
     def test_maker_equals_taker_when_rates_equal(self, bull_ohlcv):
-        r1 = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                          fee_bps=5.5, maker_bps=5.5, funding_bps=0.0)
-        r2 = run_backtest(bull_ohlcv, "BULL", params=_TRADING_PARAMS,
-                          fee_bps=5.5, funding_bps=0.0)  # maker defaults
+        r1 = run_backtest(
+            bull_ohlcv, "BULL", params=_TRADING_PARAMS, fee_bps=5.5, maker_bps=5.5, funding_bps=0.0
+        )
+        r2 = run_backtest(
+            bull_ohlcv, "BULL", params=_TRADING_PARAMS, fee_bps=5.5, funding_bps=0.0
+        )  # maker defaults
         # When maker rate is set equal to taker, fees match the all-taker run only
         # if default maker also equals taker; otherwise r2 (default maker<taker)
         # has <= fees. Assert the equal-rate run is the upper bound.
@@ -105,10 +130,12 @@ class TestMakerTakerFees:
 
     def test_sl_exit_uses_taker_rate(self, bear_ohlcv):
         """A trade exiting at SL pays taker on the exit leg (no maker discount)."""
-        r_a = run_backtest(bear_ohlcv, "BEAR", params=_TRADING_PARAMS,
-                           fee_bps=5.5, maker_bps=2.0, funding_bps=0.0)
-        r_b = run_backtest(bear_ohlcv, "BEAR", params=_TRADING_PARAMS,
-                           fee_bps=5.5, maker_bps=5.5, funding_bps=0.0)
+        r_a = run_backtest(
+            bear_ohlcv, "BEAR", params=_TRADING_PARAMS, fee_bps=5.5, maker_bps=2.0, funding_bps=0.0
+        )
+        r_b = run_backtest(
+            bear_ohlcv, "BEAR", params=_TRADING_PARAMS, fee_bps=5.5, maker_bps=5.5, funding_bps=0.0
+        )
         sl_only_a = [t for t in r_a.trades if t.exit_reason == "sl"]
         sl_only_b = [t for t in r_b.trades if t.exit_reason == "sl"]
         if not sl_only_a:

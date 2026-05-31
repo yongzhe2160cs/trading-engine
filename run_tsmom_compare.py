@@ -10,6 +10,7 @@ A buy-and-hold benchmark is printed per slice as the bar TSMOM must clear.
 
 Run: python run_tsmom_compare.py --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -23,7 +24,7 @@ from strategy.tsmom import TsmomParams, backtest_tsmom
 
 # Fixed configs — lookback/vol_window in bars (1h). 24h, 7d, 14d, 30d.
 CONFIGS = {
-    "lb=24  vw=72":  TsmomParams(lookback=24,  vol_window=72),
+    "lb=24  vw=72": TsmomParams(lookback=24, vol_window=72),
     "lb=168 vw=168": TsmomParams(lookback=168, vol_window=168),
     "lb=336 vw=336": TsmomParams(lookback=336, vol_window=336),
     "lb=720 vw=336": TsmomParams(lookback=720, vol_window=336),
@@ -37,9 +38,11 @@ def _bh(df) -> dict:
 
 
 def _fmt(m: dict) -> str:
-    return (f"ret={m['total_return']*100:>7.1f}% sharpe={m['sharpe']:>5.2f} "
-            f"maxDD={m['max_drawdown']*100:>6.1f}% calmar={m['calmar']:>5.2f} "
-            f"expo={m['exposure']*100:>4.0f}% turn={m['avg_turnover']:.3f}")
+    return (
+        f"ret={m['total_return']*100:>7.1f}% sharpe={m['sharpe']:>5.2f} "
+        f"maxDD={m['max_drawdown']*100:>6.1f}% calmar={m['calmar']:>5.2f} "
+        f"expo={m['exposure']*100:>4.0f}% turn={m['avg_turnover']:.3f}"
+    )
 
 
 def main():
@@ -61,15 +64,29 @@ def main():
     for sym, df in data.items():
         split = int(len(df) * args.is_pct)
         df_is, df_oos = df.iloc[:split], df.iloc[split:]
-        print(f"\n{'='*104}\n{sym}  | IS {df_is.index[0].date()}→{df_is.index[-1].date()} "
-              f"({len(df_is)})  | OOS {df_oos.index[0].date()}→{df_oos.index[-1].date()} ({len(df_oos)})\n{'='*104}")
-        print(f"  {'buy & hold':<16}  IS ret={_bh(df_is)['total_return']*100:>7.1f}%   "
-              f"OOS ret={_bh(df_oos)['total_return']*100:>7.1f}%")
+        print(
+            f"\n{'='*104}\n{sym}  | IS {df_is.index[0].date()}→{df_is.index[-1].date()} "
+            f"({len(df_is)})  | OOS {df_oos.index[0].date()}→{df_oos.index[-1].date()} ({len(df_oos)})\n{'='*104}"
+        )
+        print(
+            f"  {'buy & hold':<16}  IS ret={_bh(df_is)['total_return']*100:>7.1f}%   "
+            f"OOS ret={_bh(df_oos)['total_return']*100:>7.1f}%"
+        )
         for name, p in CONFIGS.items():
-            m_is = backtest_tsmom(df_is, p, fee_bps=args.fee_bps,
-                                  slippage_bps=args.slippage_bps, initial_equity=args.equity)
-            m_oos = backtest_tsmom(df_oos, p, fee_bps=args.fee_bps,
-                                   slippage_bps=args.slippage_bps, initial_equity=args.equity)
+            m_is = backtest_tsmom(
+                df_is,
+                p,
+                fee_bps=args.fee_bps,
+                slippage_bps=args.slippage_bps,
+                initial_equity=args.equity,
+            )
+            m_oos = backtest_tsmom(
+                df_oos,
+                p,
+                fee_bps=args.fee_bps,
+                slippage_bps=args.slippage_bps,
+                initial_equity=args.equity,
+            )
             print(f"  {name:<16}")
             print(f"      IS : {_fmt(m_is)}")
             print(f"      OOS: {_fmt(m_oos)}")

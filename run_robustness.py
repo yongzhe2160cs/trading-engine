@@ -14,11 +14,11 @@ Outputs:
 Usage:
     python run_robustness.py [--days 365] [--seeds 42 7 13 99 55]
 """
+
 import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -40,11 +40,12 @@ def plot_sensitivity_html(
 
     params_to_plot = list(SENSITIVITY_GRID.keys())
     n = len(params_to_plot)
-    cols  = 3
-    rows  = (n + cols - 1) // cols
+    cols = 3
+    rows = (n + cols - 1) // cols
 
     fig = make_subplots(
-        rows=rows, cols=cols,
+        rows=rows,
+        cols=cols,
         subplot_titles=params_to_plot,
         vertical_spacing=0.12,
     )
@@ -53,40 +54,48 @@ def plot_sensitivity_html(
         r = idx // cols + 1
         c = idx % cols + 1
         values = SENSITIVITY_GRID[param_name]
-        sweep  = run_sensitivity(dfs, param_name, values)
+        sweep = run_sensitivity(dfs, param_name, values)
         if sweep.empty:
             continue
 
         # Sharpe line
-        fig.add_trace(go.Scatter(
-            x=sweep.index.tolist(),
-            y=sweep["sharpe"].tolist(),
-            mode="lines+markers",
-            name=param_name,
-            line=dict(width=2),
-            marker=dict(size=7),
-            showlegend=False,
-        ), row=r, col=c)
+        fig.add_trace(
+            go.Scatter(
+                x=sweep.index.tolist(),
+                y=sweep["sharpe"].tolist(),
+                mode="lines+markers",
+                name=param_name,
+                line=dict(width=2),
+                marker=dict(size=7),
+                showlegend=False,
+            ),
+            row=r,
+            col=c,
+        )
 
         # Mark default value
         default_val = getattr(StrategyParams(), param_name, None)
         if default_val is not None and default_val in sweep.index:
             default_sharpe = sweep.loc[default_val, "sharpe"]
-            fig.add_trace(go.Scatter(
-                x=[default_val],
-                y=[default_sharpe],
-                mode="markers",
-                marker=dict(size=12, color="gold", symbol="star"),
-                name="default",
-                showlegend=(idx == 0),
-            ), row=r, col=c)
+            fig.add_trace(
+                go.Scatter(
+                    x=[default_val],
+                    y=[default_sharpe],
+                    mode="markers",
+                    marker=dict(size=12, color="gold", symbol="star"),
+                    name="default",
+                    showlegend=(idx == 0),
+                ),
+                row=r,
+                col=c,
+            )
 
         fig.update_xaxes(title_text=param_name, row=r, col=c)
         fig.update_yaxes(title_text="Sharpe" if c == 1 else "", row=r, col=c)
 
     fig.update_layout(
         title="Parameter Sensitivity — Sharpe vs Each Parameter<br>"
-              "<sup>Gold star = default value | Averaged over 5 synthetic seeds</sup>",
+        "<sup>Gold star = default value | Averaged over 5 synthetic seeds</sup>",
         template="plotly_dark",
         height=300 * rows,
         margin=dict(t=100),
@@ -99,7 +108,7 @@ def plot_sensitivity_html(
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--days",  type=int, default=365)
+    ap.add_argument("--days", type=int, default=365)
     ap.add_argument("--seeds", type=int, nargs="+", default=[42, 7, 13, 99, 55])
     args = ap.parse_args()
 
@@ -114,36 +123,36 @@ def main():
     print("=" * 75)
 
     # Show Sharpe sensitivity table
-    sharpe_tbl = (
-        summary[summary["metric"] == "sharpe"]
-        .sort_values("range", ascending=False)
-        [["param", "min", "mean", "max", "std", "range"]]
-    )
-    print(f"\n  Sharpe sensitivity (sorted by range — larger = more sensitive):")
+    sharpe_tbl = summary[summary["metric"] == "sharpe"].sort_values("range", ascending=False)[
+        ["param", "min", "mean", "max", "std", "range"]
+    ]
+    print("\n  Sharpe sensitivity (sorted by range — larger = more sensitive):")
     print(sharpe_tbl.to_string(index=False, float_format="{:.2f}".format))
 
     # Show return sensitivity
-    ret_tbl = (
-        summary[summary["metric"] == "total_return"]
-        .sort_values("range", ascending=False)
-        [["param", "min", "mean", "max", "std"]]
-    )
-    print(f"\n  Return % sensitivity:")
+    ret_tbl = summary[summary["metric"] == "total_return"].sort_values("range", ascending=False)[
+        ["param", "min", "mean", "max", "std"]
+    ]
+    print("\n  Return % sensitivity:")
     print(ret_tbl.to_string(index=False, float_format="{:.2f}".format))
 
     # Robustness score: lower range + lower std = more robust
     sharpe_summary = summary[summary["metric"] == "sharpe"].copy()
     sharpe_summary["robust_score"] = 1 / (sharpe_summary["std"].abs() + 0.01)
     sharpe_summary = sharpe_summary.sort_values("robust_score", ascending=False)
-    print(f"\n  Most stable params (by Sharpe std across sweep range):")
+    print("\n  Most stable params (by Sharpe std across sweep range):")
     for _, row in sharpe_summary.head(5).iterrows():
-        print(f"    {row['param']:<18}  Sharpe std={row['std']:.3f}  "
-              f"range=[{row['min']:.2f}, {row['max']:.2f}]")
+        print(
+            f"    {row['param']:<18}  Sharpe std={row['std']:.3f}  "
+            f"range=[{row['min']:.2f}, {row['max']:.2f}]"
+        )
 
-    print(f"\n  Least stable params:")
+    print("\n  Least stable params:")
     for _, row in sharpe_summary.tail(3).iterrows():
-        print(f"    {row['param']:<18}  Sharpe std={row['std']:.3f}  "
-              f"range=[{row['min']:.2f}, {row['max']:.2f}]")
+        print(
+            f"    {row['param']:<18}  Sharpe std={row['std']:.3f}  "
+            f"range=[{row['min']:.2f}, {row['max']:.2f}]"
+        )
 
     # Save summary
     summary.to_csv(RESULTS_DIR / "robustness_summary.csv", index=False)

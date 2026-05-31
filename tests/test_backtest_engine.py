@@ -1,17 +1,17 @@
 """
 Tests for backtest/engine.py — trade mechanics, equity curve, partial TP.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
 from tests.conftest import _make_ohlcv
 
-from backtest.engine import run_backtest, Trade, BacktestResult
+from backtest.engine import run_backtest, BacktestResult
 from config.settings import StrategyParams, RiskParams
 
 
-def _make_single_trade_df(side="long", entry=100.0, atr_val=2.0, n_bars=300,
-                           exit_at="tp"):
+def _make_single_trade_df(side="long", entry=100.0, atr_val=2.0, n_bars=300, exit_at="tp"):
     """
     Construct a minimal OHLCV DataFrame that forces exactly one trade.
 
@@ -43,17 +43,17 @@ class TestRunBacktest:
     def test_short_data_below_warmup_no_crash(self):
         """Data shorter than indicator warmup must return an empty result, not crash."""
         from tests.conftest import _make_ohlcv
-        r = run_backtest(_make_ohlcv(30, seed=1), "X",
-                         params=StrategyParams(adx_filter=False))
+
+        r = run_backtest(_make_ohlcv(30, seed=1), "X", params=StrategyParams(adx_filter=False))
         assert r.trades == []
         assert "error" in r.metrics()
         assert r.total_bars == 0
 
     def test_single_row_after_warmup_no_crash(self):
         from tests.conftest import _make_ohlcv
+
         # 201 bars → ~1 row survives the 200-bar warmup
-        r = run_backtest(_make_ohlcv(201, seed=1),
-                         "X", params=StrategyParams(adx_filter=False))
+        r = run_backtest(_make_ohlcv(201, seed=1), "X", params=StrategyParams(adx_filter=False))
         assert isinstance(r.trades, list)  # no crash
 
     def test_no_trades_on_flat_market(self, flat_ohlcv):
@@ -80,11 +80,12 @@ class TestRunBacktest:
         """final_equity - initial == sum(gross PnL) - sum(fees)."""
         initial = 10_000.0
         result = run_backtest(bull_ohlcv, "BULL", initial_equity=initial)
-        total_pnl     = sum(t.pnl for t in result.trades)
-        total_fee     = sum(t.fee for t in result.trades)
+        total_pnl = sum(t.pnl for t in result.trades)
+        total_fee = sum(t.fee for t in result.trades)
         total_funding = sum(t.funding for t in result.trades)
         assert result.equity_curve.iloc[-1] == pytest.approx(
-            initial + total_pnl - total_fee - total_funding, rel=1e-6)
+            initial + total_pnl - total_fee - total_funding, rel=1e-6
+        )
 
     def test_exit_reasons_are_valid(self, bull_ohlcv):
         valid_reasons = {"sl", "tp", "tp1", "tp2", "signal_exit", "eod", "time_exit"}
@@ -97,9 +98,9 @@ class TestRunBacktest:
         result = run_backtest(bull_ohlcv, "BULL")
         for t in result.trades:
             if t.side == "long":
-                assert t.initial_sl < t.entry_price, (
-                    f"Long initial_sl {t.initial_sl} >= entry {t.entry_price}"
-                )
+                assert (
+                    t.initial_sl < t.entry_price
+                ), f"Long initial_sl {t.initial_sl} >= entry {t.entry_price}"
 
     def test_sl_never_hit_below_entry_for_short(self, bear_ohlcv):
         result = run_backtest(bear_ohlcv, "BEAR")
@@ -117,17 +118,15 @@ class TestRunBacktest:
 
     def test_partial_tp_tp1_size_is_half_original(self, bull_ohlcv):
         """TP1 trade size should be roughly half the original position size."""
-        p = StrategyParams(
-            partial_tp_enable=True, partial_tp1_pct=0.5, adx_filter=False
-        )
+        p = StrategyParams(partial_tp_enable=True, partial_tp1_pct=0.5, adx_filter=False)
         result = run_backtest(bull_ohlcv, "BULL", params=p)
         tp1_trades = [t for t in result.trades if t.exit_reason == "tp1"]
         other_trades = [t for t in result.trades if t.exit_reason not in ("tp1",)]
         if not tp1_trades or not other_trades:
             pytest.skip("Not enough trades to compare sizes")
         # TP1 size should be about half the average non-tp1 trade size
-        avg_tp1  = np.mean([t.size for t in tp1_trades])
-        avg_other= np.mean([t.size for t in other_trades])
+        avg_tp1 = np.mean([t.size for t in tp1_trades])
+        avg_other = np.mean([t.size for t in other_trades])
         assert avg_tp1 == pytest.approx(avg_other, rel=0.5)  # within 50%
 
     def test_partial_tp_disabled_no_tp1_exits(self, bull_ohlcv):
@@ -137,8 +136,8 @@ class TestRunBacktest:
 
     def test_drawdown_circuit_breaker_limits_losses(self, bear_ohlcv):
         """Max drawdown circuit breaker should kick in and stop new trades."""
-        rp = RiskParams(max_total_dd=0.05)   # tight 5% circuit breaker
-        p  = StrategyParams(adx_filter=False)
+        rp = RiskParams(max_total_dd=0.05)  # tight 5% circuit breaker
+        p = StrategyParams(adx_filter=False)
         result = run_backtest(bear_ohlcv, "BEAR", params=p, risk_params=rp)
         # Check equity never drops more than ~10% below peak (some overshoot is ok)
         eq = result.equity_curve
@@ -149,22 +148,35 @@ class TestRunBacktest:
 
     def test_stop_wins_when_same_bar_also_touches_partial_tp(self, monkeypatch):
         import backtest.engine as engine
+
         idx = pd.date_range("2026-01-01", periods=3, freq="1h", tz="UTC")
-        df = pd.DataFrame({
-            "open": [100, 100, 100], "high": [100, 101, 110],
-            "low": [100, 99, 90], "close": [100, 100, 100],
-            "volume": [1, 1, 1], "atr": [2, 2, 2],
-        }, index=idx)
-        sig = pd.DataFrame({
-            "signal": [1, 0, 0], "sl_price": [96, np.nan, np.nan],
-            "tp_price": [103, np.nan, np.nan],
-        }, index=idx)
+        df = pd.DataFrame(
+            {
+                "open": [100, 100, 100],
+                "high": [100, 101, 110],
+                "low": [100, 99, 90],
+                "close": [100, 100, 100],
+                "volume": [1, 1, 1],
+                "atr": [2, 2, 2],
+            },
+            index=idx,
+        )
+        sig = pd.DataFrame(
+            {
+                "signal": [1, 0, 0],
+                "sl_price": [96, np.nan, np.nan],
+                "tp_price": [103, np.nan, np.nan],
+            },
+            index=idx,
+        )
         monkeypatch.setattr(engine, "add_indicators", lambda raw, p: raw)
         monkeypatch.setattr(engine, "generate_signals", lambda raw, p: sig)
-        p = StrategyParams(adx_filter=False, trail_enable=False,
-                           partial_tp_enable=True, cooldown_bars=0)
-        r = engine.run_backtest(df, "X", params=p, fee_bps=0, maker_bps=0,
-                                slippage_bps=0, funding_bps=0)
+        p = StrategyParams(
+            adx_filter=False, trail_enable=False, partial_tp_enable=True, cooldown_bars=0
+        )
+        r = engine.run_backtest(
+            df, "X", params=p, fee_bps=0, maker_bps=0, slippage_bps=0, funding_bps=0
+        )
         assert [t.exit_reason for t in r.trades] == ["sl"]
 
 
@@ -174,14 +186,20 @@ class TestNoLookAhead:
 
     def test_truncation_preserves_closed_trades(self):
         from data.synthetic import make_gbm_series
+
         p = StrategyParams(adx_filter=False)
         full = make_gbm_series(days=365, seed=44)
-        r_full  = run_backtest(full, "X", params=p)
+        r_full = run_backtest(full, "X", params=p)
         r_trunc = run_backtest(full.iloc[: len(full) // 2], "X", params=p)
 
         def sig(t):
-            return (t.entry_time, t.exit_time, t.exit_reason,
-                    round(t.exit_price, 6), round(t.size, 8))
+            return (
+                t.entry_time,
+                t.exit_time,
+                t.exit_reason,
+                round(t.exit_price, 6),
+                round(t.size, 8),
+            )
 
         full_sigs = {sig(t) for t in r_full.trades}
         # Every trade that closed naturally in the truncated run (not the eod
@@ -219,19 +237,20 @@ class TestMarkToMarket:
         mtm_dd = ((eq - eq.cummax()) / eq.cummax()).min()
 
         # MTM drawdown is at least as deep (more negative) — small tolerance
-        assert mtm_dd <= realized_dd + 1e-6, (
-            f"MTM dd {mtm_dd:.4f} shallower than realized {realized_dd:.4f}"
-        )
+        assert (
+            mtm_dd <= realized_dd + 1e-6
+        ), f"MTM dd {mtm_dd:.4f} shallower than realized {realized_dd:.4f}"
 
     def test_final_equity_unchanged_by_mtm(self, bull_ohlcv):
         """Marking to market does not change the final (realized) equity."""
         p = StrategyParams(adx_filter=False)
         result = run_backtest(bull_ohlcv, "BULL", params=p, initial_equity=10_000)
-        gross   = sum(t.pnl for t in result.trades)
-        fees    = sum(t.fee for t in result.trades)
+        gross = sum(t.pnl for t in result.trades)
+        fees = sum(t.fee for t in result.trades)
         funding = sum(t.funding for t in result.trades)
         assert result.equity_curve.iloc[-1] == pytest.approx(
-            10_000 + gross - fees - funding, rel=1e-6)
+            10_000 + gross - fees - funding, rel=1e-6
+        )
 
 
 class TestBacktestMetrics:
@@ -316,8 +335,9 @@ class TestMaxHoldStop:
 
     def test_creates_time_exits_when_short(self, bull_ohlcv):
         """A tight max-hold should force some time_exit closes."""
-        p = StrategyParams(adx_filter=False, max_hold_bars=3,
-                           trail_enable=False, partial_tp_enable=False)
+        p = StrategyParams(
+            adx_filter=False, max_hold_bars=3, trail_enable=False, partial_tp_enable=False
+        )
         r = run_backtest(bull_ohlcv, "BULL", params=p)
         assert any(t.exit_reason == "time_exit" for t in r.trades)
 
@@ -326,8 +346,7 @@ class TestMaxHoldStop:
         bar on which the limit is reached). Measured in bars between entry
         and exit timestamps on 1h data."""
         max_hold = 5
-        p = StrategyParams(adx_filter=False, max_hold_bars=max_hold,
-                           partial_tp_enable=False)
+        p = StrategyParams(adx_filter=False, max_hold_bars=max_hold, partial_tp_enable=False)
         r = run_backtest(bull_ohlcv, "BULL", params=p)
         for t in r.trades:
             if t.exit_reason == "eod":
@@ -343,12 +362,11 @@ class TestTrailingStop:
         Test by recording all SL values across a backtest — can't easily do
         this from outside the engine, so we verify via equity outcomes.
         """
-        p = StrategyParams(trail_enable=True, trail_be_r=1.0, trail_atr_mult=1.0,
-                           adx_filter=False)
+        p = StrategyParams(trail_enable=True, trail_be_r=1.0, trail_atr_mult=1.0, adx_filter=False)
         result = run_backtest(bull_ohlcv, "BULL", params=p)
         # With trailing stop, "sl" exits should average better than without
         p_no_trail = StrategyParams(trail_enable=False, adx_filter=False)
-        result_nt  = run_backtest(bull_ohlcv, "BULL", params=p_no_trail)
+        result_nt = run_backtest(bull_ohlcv, "BULL", params=p_no_trail)
 
         def avg_sl_pnl(r):
             sl_trades = [t for t in r.trades if t.exit_reason == "sl"]

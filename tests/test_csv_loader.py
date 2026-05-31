@@ -1,6 +1,7 @@
 """
 Tests for data/csv_loader.py — robust OHLCV ingestion without ccxt.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -17,8 +18,9 @@ class TestLoadOhlcvCsv:
     def test_loads_ms_epoch_standard(self, tmp_path):
         f = tmp_path / "BTC_1h.csv"
         base = 1_700_000_000_000  # ms
-        rows = [[base + i * 3_600_000, 100 + i, 101 + i, 99 + i, 100.5 + i, 1000 + i]
-                for i in range(5)]
+        rows = [
+            [base + i * 3_600_000, 100 + i, 101 + i, 99 + i, 100.5 + i, 1000 + i] for i in range(5)
+        ]
         _write_csv(f, rows, ["timestamp", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
         assert list(df.columns) == ["open", "high", "low", "close", "volume"]
@@ -30,8 +32,10 @@ class TestLoadOhlcvCsv:
 
     def test_iso_string_timestamps(self, tmp_path):
         f = tmp_path / "x.csv"
-        rows = [["2024-01-01T00:00:00Z", 10, 11, 9, 10, 5],
-                ["2024-01-01T01:00:00Z", 10, 11, 9, 10, 5]]
+        rows = [
+            ["2024-01-01T00:00:00Z", 10, 11, 9, 10, 5],
+            ["2024-01-01T01:00:00Z", 10, 11, 9, 10, 5],
+        ]
         _write_csv(f, rows, ["date", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
         assert len(df) == 2
@@ -47,8 +51,7 @@ class TestLoadOhlcvCsv:
 
     def test_seconds_epoch(self, tmp_path):
         f = tmp_path / "x.csv"
-        rows = [[1_700_000_000, 10, 11, 9, 10, 5],
-                [1_700_003_600, 10, 11, 9, 10, 5]]
+        rows = [[1_700_000_000, 10, 11, 9, 10, 5], [1_700_003_600, 10, 11, 9, 10, 5]]
         _write_csv(f, rows, ["timestamp", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
         assert df.index[0].year == 2023
@@ -56,9 +59,9 @@ class TestLoadOhlcvCsv:
     def test_sorts_and_dedupes(self, tmp_path):
         f = tmp_path / "x.csv"
         rows = [
-            [1_700_003_600_000, 20, 21, 19, 20, 5],   # later, out of order
+            [1_700_003_600_000, 20, 21, 19, 20, 5],  # later, out of order
             [1_700_000_000_000, 10, 11, 9, 10, 5],
-            [1_700_000_000_000, 10, 11, 9, 12, 9],    # dup ts → last wins
+            [1_700_000_000_000, 10, 11, 9, 12, 9],  # dup ts → last wins
         ]
         _write_csv(f, rows, ["timestamp", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
@@ -86,8 +89,10 @@ class TestLoadOhlcvCsv:
 
     def test_drops_nan_rows(self, tmp_path):
         f = tmp_path / "x.csv"
-        rows = [[1_700_000_000_000, 10, 11, 9, 10, 5],
-                [1_700_003_600_000, "", 11, 9, 10, 5]]   # bad open
+        rows = [
+            [1_700_000_000_000, 10, 11, 9, 10, 5],
+            [1_700_003_600_000, "", 11, 9, 10, 5],
+        ]  # bad open
         _write_csv(f, rows, ["timestamp", "open", "high", "low", "close", "volume"])
         df = load_ohlcv_csv(f)
         assert len(df) == 1

@@ -37,6 +37,7 @@ The label columns produced alongside:
   * y_ret  : the next-bar simple return    (regression target / magnitude)
   * fwd_ret: alias of y_ret kept explicitly for the backtest's PnL accounting
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -47,13 +48,13 @@ import pandas as pd
 from data.csv_loader import load_multiple_csv
 
 # Horizons (in 1h bars) for the multi-lookback TSMOM features.
-TSMOM_LOOKBACKS = (24, 120, 504, 1512)        # 1d, 5d, 21d, 63d
-RVOL_WINDOWS = (24, 72, 168, 336)             # 1d, 3d, 7d, 14d
+TSMOM_LOOKBACKS = (24, 120, 504, 1512)  # 1d, 5d, 21d, 63d
+RVOL_WINDOWS = (24, 72, 168, 336)  # 1d, 3d, 7d, 14d
 VOLUME_MA = 20
 BARS_PER_YEAR = 24 * 365
 
 # Which cache base name each engine symbol maps to for the alt-data series.
-_DVOL_FOR = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}   # SOL has no DVOL
+_DVOL_FOR = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}  # SOL has no DVOL
 _FUNDING_FOR = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH", "SOL_USDT_USDT": "SOL"}
 
 FEATURE_COLUMNS = (
@@ -70,7 +71,7 @@ def _causal_expanding_z(s: pd.Series, min_periods: int = 24 * 30) -> pd.Series:
     so it is known at bar t — the same construction strategy.iv_overlay uses."""
     mean = s.expanding(min_periods=min_periods).mean()
     std = s.expanding(min_periods=min_periods).std(ddof=0)
-    return ((s - mean) / std.replace(0.0, np.nan))
+    return (s - mean) / std.replace(0.0, np.nan)
 
 
 def build_features(
@@ -93,7 +94,7 @@ def build_features(
 
     # ── TSMOM multi-lookback (trailing log return + its sign) ──────────────
     for lb in TSMOM_LOOKBACKS:
-        trail = log_close - log_close.shift(lb)        # uses close_t and close_{t-lb}
+        trail = log_close - log_close.shift(lb)  # uses close_t and close_{t-lb}
         out[f"tsmom_{lb}"] = trail
         out[f"tsmom_sign_{lb}"] = np.sign(trail)
 
@@ -111,7 +112,7 @@ def build_features(
         z = _causal_expanding_z(dvol_close.astype(float))
         out["iv_z"] = z.reindex(out.index, method="ffill")
     else:
-        out["iv_z"] = np.nan                            # asset has no DVOL (e.g. SOL)
+        out["iv_z"] = np.nan  # asset has no DVOL (e.g. SOL)
 
     # ── funding rate (as-of) and its causal z-score ───────────────────────
     if funding is not None and len(funding):
@@ -158,6 +159,7 @@ def load_feature_panel(
     fundings: dict[str, pd.Series] = {}
     try:
         from data.download_dvol import load_dvol_csv
+
         for sym, cur in _DVOL_FOR.items():
             try:
                 dvols[sym] = load_dvol_csv(cur, timeframe)["dvol_close"]
@@ -167,6 +169,7 @@ def load_feature_panel(
         pass
     try:
         from data.download_funding_history import load_funding_full
+
         for sym, base in _FUNDING_FOR.items():
             try:
                 fundings[sym] = load_funding_full(base)
@@ -175,10 +178,7 @@ def load_feature_panel(
     except ImportError:
         pass
 
-    return {
-        sym: build_features(df, dvols.get(sym), fundings.get(sym))
-        for sym, df in data.items()
-    }
+    return {sym: build_features(df, dvols.get(sym), fundings.get(sym)) for sym, df in data.items()}
 
 
 def stack_panel(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:

@@ -16,6 +16,7 @@ orders; see LIVE_CHECKLIST before any live use.)
 
 Run: python3 run_tsmom_signal.py --dir data/cache --equity 10000
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -31,8 +32,7 @@ MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 # Validated at lev cap 2.0; deploy at 1.0 — the cap barely binds (avg exposure
 # ~0.32x) so 1.0 keeps the edge (Sharpe 1.14 vs 1.15) with no liquidation risk.
 # See results/TSMOM_SIZING_FINDINGS.md.
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
 
 
 def main():
@@ -50,26 +50,38 @@ def main():
         print("No data loaded.")
         return 1
 
-    params = TsmomParams(lookback=args.lookback, vol_window=DEPLOY.vol_window,
-                         target_vol=DEPLOY.target_vol, max_leverage=DEPLOY.max_leverage,
-                         rebalance=args.rebalance)
+    params = TsmomParams(
+        lookback=args.lookback,
+        vol_window=DEPLOY.vol_window,
+        target_vol=DEPLOY.target_vol,
+        max_leverage=DEPLOY.max_leverage,
+        rebalance=args.rebalance,
+    )
     targets = latest_target_positions(data, params)
     capital_per_leg = args.equity / max(len(targets), 1)
 
-    print(f"\nTSMOM TARGET POSITIONS — lb={params.lookback}, vol-target "
-          f"{params.target_vol:.0%}, lev cap {params.max_leverage}, rebalance "
-          f"{params.rebalance} bars\nequity ${args.equity:,.0f}  "
-          f"(equal-capital ${capital_per_leg:,.0f}/leg)\n" + "=" * 78)
-    print(f"  {'asset':<16} {'as-of (UTC)':<20} {'dir':>5} {'weight':>7} "
-          f"{'target':>8} {'notional$':>12}")
+    print(
+        f"\nTSMOM TARGET POSITIONS — lb={params.lookback}, vol-target "
+        f"{params.target_vol:.0%}, lev cap {params.max_leverage}, rebalance "
+        f"{params.rebalance} bars\nequity ${args.equity:,.0f}  "
+        f"(equal-capital ${capital_per_leg:,.0f}/leg)\n" + "=" * 78
+    )
+    print(
+        f"  {'asset':<16} {'as-of (UTC)':<20} {'dir':>5} {'weight':>7} "
+        f"{'target':>8} {'notional$':>12}"
+    )
     for sym, t in targets.items():
         side = "LONG" if t["position"] > 0 else "SHORT" if t["position"] < 0 else "FLAT"
         notional = capital_per_leg * t["position"]
-        print(f"  {sym:<16} {str(t['asof']):<20} {t['direction']:>+5.2f} "
-              f"{t['weight']:>7.2f} {t['position']:>+8.2f} {notional:>+12,.0f}  {side}")
+        print(
+            f"  {sym:<16} {str(t['asof']):<20} {t['direction']:>+5.2f} "
+            f"{t['weight']:>7.2f} {t['position']:>+8.2f} {notional:>+12,.0f}  {side}"
+        )
     print("=" * 78)
-    print("Target only — does not place orders. Diff against your live position to\n"
-          "get the order; review LIVE_CHECKLIST (edge_gate gate) before any deploy.")
+    print(
+        "Target only — does not place orders. Diff against your live position to\n"
+        "get the order; review LIVE_CHECKLIST (edge_gate gate) before any deploy."
+    )
     return 0
 
 

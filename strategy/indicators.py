@@ -2,6 +2,7 @@
 Vectorised indicator calculations on a OHLCV DataFrame.
 All functions return a new Series aligned to df.index.
 """
+
 import pandas as pd
 import numpy as np
 
@@ -55,9 +56,9 @@ def atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> 
         ATR in price units, aligned to the input index.
     """
     prev_close = close.shift(1)
-    tr = pd.concat(
-        [high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1
-    ).max(axis=1)
+    tr = pd.concat([high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(
+        axis=1
+    )
     return tr.ewm(com=period - 1, min_periods=period).mean()
 
 
@@ -71,25 +72,25 @@ def adx(high: pd.Series, low: pd.Series, close: pd.Series, period: int = 14) -> 
     Average Directional Index (ADX).
     Returns values 0–100; > 25 indicates a trending market.
     """
-    prev_high  = high.shift(1)
-    prev_low   = low.shift(1)
+    prev_high = high.shift(1)
+    prev_low = low.shift(1)
     prev_close = close.shift(1)
 
-    plus_dm  = (high - prev_high).clip(lower=0)
+    plus_dm = (high - prev_high).clip(lower=0)
     minus_dm = (prev_low - low).clip(lower=0)
     # Where both are positive, keep the larger one; zero the other
     both = (plus_dm > 0) & (minus_dm > 0)
-    plus_dm  = plus_dm.where(~both | (plus_dm >= minus_dm), 0)
+    plus_dm = plus_dm.where(~both | (plus_dm >= minus_dm), 0)
     minus_dm = minus_dm.where(~both | (minus_dm > plus_dm), 0)
 
     atr_vals = atr(high, low, close, period)
-    atr_vals  = atr_vals.replace(0, np.nan)
+    atr_vals = atr_vals.replace(0, np.nan)
 
-    di_plus  = 100 * plus_dm.ewm(com=period - 1, min_periods=period).mean() / atr_vals
+    di_plus = 100 * plus_dm.ewm(com=period - 1, min_periods=period).mean() / atr_vals
     di_minus = 100 * minus_dm.ewm(com=period - 1, min_periods=period).mean() / atr_vals
 
     dx_denom = (di_plus + di_minus).replace(0, np.nan)
-    dx       = 100 * (di_plus - di_minus).abs() / dx_denom
+    dx = 100 * (di_plus - di_minus).abs() / dx_denom
     return dx.ewm(com=period - 1, min_periods=period).mean()
 
 
@@ -104,10 +105,10 @@ def adaptive_sl_mult(vol_rank: float, p) -> float:
     """
     if not getattr(p, "atr_sl_adaptive", False) or (vol_rank != vol_rank):  # NaN check
         return p.atr_sl_mult
-    lo_pct  = getattr(p, "atr_sl_lo_pct",  0.33)
-    hi_pct  = getattr(p, "atr_sl_hi_pct",  0.67)
-    lo_mult = getattr(p, "atr_sl_lo_mult",  1.5)
-    hi_mult = getattr(p, "atr_sl_hi_mult",  2.5)
+    lo_pct = getattr(p, "atr_sl_lo_pct", 0.33)
+    hi_pct = getattr(p, "atr_sl_hi_pct", 0.67)
+    lo_mult = getattr(p, "atr_sl_lo_mult", 1.5)
+    hi_mult = getattr(p, "atr_sl_hi_mult", 2.5)
     if vol_rank < lo_pct:
         return lo_mult
     if vol_rank > hi_pct:
@@ -132,8 +133,8 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     """
     df = df.copy()
     c = df["close"]
-    df["ema_fast"]  = ema(c, p.ema_fast)
-    df["ema_slow"]  = ema(c, p.ema_slow)
+    df["ema_fast"] = ema(c, p.ema_fast)
+    df["ema_slow"] = ema(c, p.ema_slow)
 
     # Trend EMA: use real higher-TF if htf_resample is set, otherwise same-TF
     resample = getattr(p, "htf_resample", "")
@@ -142,8 +143,8 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
     else:
         df["ema_trend"] = ema(c, p.ema_trend)
 
-    df["rsi"]       = rsi(c, p.rsi_period)
-    df["atr"]       = atr(df["high"], df["low"], c, p.atr_period)
+    df["rsi"] = rsi(c, p.rsi_period)
+    df["atr"] = atr(df["high"], df["low"], c, p.atr_period)
     df["vol_ratio"] = volume_ratio(df["volume"], p.volume_ma)
     adx_period = getattr(p, "adx_period", 14)
     if getattr(p, "htf_adx", False):
@@ -165,15 +166,15 @@ def add_indicators(df: pd.DataFrame, p) -> pd.DataFrame:
         df["atr_pct_rank"] = (df["atr"] / c).rolling(lb).rank(pct=True)
 
     # Derived crossover signals
-    df["ema_bull"]       = (df["ema_fast"] > df["ema_slow"]).astype(bool)
-    df["trend_bull"]     = (c > df["ema_trend"]).astype(bool)
-    prev_bull            = df["ema_bull"].shift(1).fillna(False).astype(bool)
-    df["ema_cross_up"]   = df["ema_bull"] & (~prev_bull)
+    df["ema_bull"] = (df["ema_fast"] > df["ema_slow"]).astype(bool)
+    df["trend_bull"] = (c > df["ema_trend"]).astype(bool)
+    prev_bull = df["ema_bull"].shift(1).fillna(False).astype(bool)
+    df["ema_cross_up"] = df["ema_bull"] & (~prev_bull)
     df["ema_cross_down"] = (~df["ema_bull"]) & prev_bull
 
     # Trend consensus regime filter
     if getattr(p, "regime_filter", False):
-        lb        = getattr(p, "regime_lookback",  48)
+        lb = getattr(p, "regime_lookback", 48)
         consensus = getattr(p, "regime_consensus", 0.75)
         pct_above = df["trend_bull"].rolling(lb).mean()
         df["regime_bull"] = (pct_above >= consensus).astype(bool)

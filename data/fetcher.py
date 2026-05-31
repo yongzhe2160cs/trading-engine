@@ -5,15 +5,14 @@ Caches to parquet files; only fetches incremental updates.
 ccxt is imported lazily (inside _make_exchange) so this module can be imported
 without ccxt installed — e.g. for offline backtests that use data.csv_loader.
 """
+
 from __future__ import annotations
 import time
 import pandas as pd
 from pathlib import Path
 from datetime import datetime, timezone
 
-from config.settings import (
-    EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, DATA_DIR, LOOKBACK_DAYS
-)
+from config.settings import EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, DATA_DIR, LOOKBACK_DAYS
 from utils.logger import get_logger
 
 log = get_logger("fetcher")
@@ -26,12 +25,15 @@ def _cache_file(exchange_id: str, symbol: str, timeframe: str, market_type: str)
 
 def _make_exchange(testnet: bool = TESTNET):
     import ccxt
-    ex = getattr(ccxt, EXCHANGE_ID)({
-        "apiKey": API_KEY,
-        "secret": API_SECRET,
-        "enableRateLimit": True,
-        "options": {"defaultType": "linear"},  # USDT-margined perpetuals
-    })
+
+    ex = getattr(ccxt, EXCHANGE_ID)(
+        {
+            "apiKey": API_KEY,
+            "secret": API_SECRET,
+            "enableRateLimit": True,
+            "options": {"defaultType": "linear"},  # USDT-margined perpetuals
+        }
+    )
     if testnet:
         ex.set_sandbox_mode(True)
     return ex
@@ -52,9 +54,7 @@ def fetch_ohlcv(
     market_type = "linear" if exchange.id == "bybit" else "spot"
     cache_file = _cache_file(exchange.id, symbol, timeframe, market_type)
 
-    requested_since_ms = int(
-        (datetime.now(timezone.utc).timestamp() - since_days * 86400) * 1000
-    )
+    requested_since_ms = int((datetime.now(timezone.utc).timestamp() - since_days * 86400) * 1000)
     since_ms = requested_since_ms
 
     # Load cached data if available
@@ -64,7 +64,9 @@ def fetch_ohlcv(
         if not existing.empty:
             last_ts = int(existing.index[-1].timestamp() * 1000)
             since_ms = last_ts + 1  # fetch only new candles
-            log.debug(f"Cache hit for {symbol} {timeframe}, fetching from {datetime.fromtimestamp(since_ms/1000)}")
+            log.debug(
+                f"Cache hit for {symbol} {timeframe}, fetching from {datetime.fromtimestamp(since_ms/1000)}"
+            )
 
     # Paginate fetch
     all_candles = []
@@ -73,12 +75,23 @@ def fetch_ohlcv(
             candles = exchange.fetch_ohlcv(symbol, timeframe, since=since_ms, limit=1000)
         except Exception as e:
             err_str = str(e)
-            if exchange.id == 'bybit' and ("403" in err_str or "Forbidden" in err_str or "restricted" in err_str or "CloudFront" in err_str or "Service unavailable" in err_str):
-                log.warning("⚠️ Bybit public endpoints are geographically blocked from your U.S./restricted location.")
-                log.warning("🔄 Automatically falling back to Kraken public endpoints for public data fetching...")
+            if exchange.id == "bybit" and (
+                "403" in err_str
+                or "Forbidden" in err_str
+                or "restricted" in err_str
+                or "CloudFront" in err_str
+                or "Service unavailable" in err_str
+            ):
+                log.warning(
+                    "⚠️ Bybit public endpoints are geographically blocked from your U.S./restricted location."
+                )
+                log.warning(
+                    "🔄 Automatically falling back to Kraken public endpoints for public data fetching..."
+                )
                 import ccxt
-                exchange = ccxt.kraken({'enableRateLimit': True})
-                symbol = symbol.split(":")[0] # BTC/USDT:USDT -> BTC/USDT
+
+                exchange = ccxt.kraken({"enableRateLimit": True})
+                symbol = symbol.split(":")[0]  # BTC/USDT:USDT -> BTC/USDT
                 cache_file = _cache_file(exchange.id, symbol, timeframe, "spot")
                 existing = pd.DataFrame()
                 since_ms = requested_since_ms

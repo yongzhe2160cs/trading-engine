@@ -31,12 +31,13 @@ is introduced (verified by a truncation-invariance test). On a daily-rebalance
 book the overlay is held on the same grid as the position, adding no intra-day
 churn.
 """
+
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from strategy.tsmom import (TsmomParams, tsmom_signals, funding_drag)
+from strategy.tsmom import TsmomParams, tsmom_signals, funding_drag
 
 
 def fng_zscore(fng: pd.Series, min_periods: int = 90) -> pd.Series:
@@ -49,8 +50,7 @@ def fng_zscore(fng: pd.Series, min_periods: int = 90) -> pd.Series:
     return ((s - mean) / std.replace(0.0, np.nan)).fillna(0.0)
 
 
-def _aligned_z(fng: pd.Series, index: pd.DatetimeIndex,
-               min_periods: int = 90) -> pd.Series:
+def _aligned_z(fng: pd.Series, index: pd.DatetimeIndex, min_periods: int = 90) -> pd.Series:
     """F&G z-score reindexed onto an asset's bar grid (forward-filled — a daily
     F&G print is valid until the next one) and computed causally. The z-score is
     formed on the native DAILY series first, then forward-filled to the bar grid,
@@ -61,10 +61,15 @@ def _aligned_z(fng: pd.Series, index: pd.DatetimeIndex,
     return z_daily.reindex(index, method="ffill").fillna(0.0)
 
 
-def tsmom_position_sentiment(df: pd.DataFrame, fng: pd.Series,
-                             params: TsmomParams | None = None, mode: str = "tilt",
-                             strength: float = 0.25, floor: float = 0.5,
-                             ceil: float = 1.5) -> pd.DataFrame:
+def tsmom_position_sentiment(
+    df: pd.DataFrame,
+    fng: pd.Series,
+    params: TsmomParams | None = None,
+    mode: str = "tilt",
+    strength: float = 0.25,
+    floor: float = 0.5,
+    ceil: float = 1.5,
+) -> pd.DataFrame:
     """TSMOM signal frame with the F&G sentiment overlay applied to ``position``.
 
     ``tilt`` adds ``strength * z`` (scaled by the vol-target weight) to the signed
@@ -93,11 +98,18 @@ def tsmom_position_sentiment(df: pd.DataFrame, fng: pd.Series,
     return sig
 
 
-def tsmom_net_returns_sentiment(df: pd.DataFrame, fng: pd.Series,
-                                params: TsmomParams | None = None, mode: str = "tilt",
-                                fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                                funding_bps: float = 0.0, strength: float = 0.25,
-                                floor: float = 0.5, ceil: float = 1.5) -> pd.Series:
+def tsmom_net_returns_sentiment(
+    df: pd.DataFrame,
+    fng: pd.Series,
+    params: TsmomParams | None = None,
+    mode: str = "tilt",
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+    strength: float = 0.25,
+    floor: float = 0.5,
+    ceil: float = 1.5,
+) -> pd.Series:
     """Per-bar net return of a single-asset TSMOM book WITH the F&G overlay.
     Mirrors strategy.tsmom.tsmom_net_returns exactly (same cost model) but with the
     sentiment-adjusted position, so baseline-vs-overlay is apples-to-apples.
@@ -105,6 +117,7 @@ def tsmom_net_returns_sentiment(df: pd.DataFrame, fng: pd.Series,
     p = params or TsmomParams()
     if mode == "none":
         from strategy.tsmom import tsmom_net_returns
+
         return tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
 
     sig = tsmom_position_sentiment(df, fng, p, mode, strength, floor, ceil)

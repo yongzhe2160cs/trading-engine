@@ -1,4 +1,5 @@
 """Tests for live/reconcile.py — trust-the-exchange position reconciliation."""
+
 import pytest
 
 from risk.manager import RiskManager, Position
@@ -8,6 +9,7 @@ from live.reconcile import reconcile, position_from_exchange
 
 class MockBroker:
     """Returns canned positions keyed by symbol."""
+
     def __init__(self, positions=None):
         self.positions = positions or {}
 
@@ -16,13 +18,27 @@ class MockBroker:
 
 
 def _pos(symbol, side="long", entry=100.0, size=1.0, sl=98.0, tp=106.0):
-    return Position(symbol=symbol, side=side, entry=entry, sl=sl, tp=tp, size=size,
-                    sl_dist=abs(entry - sl), best_price=entry)
+    return Position(
+        symbol=symbol,
+        side=side,
+        entry=entry,
+        sl=sl,
+        tp=tp,
+        size=size,
+        sl_dist=abs(entry - sl),
+        best_price=entry,
+    )
 
 
 def _live(side="long", contracts=1.0, entry=100.0, sl=98.0, tp=106.0):
-    return {"side": side, "contracts": contracts, "entryPrice": entry,
-            "stopLossPrice": sl, "takeProfitPrice": tp, "info": {}}
+    return {
+        "side": side,
+        "contracts": contracts,
+        "entryPrice": entry,
+        "stopLossPrice": sl,
+        "takeProfitPrice": tp,
+        "info": {},
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -54,8 +70,13 @@ class TestReconcile:
 
     def test_adopts_orphan_with_exchange_fields(self):
         rm = _rm()
-        broker = MockBroker(positions={"BTC/USDT:USDT": _live(
-            side="long", contracts=0.5, entry=95_000.0, sl=93_000.0, tp=99_000.0)})
+        broker = MockBroker(
+            positions={
+                "BTC/USDT:USDT": _live(
+                    side="long", contracts=0.5, entry=95_000.0, sl=93_000.0, tp=99_000.0
+                )
+            }
+        )
         report = reconcile(rm, broker, ["BTC/USDT:USDT"], notify=None)
         assert report.adopted
         pos = rm.open_positions["BTC/USDT:USDT"]
@@ -68,8 +89,9 @@ class TestReconcile:
     def test_adopts_orphan_without_stop(self):
         rm = _rm()
         live = {"side": "short", "contracts": 2.0, "entryPrice": 50.0, "info": {}}
-        report = reconcile(rm, MockBroker(positions={"SOL/USDT:USDT": live}),
-                           ["SOL/USDT:USDT"], notify=None)
+        report = reconcile(
+            rm, MockBroker(positions={"SOL/USDT:USDT": live}), ["SOL/USDT:USDT"], notify=None
+        )
         pos = rm.open_positions["SOL/USDT:USDT"]
         assert pos.side == "short"
         assert pos.sl == 0.0
@@ -78,8 +100,13 @@ class TestReconcile:
 
     def test_side_mismatch_replaced_from_exchange(self):
         rm = _rm(_pos("ETH/USDT:USDT", side="long", entry=3000.0, size=1.0))
-        broker = MockBroker(positions={"ETH/USDT:USDT": _live(
-            side="short", contracts=1.0, entry=3010.0, sl=3050.0, tp=2900.0)})
+        broker = MockBroker(
+            positions={
+                "ETH/USDT:USDT": _live(
+                    side="short", contracts=1.0, entry=3010.0, sl=3050.0, tp=2900.0
+                )
+            }
+        )
         report = reconcile(rm, broker, ["ETH/USDT:USDT"], notify=None)
         assert report.changed
         assert rm.open_positions["ETH/USDT:USDT"].side == "short"
@@ -87,16 +114,18 @@ class TestReconcile:
 
     def test_size_mismatch_updates_size(self):
         rm = _rm(_pos("ETH/USDT:USDT", side="long", entry=3000.0, size=1.0))
-        broker = MockBroker(positions={"ETH/USDT:USDT": _live(
-            side="long", contracts=2.5, entry=3000.0)})
+        broker = MockBroker(
+            positions={"ETH/USDT:USDT": _live(side="long", contracts=2.5, entry=3000.0)}
+        )
         report = reconcile(rm, broker, ["ETH/USDT:USDT"], notify=None)
         assert report.changed
         assert rm.open_positions["ETH/USDT:USDT"].size == pytest.approx(2.5)
 
     def test_in_sync_no_change(self):
         rm = _rm(_pos("ETH/USDT:USDT", side="long", entry=3000.0, size=1.0))
-        broker = MockBroker(positions={"ETH/USDT:USDT": _live(
-            side="long", contracts=1.0, entry=3000.0)})
+        broker = MockBroker(
+            positions={"ETH/USDT:USDT": _live(side="long", contracts=1.0, entry=3000.0)}
+        )
         report = reconcile(rm, broker, ["ETH/USDT:USDT"], notify=None)
         assert not report.changed
         assert report.actions[0].action == "ok"
@@ -105,15 +134,22 @@ class TestReconcile:
         rm = _rm()
         sent = []
         broker = MockBroker(positions={"BTC/USDT:USDT": _live()})
-        reconcile(rm, broker, ["BTC/USDT:USDT"],
-                  notify=lambda msg, level="info": sent.append((level, msg)))
+        reconcile(
+            rm,
+            broker,
+            ["BTC/USDT:USDT"],
+            notify=lambda msg, level="info": sent.append((level, msg)),
+        )
         assert sent and sent[0][0] == "warning"
 
 
 class TestPositionFromExchange:
     def test_reads_info_fallback_keys(self):
-        live = {"side": "buy", "contracts": "3",
-                "info": {"avgPrice": "1.5", "stopLoss": "1.4", "takeProfit": "1.8"}}
+        live = {
+            "side": "buy",
+            "contracts": "3",
+            "info": {"avgPrice": "1.5", "stopLoss": "1.4", "takeProfit": "1.8"},
+        }
         pos = position_from_exchange("XRP/USDT:USDT", live)
         assert pos.side == "long"
         assert pos.entry == pytest.approx(1.5)

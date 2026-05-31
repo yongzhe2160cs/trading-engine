@@ -26,6 +26,7 @@ Saves CSV: data/cache/feargreed.csv with columns [timestamp, fng, classification
 Usage:  python3 data/download_feargreed.py
 Exits non-zero if nothing downloaded.
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -49,7 +50,7 @@ def _fetch(limit: int = 0) -> list[dict]:
             with urllib.request.urlopen(req, timeout=40) as r:
                 return json.loads(r.read().decode()).get("data", [])
         except (urllib.error.URLError, TimeoutError, urllib.error.HTTPError) as e:
-            wait = 2 ** attempt
+            wait = 2**attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
             time.sleep(wait)
     raise RuntimeError("failed to fetch Fear & Greed index")
@@ -60,11 +61,18 @@ def download(out_dir: Path) -> int:
     if not data:
         return 0
     # API returns newest-first; sort ascending by timestamp.
-    rows = sorted(({"ts": int(d["timestamp"]) * 1000,
-                    "fng": int(d["value"]),
-                    "cls": d.get("value_classification", "")}
-                   for d in data if d.get("value") not in (None, "")),
-                  key=lambda r: r["ts"])
+    rows = sorted(
+        (
+            {
+                "ts": int(d["timestamp"]) * 1000,
+                "fng": int(d["value"]),
+                "cls": d.get("value_classification", ""),
+            }
+            for d in data
+            if d.get("value") not in (None, "")
+        ),
+        key=lambda r: r["ts"],
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "feargreed.csv"
     with out.open("w", newline="") as f:
@@ -73,10 +81,13 @@ def download(out_dir: Path) -> int:
         for r in rows:
             w.writerow([r["ts"], r["fng"], r["cls"]])
     from datetime import datetime, timezone
+
     span0 = datetime.fromtimestamp(rows[0]["ts"] / 1000, timezone.utc)
     span1 = datetime.fromtimestamp(rows[-1]["ts"] / 1000, timezone.utc)
-    print(f"Fear & Greed: wrote {len(rows)} daily rows "
-          f"({span0:%Y-%m-%d} → {span1:%Y-%m-%d}) -> {out.name}")
+    print(
+        f"Fear & Greed: wrote {len(rows)} daily rows "
+        f"({span0:%Y-%m-%d} → {span1:%Y-%m-%d}) -> {out.name}"
+    )
     return len(rows)
 
 
@@ -84,6 +95,7 @@ def load_feargreed():
     """Load the saved Fear & Greed CSV → DataFrame indexed by UTC timestamp.
     ``fng`` is the 0–100 index (0 = extreme fear, 100 = extreme greed)."""
     import pandas as pd
+
     path = CACHE / "feargreed.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)

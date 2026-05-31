@@ -10,6 +10,7 @@ Examples:
   python run_backtest_csv.py --files data/BTCUSDT_1h.csv
   python run_backtest_csv.py --dir data/cache --symbols BTC/USDT:USDT ETH/USDT:USDT
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -33,19 +34,29 @@ def main():
     ap.add_argument("--timeframe", default=TIMEFRAME)
     ap.add_argument("--equity", type=float, default=10_000.0)
     ap.add_argument("--report", action="store_true", help="write HTML report per symbol")
-    ap.add_argument("--export-trades", action="store_true",
-                    help="write per-symbol trade journal CSV to results/")
-    ap.add_argument("--mc", type=int, default=0,
-                    help="Monte-Carlo bootstrap sims per symbol (0 = off)")
+    ap.add_argument(
+        "--export-trades",
+        action="store_true",
+        help="write per-symbol trade journal CSV to results/",
+    )
+    ap.add_argument(
+        "--mc", type=int, default=0, help="Monte-Carlo bootstrap sims per symbol (0 = off)"
+    )
     # Strategy overrides (default = shipped config)
-    ap.add_argument("--no-adx-filter", action="store_true",
-                    help="disable the ADX trend filter (more trades on low-ADX data)")
-    ap.add_argument("--no-partial-tp", action="store_true",
-                    help="disable partial TP — matches the current LIVE trader's behaviour")
-    ap.add_argument("--risk", type=float, default=None,
-                    help="override risk_per_trade (e.g. 0.005 for 0.5%%)")
-    ap.add_argument("--max-hold", type=int, default=None,
-                    help="override max_hold_bars time stop")
+    ap.add_argument(
+        "--no-adx-filter",
+        action="store_true",
+        help="disable the ADX trend filter (more trades on low-ADX data)",
+    )
+    ap.add_argument(
+        "--no-partial-tp",
+        action="store_true",
+        help="disable partial TP — matches the current LIVE trader's behaviour",
+    )
+    ap.add_argument(
+        "--risk", type=float, default=None, help="override risk_per_trade (e.g. 0.005 for 0.5%%)"
+    )
+    ap.add_argument("--max-hold", type=int, default=None, help="override max_hold_bars time stop")
     args = ap.parse_args()
 
     if not args.files and not args.dir:
@@ -53,18 +64,24 @@ def main():
 
     # Apply strategy/risk overrides
     from dataclasses import replace
+
     strat, risk_p = STRATEGY, RISK
     overrides = {}
-    if args.no_adx_filter: overrides["adx_filter"] = False
-    if args.no_partial_tp: overrides["partial_tp_enable"] = False
-    if args.max_hold is not None: overrides["max_hold_bars"] = args.max_hold
+    if args.no_adx_filter:
+        overrides["adx_filter"] = False
+    if args.no_partial_tp:
+        overrides["partial_tp_enable"] = False
+    if args.max_hold is not None:
+        overrides["max_hold_bars"] = args.max_hold
     if overrides:
         strat = replace(STRATEGY, **overrides)
     if args.risk is not None:
         risk_p = replace(RISK, risk_per_trade=args.risk)
     if overrides or args.risk is not None:
-        log.info(f"Config overrides: {overrides}"
-                 + (f" risk_per_trade={args.risk}" if args.risk is not None else ""))
+        log.info(
+            f"Config overrides: {overrides}"
+            + (f" risk_per_trade={args.risk}" if args.risk is not None else "")
+        )
 
     # Validate config before touching data
     print_validation_report(strat, risk_p)
@@ -84,10 +101,13 @@ def main():
     summary = []
     results = {}
     for label, df in data.items():
-        log.info(f"\n{'─'*60}\nBacktesting {label} | {len(df)} candles "
-                 f"({df.index[0]} → {df.index[-1]})")
-        result = run_backtest(df, label, params=strat, risk_params=risk_p,
-                              initial_equity=args.equity)
+        log.info(
+            f"\n{'─'*60}\nBacktesting {label} | {len(df)} candles "
+            f"({df.index[0]} → {df.index[-1]})"
+        )
+        result = run_backtest(
+            df, label, params=strat, risk_params=risk_p, initial_equity=args.equity
+        )
         m = result.metrics()
         if "error" in m:
             log.warning(f"{label}: {m['error']}")
@@ -99,10 +119,12 @@ def main():
 
         if args.mc > 0:
             from analysis.montecarlo import bootstrap, format_report
+
             log.info("\n" + format_report(bootstrap(result, n_sims=args.mc, seed=1)))
 
         if args.export_trades:
             from analysis.export import save_trades_csv
+
             safe = label.replace("/", "_").replace(":", "_")
             tp = save_trades_csv(result, RESULTS_DIR / f"{safe}_trades.csv")
             log.info(f"  trades → {tp}")
@@ -110,21 +132,25 @@ def main():
         if args.report:
             try:
                 from analysis.report import save_report
+
                 path = save_report(result, df_ohlcv=df)
                 log.info(f"  report → {path}")
-            except Exception as e:   # plotly optional
+            except Exception as e:  # plotly optional
                 log.warning(f"  report skipped: {e}")
 
     if summary:
         log.info("\n" + "=" * 60 + "\nSUMMARY (net of fees + funding)\n" + "=" * 60)
         for label, m in summary:
-            log.info(f"{label:24s} | ret={m['total_return']:>8} | "
-                     f"sharpeD={m['sharpe_daily']:>6} | maxDD={m['max_drawdown']:>8} | "
-                     f"trades={m['n_trades']:>4} | expo={m['exposure']:>6}")
+            log.info(
+                f"{label:24s} | ret={m['total_return']:>8} | "
+                f"sharpeD={m['sharpe_daily']:>6} | maxDD={m['max_drawdown']:>8} | "
+                f"trades={m['n_trades']:>4} | expo={m['exposure']:>6}"
+            )
 
     # ── Portfolio aggregation (equal-capital sleeves) ──────────────────
     if len(results) > 1:
         from analysis.portfolio import portfolio_metrics, return_correlation
+
         pm = portfolio_metrics(results)
         log.info("\n" + "=" * 60 + "\nPORTFOLIO (equal-capital sleeves)\n" + "=" * 60)
         for k, v in pm.items():

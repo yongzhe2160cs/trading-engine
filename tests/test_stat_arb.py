@@ -1,6 +1,7 @@
 """
 Tests for BTC-ETH Kalman-filter statistical arbitrage.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -33,6 +34,7 @@ def _cointegrated(n=2000, beta=0.9, alpha=0.5, noise=0.01, seed=0):
 
 # -- Kalman filter -----------------------------------------------------------
 
+
 def test_kalman_recovers_static_hedge_ratio():
     # y = 0.9 x + 0.5 + tiny noise -> filtered beta should converge near 0.9.
     btc, eth, _ = _cointegrated(n=3000, beta=0.9, alpha=0.5, noise=0.005, seed=1)
@@ -53,6 +55,7 @@ def test_kalman_is_causal_length_preserved():
 
 
 # -- signals -----------------------------------------------------------------
+
 
 def test_position_in_minus_one_zero_one():
     btc, eth, _ = _cointegrated(seed=4)
@@ -79,15 +82,18 @@ def test_short_eth_when_z_high():
     btc, eth, _ = _cointegrated(n=3000, noise=0.03, seed=7)
     p = StatArbParams(entry_z=1.5, exit_z=0.3)
     sig = stat_arb_signals(btc, eth, p)
-    post = sig.iloc[p.warmup:]
-    fresh_high = post[(post["zscore"] >= p.entry_z)
-                      & (post["position"].shift(1).fillna(0) == 0)
-                      & (post["position"] != 0)]
+    post = sig.iloc[p.warmup :]
+    fresh_high = post[
+        (post["zscore"] >= p.entry_z)
+        & (post["position"].shift(1).fillna(0) == 0)
+        & (post["position"] != 0)
+    ]
     if len(fresh_high):
         assert (fresh_high["position"] == -1).all()
 
 
 # -- backtest ----------------------------------------------------------------
+
 
 def test_backtest_profits_on_mean_reverting_spread_before_costs():
     btc, eth, _ = _cointegrated(n=4000, noise=0.02, seed=8)
@@ -101,7 +107,9 @@ def test_costs_reduce_returns():
     # spread amplitude is seed-dependent; this seed exercises many round trips).
     btc, eth, _ = _cointegrated(n=4000, noise=0.03, seed=6)
     free_m = backtest_stat_arb(btc, eth, StatArbParams(fee_bps=0.0, slippage_bps=0.0))
-    costed = backtest_stat_arb(btc, eth, StatArbParams(fee_bps=5.5, slippage_bps=2.0))["total_return"]
+    costed = backtest_stat_arb(btc, eth, StatArbParams(fee_bps=5.5, slippage_bps=2.0))[
+        "total_return"
+    ]
     assert free_m["n_trades"] > 0, "test data must produce trades to test cost impact"
     assert costed < free_m["total_return"]
 
@@ -124,6 +132,16 @@ def test_market_neutral_no_edge_on_random_walk_pair():
 def test_metrics_keys_present():
     btc, eth, _ = _cointegrated(n=1500, seed=11)
     m = backtest_stat_arb(btc, eth)
-    for k in ["total_return", "cagr", "sharpe", "sortino", "max_drawdown",
-              "calmar", "exposure", "n_trades", "final_equity", "equity_curve"]:
+    for k in [
+        "total_return",
+        "cagr",
+        "sharpe",
+        "sortino",
+        "max_drawdown",
+        "calmar",
+        "exposure",
+        "n_trades",
+        "final_equity",
+        "equity_curve",
+    ]:
         assert k in m

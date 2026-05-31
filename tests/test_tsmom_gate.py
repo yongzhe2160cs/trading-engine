@@ -6,6 +6,7 @@ COMBINING logic: PASS requires both the return-level book bar and the SOL fold
 bar; a clean trend should pass, pure noise should fail. The underlying
 statistical primitives are tested in test_significance.py / test_edge_gate.py.
 """
+
 import numpy as np
 import pandas as pd
 
@@ -27,9 +28,11 @@ def _params():
 
 
 def test_book_return_level_returns_pass_flag():
-    data = {"BTC_USDT_USDT": _trend_df(4000, 100, 400, 0.01, 1),
-            "ETH_USDT_USDT": _trend_df(4000, 100, 500, 0.01, 2),
-            "SOL_USDT_USDT": _trend_df(4000, 100, 600, 0.01, 3)}
+    data = {
+        "BTC_USDT_USDT": _trend_df(4000, 100, 400, 0.01, 1),
+        "ETH_USDT_USDT": _trend_df(4000, 100, 500, 0.01, 2),
+        "SOL_USDT_USDT": _trend_df(4000, 100, 600, 0.01, 3),
+    }
     rep = book_return_level(data, _params(), 5.5, 5.0, 0.0, n_boot=300)
     assert "passes" in rep and isinstance(rep["passes"], bool)
     assert "nw_p" in rep and "boot_ci_low" in rep
@@ -44,21 +47,28 @@ def test_sol_fold_verdict_shape():
 def test_gate_fails_on_pure_noise():
     # Zero-drift random walks → no momentum edge → gate must not PASS.
     rng = np.random.default_rng(9)
+
     def noise_df(seed):
         c = 100 * np.exp(np.cumsum(np.random.default_rng(seed).normal(0, 0.01, 5000)))
         idx = pd.date_range("2021-01-01", periods=5000, freq="1h", tz="UTC")
         return pd.DataFrame({"close": c}, index=idx)
-    data = {"BTC_USDT_USDT": noise_df(1), "ETH_USDT_USDT": noise_df(2),
-            "SOL_USDT_USDT": noise_df(3)}
+
+    data = {
+        "BTC_USDT_USDT": noise_df(1),
+        "ETH_USDT_USDT": noise_df(2),
+        "SOL_USDT_USDT": noise_df(3),
+    }
     r = deploy_gate(data, _params(), 5.5, 5.0, 0.0, folds=6, n_boot=300)
     assert r["passed"] is False
 
 
 def test_gate_requires_both_bars():
     # The overall verdict is the AND of the two sub-verdicts.
-    data = {"BTC_USDT_USDT": _trend_df(5000, 100, 400, 0.01, 5),
-            "ETH_USDT_USDT": _trend_df(5000, 100, 500, 0.01, 6),
-            "SOL_USDT_USDT": _trend_df(5000, 100, 700, 0.01, 7)}
+    data = {
+        "BTC_USDT_USDT": _trend_df(5000, 100, 400, 0.01, 5),
+        "ETH_USDT_USDT": _trend_df(5000, 100, 500, 0.01, 6),
+        "SOL_USDT_USDT": _trend_df(5000, 100, 700, 0.01, 7),
+    }
     r = deploy_gate(data, _params(), 5.5, 5.0, 0.0, folds=6, n_boot=300)
     book_pass = r["book_return_level"]["passes"]
     fold_pass = r["sol_fold"].get("verdict") == "PASS"
