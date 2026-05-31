@@ -1,0 +1,61 @@
+# Dependabot keeps our dependencies and pinned tooling current with small,
+# reviewable PRs instead of one big manual bump every few months.
+#
+# Three ecosystems are watched:
+#   github-actions — the workflow actions are pinned to exact tags (see e.g.
+#                    trivy-action@0.33.1); this raises a PR when a newer tag
+#                    ships so the pins don't silently rot.
+#   pip            — requirements.txt (production) and requirements-dev.txt
+#                    (tooling) — security + version updates.
+#   docker         — the python:3.12-slim base image in the Dockerfile.
+#
+# All updates are grouped and rate-limited so they never flood the PR queue,
+# and each runs on a weekly cadence (Mondays, before the trivy weekly scan).
+version: 2
+
+updates:
+  # ── GitHub Actions ──────────────────────────────────────────────────────────
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      # One PR for all action bumps — they're low-risk and reviewed together.
+      actions:
+        patterns: ["*"]
+
+  # ── Python (production + dev) ────────────────────────────────────────────────
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+    groups:
+      # Patch/minor bumps grouped to cut noise; majors still open individually
+      # so a potentially-breaking change gets its own review.
+      python-minor-patch:
+        update-types: ["minor", "patch"]
+
+  # ── Docker base image ────────────────────────────────────────────────────────
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "docker"
