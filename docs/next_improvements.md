@@ -6107,3 +6107,116 @@ in the full portfolio backtest using `signal_q` vs. the binary signal.
 - Information coefficient instability / Grinold (1989) and extensions: practitioner reference
 - Quantile-normalized momentum signals / López de Prado (AFML ch. 3): internal reference
 - Rank-based signal construction (practitioner): AHL / Man Group trend following
+
+---
+
+## Study UUUU — Bayesian sequential update of strategy viability probability
+
+### Why (research grounding)
+Study P (alpha-decay monitor) uses a rolling-window Sharpe comparison (frequentist).
+Study FFF (power analysis) provides the minimum live data for a frequentist
+significance test. A complementary approach: **Bayesian sequential inference**
+maintains a posterior probability `P(Sharpe > 0 | data_1, ..., data_t)` that is
+updated each day as live returns arrive. The operator has a single, interpretable
+number: "Given N days of live trading, the probability that the strategy has
+positive expected returns is X%."
+
+The Bayesian framework has two advantages over the frequentist:
+1. No need to pre-specify a sample size (unlike Study FFF).
+2. The posterior incorporates the prior knowledge from the backtest (the pre-live
+   evidence that Sharpe ≈ 1.35 is a strong prior that requires substantial negative
+   live evidence to overcome).
+
+The prior: `Sharpe ~ N(μ_prior, σ_prior)` where `μ_prior = 1.35` (backtest Sharpe)
+and `σ_prior = 0.35` (the width of the bootstrap CI from Study BB). Each new live
+daily return updates the posterior via Bayes' rule.
+
+### Mechanism
+Using the conjugate Gaussian model: prior `Sharpe ~ N(1.35, 0.35²)`, likelihood
+`return_t ~ N(Sharpe × σ_daily, σ_daily²)` where `σ_daily = 0.20/√252`. Each day,
+update the posterior mean and variance via Kalman-filter recursion (the conjugate
+update for a normal-normal model):
+`μ_post[t] = (μ_prior × σ_data² + x̄_t × N × σ_prior²) / (σ_data² + N × σ_prior²)`.
+Compute `P(Sharpe > 0 | data_t)` = `Φ(μ_post[t] / σ_post[t])`.
+
+Plot `P(Sharpe > 0)` over the first 180 days of simulated "live" data (using the
+backtest as a proxy). Set an alert threshold: if `P(Sharpe > 0) < 0.85`, alert
+the operator.
+
+### Files (research only)
+- `analysis/research/research_bayesian_viability.py` — Bayesian posterior update,
+  viability probability curve, alert threshold calibration; writeup
+  `analysis/research_bayesian_viability.md`.
+
+### Falsification / acceptance bar
+- **Consistency check:** with 720 "live" days of backtest returns, the posterior
+  probability should converge to ≈ 1.0 (near-certainty of positive Sharpe). If
+  not, the prior or likelihood specification is wrong.
+- **Alert threshold calibration:** set the alert threshold at the posterior
+  probability level where `P(false alert | true Sharpe = 1.35)` = 5%. Report
+  the threshold and the expected time to alert if the true Sharpe drops to 0.
+- **Production use:** add this Bayesian viability probability as a secondary
+  monitoring metric in the live dashboard (Study P's infrastructure) alongside
+  the frequentist rolling-window Sharpe.
+
+---
+
+## Study VVVV — Early stopping rule for the signal warm-up period
+
+### Why (research grounding)
+Study QQQQ characterised the warm-up period: performance is degraded during
+the first 720 hours (30 days) as the signal's lookback window fills. But QQQQ
+did not prescribe *when* to start using the signal at full size. Using the signal
+at full size before the lookback is complete is risky (low IC early on); waiting
+until bar 720 to use the signal at full size is conservative but may forfeit some
+early edge.
+
+An **early stopping rule** would prescribe full position activation as a
+sequential decision: start at 20% of full size, increase to 50% after 168 hours,
+to 80% after 336 hours, and to 100% after 504 hours (when the signal has 70% of
+the intended lookback filled). The thresholds should be calibrated to the IC curve
+from Study QQQQ: scale up when the IC reaches X% of its steady-state value.
+
+This is the operational companion to Study QQQQ — it turns the descriptive
+warm-up analysis into an actionable position-scaling rule.
+
+### Hypothesis
+A linear scale-up from 0% to 100% over the first 504 hours (70% of the lookback
+window) achieves ≥ 90% of the expected edge during the warm-up period vs. simply
+waiting for the full 720h before activating. This reduces the time the capital
+sits uninvested (opportunity cost) while managing the signal-quality risk during
+warm-up. **Prior:** since IC grows roughly linearly with lookback-filled fraction,
+a linear position scale-up should be near-optimal.
+
+### Mechanism
+Implement a `warm_up_scaling_factor(bars_elapsed)` function:
+- `f(t) = 0` for `t < 24` (1 day: no signal yet)
+- `f(t) = min(1.0, t / lb × α)` for `t ≥ 24` (linear scale-up, with `α = 504/720 ≈ 0.7`)
+- `f(t) = 1.0` for `t ≥ 504`
+
+Multiply each position size by `f(t)` during the warm-up period. Run the backtest
+with the warm-up scaling applied for the first 720 bars and compare:
+(a) P&L during the warm-up period vs. zero-position (the current default, since
+    the signal isn't trusted), and (b) P&L during warm-up vs. full-size immediately.
+
+### Files (research only)
+- `analysis/research/research_warmup_rule.py` — warm-up scaling factor, P&L
+  during warm-up under three policies (zero, linear, full), IC vs. scale comparison;
+  writeup `analysis/research_warmup_rule.md`.
+
+### Falsification / acceptance bar
+- **Depends on Study QQQQ:** the scaling thresholds should be calibrated to
+  QQQQ's IC convergence curve. If Study QQQQ is not yet run, use the theoretical
+  prediction (IC ∝ √(bars_filled / lb)).
+- **Opportunity cost reduction required:** the linear scale-up must generate ≥ 50%
+  of the full-size P&L that would have been earned during the warm-up period
+  (under Study QQQQ's Sharpe estimate). If not, the degraded IC during early
+  warm-up means the signal is too noisy to trade at any size — keep zero-position
+  until bar 720.
+- **Adopt:** if the warm-up scaling generates ≥ 50% of the full-size warm-up P&L
+  and the IC curve from QQQQ confirms the linear model is accurate.
+
+## Sources (this round)
+- Bayesian updating for strategy evaluation / Zellner (1971): classical Bayesian inference reference
+- Conjugate normal-normal model: standard Bayesian statistics textbook
+- Warm-up and position scaling in systematic trading: practitioner reference (systematic fund onboarding)
