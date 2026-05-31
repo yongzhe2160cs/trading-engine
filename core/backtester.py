@@ -2,6 +2,24 @@ import pandas as pd
 import numpy as np
 from datetime import datetime
 
+
+def _finite_float(value, label, minimum, maximum=None, maximum_inclusive=True):
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a finite number")
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a finite number") from exc
+    if not np.isfinite(normalized) or normalized < minimum:
+        raise ValueError(f"{label} must be at least {minimum}")
+    if maximum is not None:
+        invalid_maximum = normalized > maximum if maximum_inclusive else normalized >= maximum
+        if invalid_maximum:
+            operator = "at most" if maximum_inclusive else "less than"
+            raise ValueError(f"{label} must be {operator} {maximum}")
+    return normalized
+
+
 class Backtester:
     """
     An event-driven backtesting engine that simulates trading.
@@ -13,10 +31,14 @@ class Backtester:
                  fee_rate=0.001,       # 0.1% spot fee (e.g. Binance maker/taker)
                  slippage_rate=0.0005,  # 0.05% slippage
                  risk_reward_ratio=2.5):
-        self.initial_capital = initial_capital
-        self.fee_rate = fee_rate
-        self.slippage_rate = slippage_rate
-        self.risk_reward_ratio = risk_reward_ratio
+        self.initial_capital = _finite_float(initial_capital, "initial_capital", 0.0)
+        if self.initial_capital == 0:
+            raise ValueError("initial_capital must be positive")
+        self.fee_rate = _finite_float(fee_rate, "fee_rate", 0.0, 1.0, False)
+        self.slippage_rate = _finite_float(slippage_rate, "slippage_rate", 0.0, 1.0, False)
+        self.risk_reward_ratio = _finite_float(risk_reward_ratio, "risk_reward_ratio", 0.0)
+        if self.risk_reward_ratio == 0:
+            raise ValueError("risk_reward_ratio must be positive")
         
         self.reset()
 

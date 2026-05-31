@@ -142,3 +142,21 @@ def test_real_strategy_smoke_runs():
     assert np.isfinite(m["sharpe_ratio"])
     assert np.isfinite(m["max_drawdown_pc"])
     assert m["total_trades"] >= 0
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "label"),
+    [
+        ({"initial_capital": 0}, "initial_capital"),
+        ({"initial_capital": float("nan")}, "initial_capital"),
+        ({"initial_capital": True}, "initial_capital"),
+        ({"fee_rate": -0.01}, "fee_rate"),
+        ({"fee_rate": 1.0}, "fee_rate"),
+        ({"slippage_rate": float("inf")}, "slippage_rate"),
+        ({"slippage_rate": 1.0}, "slippage_rate"),
+        ({"risk_reward_ratio": 0}, "risk_reward_ratio"),
+    ],
+)
+def test_rejects_invalid_accounting_controls(kwargs, label):
+    with pytest.raises(ValueError, match=label):
+        Backtester(**kwargs)
