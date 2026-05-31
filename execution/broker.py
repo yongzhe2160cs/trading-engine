@@ -58,9 +58,12 @@ class Broker:
         if not isinstance(size, (int, float)) or isinstance(size, bool) \
                 or not math.isfinite(size) or size <= 0:
             return 0.0
-        amount = float(self.ex.amount_to_precision(symbol, size))
-        market = self.ex.market(symbol)
-        min_amount = float(((market.get("limits") or {}).get("amount") or {}).get("min") or 0)
+        try:
+            amount = float(self.ex.amount_to_precision(symbol, size))
+            market = self.ex.market(symbol)
+            min_amount = float(((market.get("limits") or {}).get("amount") or {}).get("min") or 0)
+        except (AttributeError, TypeError, ValueError):
+            return 0.0
         if not math.isfinite(amount) or not math.isfinite(min_amount) or min_amount < 0:
             return 0.0
         return amount if amount > 0 and amount >= min_amount else 0.0

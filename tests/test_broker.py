@@ -108,6 +108,14 @@ def test_normalize_price_rejects_invalid_exchange_output():
         raise AssertionError("invalid exchange precision output must be rejected")
 
 
+def test_normalize_amount_rejects_invalid_exchange_output():
+    class Exchange(FakeExchange):
+        def amount_to_precision(self, symbol, size):
+            return "bad"
+
+    assert _broker(Exchange()).normalize_amount("BTC", 1.0) == 0.0
+
+
 def test_close_position_rejects_invalid_position_side():
     ex = FakeExchange()
     assert _broker(ex).close_position("BTC", "sideways", 1.0) is None
