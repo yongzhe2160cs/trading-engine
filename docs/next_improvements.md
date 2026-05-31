@@ -6325,3 +6325,113 @@ The project has no existing analysis of stablecoin risk.
 - Walk-forward analysis in algorithmic trading: practitioner reference
 - USDT historical peg events (CoinGecko / Messari): practitioner reference
 - Stablecoin systemic risk / Gorton & Zhang (2021): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3966919>
+
+---
+
+## Study YYYY — Daily P&L autocorrelation as a live momentum-health indicator
+
+### Why (research grounding)
+Momentum strategies generate alpha because price trends are positively autocorrelated
+(today's trend predicts tomorrow's). If the **strategy's own P&L** is positively
+autocorrelated, it is in a "momentum regime" for its own returns — good days
+cluster with good days. When P&L autocorrelation turns negative (alternating
+good/bad days), the strategy may be in a choppy market where trend following
+is not working.
+
+This is distinct from:
+- Study P (alpha-decay monitor): uses rolling Sharpe vs. historical Sharpe.
+- Study KK (CUSUM): tests whether the mean return has shifted.
+- Study SSSS (IC instability): measures predictive power variability.
+
+P&L autocorrelation is a direct measure of the *regime* the strategy is in —
+not whether the mean return has shifted, but whether the good-day/bad-day pattern
+is coherent (momentum) or anti-coherent (mean-reverting). When the strategy's own
+P&L mean-reverts, trend following is losing its edge in that specific market.
+
+### Mechanism
+Compute the rolling 30-day lag-1 autocorrelation of the daily portfolio P&L:
+`AC1[t] = corr(PnL[t-29:t], PnL[t-30:t-1])`.
+Plot `AC1[t]` over time. Test: is `AC1` significantly positive on average (Ljung-Box
+at lag 1, Newey-West)?
+
+Also compute `AC1` conditioned on vol regime (high vs. low vol) and cross-reference
+with Study GG (regime-conditional IC). If `AC1 > 0` in low-vol regimes and `AC1 < 0`
+in high-vol regimes, the composite health score (Study BBB) should include `AC1 < 0`
+as an additional warning flag.
+
+### Files (research only)
+- `analysis/research/research_pnl_ac.py` — rolling lag-1 P&L autocorrelation,
+  regime conditioning, Ljung-Box test; writeup `analysis/research_pnl_ac.md`.
+
+### Falsification / acceptance bar
+- **Full-sample AC1 > 0 required:** the full-sample mean of `AC1` must be
+  significantly positive (p < 0.10, Ljung-Box). If `AC1 ≤ 0` on average, the
+  strategy's P&L is not positively autocorrelated — which would challenge the
+  "momentum regime" interpretation of how the strategy generates alpha.
+- **Predictive test:** rolling `AC1[t]` must be significantly predictive of
+  `AC1[t+30]` (persistence of autocorrelation regime). If not, the live
+  monitoring value is limited.
+- **Add to health score if confirmed:** if `AC1 < −0.1` for 5 consecutive days
+  is confirmed as a drawdown precursor (p < 0.10), add it as a flag to the
+  composite health score (Study BBB).
+
+---
+
+## Study ZZZZ — Funding rate 8h prediction for carry-optimal entry timing
+
+### Why (research grounding)
+The funding rate is reset every 8 hours (00:00, 08:00, 16:00 UTC). A long
+position opened 1 hour before a funding payment pays the current rate (positive
+funding for longs = cost). A long position opened 1 hour *after* the funding
+payment avoids the next 8h of carry cost. For positive-funding assets, timing
+the rebalance to occur *after* the funding payment is a pure cost reduction of
+`funding_rate_bps × |position|` per 8h period.
+
+The TSMOM daemon rebalances at a fixed UTC hour (Study I covers optimal rebalance
+hour for signal quality). This study covers a different dimension: **carry-optimal
+entry timing** relative to the funding reset. If the strategy plans to open a
+new long position, it should wait until just after the 8h funding payment to
+avoid paying carry for the current 8h window.
+
+The implementation: at rebalance time, check `time_until_next_funding_reset`.
+If `time_until_next_reset < 1h` and the position is new long (would pay positive
+funding), delay the order until the funding reset occurs.
+
+### Hypothesis
+Timing entries to occur just after the funding payment reduces annual carry cost
+by approximately `mean_funding_rate × position_size × (N_new_longs_per_year /
+N_total_rebalances) × (time_saved / 8h)`. For a mean positive funding of 0.7 bps/8h
+(memory `live_metrics`), one entry delay saves 0.7 bps × fraction_of_8h_avoided.
+The annual saving is modest but deterministic. **Prior:** at 1 rebalance/day and
+~0.7 bps/8h funding, the maximum saving is `0.7 bps × 3 payments/day × 365 ÷ 24 ≈ 32 bps/year` (if always perfectly timed) — realistically 5–10 bps/year.
+
+### Mechanism
+For each long entry in the backtest, compute `time_before_next_funding_reset[t]`
+(hours). If this < 1h, apply a 1h execution delay (charge the IS cost of the delay
+vs. the carry saving: `carry_saving = funding_rate[t] × time_remaining × position_size`).
+Compare net Sharpe with vs. without the delay rule.
+
+Also test a more aggressive version: always delay to the 1h mark post-funding-reset
+(even if 6h remain), saving a full 8h of carry at the cost of 6h execution delay.
+Compute the optimal delay threshold that maximises `carry_saving − delay_IC_decay`.
+
+### Files (research only)
+- `analysis/research/research_funding_timing.py` — delay rule implementation,
+  carry saving vs. IS cost, net Sharpe comparison; writeup
+  `analysis/research_funding_timing.md`.
+
+### Falsification / acceptance bar
+- **Net Sharpe improvement ≥ 0.01:** if the delay rule doesn't improve net Sharpe
+  by ≥ 0.01, the carry saving is smaller than the IC decay cost of the delay —
+  refute.
+- **Interaction with Study I:** check if the optimal rebalance hour (Study I)
+  already happens to fall near a post-funding-reset window by coincidence. If the
+  Study I optimum coincides with the funding reset, this study is subsumed.
+- **Adopt** (execution policy change): if net Sharpe ≥ +0.01, add `funding_timing_delay`
+  as a configurable boolean in `live/tsmom_trader.py` (default off until confirmed
+  in live data).
+
+## Sources (this round)
+- P&L autocorrelation and strategy health: practitioner reference (systematic fund monitoring)
+- Funding rate timing in perpetual futures: <https://insights.deribit.com/market-research/funding-rates-explained/>
+- Carry-optimal execution timing: related to Koijen et al. (2018) carry decomposition
