@@ -7,6 +7,7 @@ Sharpe, and the stationary-bootstrap Sharpe CI (reproducibility, coverage of the
 point estimate, and correct sign behaviour on signal vs noise).
 """
 import math
+import argparse
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from analysis.significance import (
     annualised_sharpe,
     stationary_bootstrap_indices,
     bootstrap_sharpe_ci,
+    bootstrap_count_arg,
     significance_report,
 )
 
@@ -163,6 +165,11 @@ def test_stationary_bootstrap_caps_large_generated_block():
 
     idx = stationary_bootstrap_indices(5, avg_block=10**9, rng=Rng())
     assert idx.tolist() == [0, 1, 2, 3, 4]
+
+
+def test_bootstrap_count_arg_rejects_oversized_workload():
+    with pytest.raises(argparse.ArgumentTypeError, match="n_boot"):
+        bootstrap_count_arg("100001")
 
 
 # ── full report ──────────────────────────────────────────────────────────────

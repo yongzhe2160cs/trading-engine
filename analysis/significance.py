@@ -25,6 +25,7 @@ The normal tail uses math.erfc.
 """
 from __future__ import annotations
 
+import argparse
 import math
 
 import numpy as np
@@ -35,6 +36,17 @@ MAX_BOOTSTRAPS = 100_000
 def _clean(returns) -> np.ndarray:
     a = np.asarray(returns, dtype=float).ravel()
     return a[np.isfinite(a)]
+
+
+def bootstrap_count_arg(value: str) -> int:
+    """Argparse adapter for bounded stationary-bootstrap workloads."""
+    try:
+        parsed = int(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError("n_boot must be an integer") from e
+    if not 1 <= parsed <= MAX_BOOTSTRAPS:
+        raise argparse.ArgumentTypeError(f"n_boot must be between 1 and {MAX_BOOTSTRAPS}")
+    return parsed
 
 
 def nw_auto_lags(n: int) -> int:
