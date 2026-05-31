@@ -30,8 +30,13 @@ from risk.manager import Position, RiskManager
 from live.state import save_state
 from utils.logger import get_logger
 from utils.notifier import notify as _default_notify
+from utils.obs_log import log_event
 
 log = get_logger("reconcile")
+
+# Component tag for the structured startup-reconcile events emitted below
+# (see utils.obs_log + GET /api/logs?component=reconcile).
+_OBS = "reconcile"
 
 # Relative tolerance when comparing local vs exchange position size.
 _SIZE_RTOL = 1e-3
@@ -264,6 +269,28 @@ def reconcile(
             continue
 
         report.actions.append(ReconcileAction(sym, "ok", f"{sym}: in sync"))
+
+    # Structured audit trail of how startup state diverged from the exchange.
+    # One event per resolved divergence (the common in-sync "ok" actions are
+    # no-ops and skipped), plus a summary so /api/logs shows the whole reconcile
+    # at a glance. Adoptions and mismatches are the high-signal ones (a live
+    # position we did not know about, or one that changed underneath us), so
+    # they ride at error level; stale-clears and unreadable reads at warning.
+    diverged = [a for a in report.actions if a.action != "ok"]
+    for a in diverged:
+        level = "error" if a.action in ("adopt_orphan", "update_mismatch") else "warning"
+        log_event(
+            _OBS, "reconcile_action", level=level, symbol=a.symbol, action=a.action, detail=a.detail
+        )
+    log_event(
+        _OBS,
+        "reconcile_summary",
+        level="warning" if diverged else "info",
+        total_actions=len(report.actions),
+        n_diverged=len(diverged),
+        n_adopted=len(report.adopted),
+        changed=report.changed,
+    )
 
     if persist and report.changed:
         save_state(risk)
