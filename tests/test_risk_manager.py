@@ -3,7 +3,7 @@ Tests for risk/manager.py — position sizing, circuit breakers, per-symbol limi
 """
 
 import pytest
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from risk.manager import RiskManager, Position
@@ -187,8 +187,8 @@ class TestUpdateEquity:
         rm = RiskManager(equity=10_000)
         rm.update_equity(9_500)
         # Simulate next calendar day
-        with patch("risk.manager.date") as mock_date:
-            mock_date.today.return_value = date.today() + timedelta(days=1)
+        with patch("risk.manager.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime.now(timezone.utc) + timedelta(days=1)
             rm.update_equity(9_600)
         assert rm._daily_start == 9_600
 
@@ -197,12 +197,34 @@ class TestUpdateEquity:
         rm = RiskManager(params=rp, equity=10_000)
         rm.record_trade_pnl("BTC/USDT:USDT", -300.0)
         # Simulate day rollover
-        with patch("risk.manager.date") as mock_date:
-            mock_date.today.return_value = date.today() + timedelta(days=1)
+        with patch("risk.manager.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime.now(timezone.utc) + timedelta(days=1)
             rm.update_equity(9_700)
         # Per-symbol P&L should have been cleared
         ok, _ = rm.can_trade(symbol="BTC/USDT:USDT")
         assert ok
+
+    def test_daily_boundary_uses_utc_not_local(self):
+        """The daily reset must key off the UTC calendar date, not the host's
+        local date. The alerter's daily summary, Bybit funding settlement, and
+        the daemon's rebalance hour are all UTC; a local-time boundary here
+        would misalign the daily-loss breaker window on any non-UTC host.
+        Regression for issue #153."""
+        rm = RiskManager(equity=10_000)
+        with patch("risk.manager.datetime") as mock_dt:
+            # Late on a UTC day
+            mock_dt.now.return_value = datetime(2026, 1, 1, 23, 0, tzinfo=timezone.utc)
+            rm.update_equity(10_000)
+            rm.update_equity(9_500)
+            assert rm._daily_start == 10_000  # same UTC day → no reset
+
+            # Just past UTC midnight → new UTC day
+            mock_dt.now.return_value = datetime(2026, 1, 2, 1, 0, tzinfo=timezone.utc)
+            rm.update_equity(9_400)
+            assert rm._daily_start == 9_400  # rolled to the new UTC day
+
+        # The boundary must have been computed from UTC, never from local time.
+        mock_dt.now.assert_called_with(timezone.utc)
 
 
 # ── check_rrr ─────────────────────────────────────────────────────────────────
@@ -333,3 +355,55 @@ class TestPortfolioHeatGuard:
         rm.register_position(_pos(size=1.0))
         rm.equity = 0.0
         assert rm.portfolio_heat == 0.0
+
+
+# ── circuit-breaker degenerate-equity guard ──────────────────────────────────
+#
+# The daily-loss and max-drawdown breakers divide by the day-start / peak
+# equity references. A corrupt restored snapshot or a zero-equity account can
+# leave those at 0; an *unguarded* divide would raise ZeroDivisionError inside
+# can_trade() — i.e. the circuit breaker, the thing that is supposed to protect
+# live money, would crash instead of returning a verdict (fail open). These
+# tests pin the fail-safe behaviour: no exception, breaker simply doesn't trip
+# on the un-computable ratio.
+
+
+class TestBreakerDegenerateEquityGuard:
+    def test_can_trade_with_zero_daily_start_does_not_raise(self):
+        rm = RiskManager(equity=10_000)
+        rm._daily_start = 0.0  # e.g. restored from a corrupt snapshot
+        ok, reason = rm.can_trade()  # must not raise ZeroDivisionError
+        assert ok is True and reason == ""
+
+    def test_can_trade_with_zero_peak_equity_does_not_raise(self):
+        rm = RiskManager(equity=10_000)
+        rm._peak_equity = 0.0
+        ok, reason = rm.can_trade()
+        assert ok is True and reason == ""
+
+    def test_can_trade_with_zero_equity_does_not_raise(self):
+        # Both references derive from equity; a fully zeroed account must still
+        # yield a clean (computable) verdict rather than crash.
+        rm = RiskManager(equity=0.0)
+        ok, reason = rm.can_trade()
+        assert isinstance(ok, bool)
+
+    def test_drawdown_property_zero_peak_returns_zero(self):
+        rm = RiskManager(equity=10_000)
+        rm._peak_equity = 0.0
+        assert rm.drawdown == 0.0
+
+    def test_daily_pnl_pct_zero_daily_start_returns_zero(self):
+        rm = RiskManager(equity=10_000)
+        rm._daily_start = 0.0
+        assert rm.daily_pnl_pct == 0.0
+
+    def test_real_daily_loss_still_trips_after_guard(self):
+        # Guard must not weaken a legitimate breaker: a real -5% day on a
+        # positive day-start still halts (max_daily_loss default 3%).
+        rp = RiskParams(max_daily_loss=0.03)
+        rm = RiskManager(params=rp, equity=10_000)
+        rm._daily_start = 10_000.0
+        rm.equity = 9_500.0  # -5%
+        ok, reason = rm.can_trade()
+        assert ok is False and reason == "daily loss limit"

@@ -8,7 +8,8 @@ network or the wall clock. SQLite + the log fallback write to pytest tmp paths.
 import json
 
 
-from live.alerter import Alerter, DD_THRESHOLDS, HISTORY_LIMIT
+import live.alerter as alerter_mod
+from live.alerter import Alerter, DD_THRESHOLDS, HISTORY_LIMIT, get_alerter
 
 
 class RecordingPost:
@@ -274,3 +275,135 @@ def test_throttled_alert_not_persisted(tmp_path):
     hist = a.get_history()
     assert len(hist) == 1
     assert hist[0]["title"] == "first"
+
+
+# ── default transport / clock ────────────────────────────────────────────────
+
+
+def test_default_http_post_uses_urlopen(tmp_path, monkeypatch):
+    # _default_http_post (the real urllib path) returns the HTTP status code.
+    captured = {}
+
+    class _Resp:
+        status = 204
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        captured["url"] = req.full_url
+        captured["data"] = req.data
+        return _Resp()
+
+    monkeypatch.setattr(alerter_mod, "urlopen", fake_urlopen)
+    status = alerter_mod._default_http_post(
+        "https://hook.example/x", b"payload", {"Content-Type": "application/json"}
+    )
+    assert status == 204
+    assert captured["url"] == "https://hook.example/x"
+    assert captured["data"] == b"payload"
+
+
+def test_default_clock_is_callable(tmp_path):
+    # Constructing without an injected clock wires the wall clock (time.time).
+    a = Alerter(db_path=tmp_path / "a.db", log_file=tmp_path / "a.log")
+    assert callable(a._clock)
+    assert isinstance(a._clock(), float)
+
+
+# ── DB / persistence robustness ──────────────────────────────────────────────
+
+
+def _break(a, monkeypatch):
+    def boom(*args, **kw):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(a, "_connect", boom)
+
+
+def test_init_db_failure_is_swallowed(tmp_path, monkeypatch):
+    a = make_alerter(tmp_path)
+    _break(a, monkeypatch)
+    a._init_db()  # must not raise
+
+
+def test_persist_failure_is_swallowed(tmp_path, monkeypatch):
+    a = make_alerter(tmp_path)
+    _break(a, monkeypatch)
+    assert a.send("signal", "x") is True  # send succeeds; persist swallowed
+
+
+def test_history_read_failure_returns_empty(tmp_path, monkeypatch):
+    a = make_alerter(tmp_path)
+    a.send("signal", "x")
+    _break(a, monkeypatch)
+    assert a.get_history() == []
+
+
+def test_history_handles_corrupt_data_json(tmp_path):
+    a = make_alerter(tmp_path)
+    a.send("signal", "x", dedup_key="k")
+    # Corrupt the stored JSON blob directly.
+    with a._connect() as conn:
+        conn.execute("UPDATE alerts SET data = 'not-json'")
+        conn.commit()
+    h = a.get_history()[0]
+    assert h["data"] == {}  # undecodable → empty dict, not a crash
+
+
+# ── transport failure branches ───────────────────────────────────────────────
+
+
+def test_ntfy_send_failure_falls_back(tmp_path):
+    post = RecordingPost(raise_exc=RuntimeError("ntfy down"))
+    a = make_alerter(tmp_path, ntfy_topic="t", http_post=post)
+    assert a.send("signal", "x") is True  # delivery failed → logged, still ok
+    assert (tmp_path / "alerts.log").exists()
+
+
+def test_log_fallback_failure_is_swallowed(tmp_path, monkeypatch):
+    a = make_alerter(tmp_path)  # no transport → always falls back to the log
+    blocker = tmp_path / "blocker"
+    blocker.write_text("file")
+    a.log_file = blocker / "nested" / "alerts.log"  # parent is a file → mkdir fails
+    assert a.send("signal", "x") is True  # log fallback error swallowed
+
+
+# ── semantic helpers ─────────────────────────────────────────────────────────
+
+
+def test_alert_position_opened_payload(tmp_path):
+    a = make_alerter(tmp_path)
+    a.alert_position_opened("BTC/USDT:USDT", "long", 0.5, 100.0, 90.0, 130.0)
+    h = a.get_history()[0]
+    assert h["type"] == "position_open"
+    assert "R:R 3.00" in h["message"]  # (130-100)/(100-90) = 3.0
+
+
+def test_alert_funding_breakeven_payload(tmp_path):
+    a = make_alerter(tmp_path)
+    a.alert_funding_breakeven(1.5, 1.0, 0.5)
+    h = a.get_history()[0]
+    assert h["type"] == "funding_breakeven"
+    assert h["level"] == "warning"
+    assert h["data"]["overshoot"] == 0.5
+
+
+# ── module singleton ─────────────────────────────────────────────────────────
+
+
+def test_get_alerter_builds_once_and_caches(monkeypatch):
+    built = []
+
+    class _Fake:
+        def __init__(self, **kw):
+            built.append(kw)
+
+    monkeypatch.setattr(alerter_mod, "Alerter", _Fake)
+    monkeypatch.setattr(alerter_mod, "_alerter", None)
+    a = get_alerter()
+    b = get_alerter()
+    assert a is b and len(built) == 1

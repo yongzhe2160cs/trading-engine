@@ -1,0 +1,32 @@
+name: ShellCheck
+
+# Lint the deployment shell scripts in CI (pre-commit only protects committers
+# who installed the hook). Fast; only runs when a shell script changes.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "scripts/**.sh"
+      - ".github/workflows/shellcheck.yml"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - "scripts/**.sh"
+      - ".github/workflows/shellcheck.yml"
+
+concurrency:
+  group: shellcheck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shellcheck:
+    name: ShellCheck scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run ShellCheck
+        uses: ludeeus/action-shellcheck@master
+        with:
+          scandir: ./scripts

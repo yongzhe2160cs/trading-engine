@@ -1,5 +1,7 @@
 # Crypto Perpetual-Futures Trading Engine
 
+**Version:** `v0.1.0` · see [CHANGELOG.md](CHANGELOG.md) · deploy with [DEPLOYMENT.md](DEPLOYMENT.md)
+
 A research-grade quantitative trading system for crypto perpetual futures on
 **Bybit** (USDT-margined linear perps). It pairs a realistic, cost-aware
 backtester with a rigorous statistical-validation pipeline, a live execution
@@ -20,6 +22,7 @@ The headline result of all that machinery is deliberately small and honest:
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System design, module responsibilities, data flow |
 | [STRATEGY.md](STRATEGY.md) | TSMOM in plain English + math, the validation methodology, what was refuted |
 | [API.md](API.md) | Dashboard REST endpoint reference |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Run it 24/7 on a VM: Docker Compose / systemd, deploy script, health checks |
 | [RUNBOOK.md](RUNBOOK.md) | Operations: deploy, monitor, drawdown response, kill, monthly reopt |
 | [LIVE_CHECKLIST.md](LIVE_CHECKLIST.md) | Pre-launch go/no-go gate (read before going live) |
 
@@ -170,6 +173,10 @@ cp .env.example .env          # API keys only needed for live / CCXT fetch
 ```bash
 python -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT --start 2021-01-01
 # → data/cache/{BTC,ETH,SOL}_USDT_USDT_1h.csv  (gitignored, reproducible)
+
+# Keep the cache fresh later without a full re-download — resumes from the last
+# cached bar and back-fills internal gaps only:
+python -m data.backfill --symbols BTCUSDT ETHUSDT SOLUSDT --interval 1h
 ```
 
 ### 2. See the validated TSMOM result

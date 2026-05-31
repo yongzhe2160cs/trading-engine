@@ -1,0 +1,101 @@
+name: Docker
+
+# Build and smoke-test the production image so the Dockerfile / compose file
+# can't silently rot (a dep bump, a new import-time writable dir, etc.). Kept in
+# a separate workflow from the main test gate so the ~minutes-long image build
+# only runs when something that affects the image actually changes.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "Dockerfile"
+      - ".hadolint.yaml"
+      - ".dockerignore"
+      - "docker-compose.yml"
+      - "requirements.txt"
+      - ".github/workflows/docker.yml"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - "Dockerfile"
+      - ".hadolint.yaml"
+      - ".dockerignore"
+      - "docker-compose.yml"
+      - "requirements.txt"
+      - ".github/workflows/docker.yml"
+
+# Cancel superseded runs on the same ref to save runners.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast static lint of the Dockerfile (no image build). Catches root USER,
+  # ADD-vs-COPY misuse, missing --no-install-recommends, etc. DL3008 is ignored
+  # in .hadolint.yaml (build-essential is purged in-layer; pinning is brittle).
+  hadolint:
+    name: Lint Dockerfile (hadolint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+
+  build:
+    name: Build & smoke-test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build once, load into the local docker daemon, and cache layers via the
+      # GitHub Actions cache so unchanged dep layers are reused across runs.
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: trading-engine:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The image must run as the unprivileged uid 10001 baked into the Dockerfile.
+      - name: Smoke test — runs as non-root
+        run: |
+          uid=$(docker run --rm --entrypoint id trading-engine:ci -u)
+          echo "container uid=$uid"
+          test "$uid" = "10001"
+
+      # All three service entrypoints must import inside the image (catches a
+      # missing dep or an import-time filesystem permission error).
+      - name: Smoke test — service modules import
+        run: |
+          docker run --rm --entrypoint python trading-engine:ci -c "
+          import app
+          import live.tsmom_daemon
+          import live.monitor
+          import run_tsmom_live, run_tsmom_daemon
+          print('all entrypoints import OK')
+          "
+
+      # The default entrypoint must at least parse its CLI (it exits before any
+      # network call when run with --help).
+      - name: Smoke test — entrypoint --help
+        run: docker run --rm trading-engine:ci run_tsmom_live.py --help
+
+      # The compose file must be structurally valid. A dummy .env satisfies the
+      # env_file directive without leaking real secrets.
+      - name: Validate docker-compose
+        run: |
+          cp .env.example .env
+          docker compose config --quiet && echo "compose config valid"
+          rm -f .env

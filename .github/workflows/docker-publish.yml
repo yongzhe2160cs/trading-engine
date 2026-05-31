@@ -1,0 +1,88 @@
+name: Publish image
+
+# Build the production image and push it to the GitHub Container Registry so a
+# VM can `docker pull` a prebuilt image instead of building the ~1 GB image
+# locally on every deploy.
+#
+# Conservative triggers — this never fires on an ordinary push:
+#   - a release tag (v*), e.g. `git tag v0.1.1 && git push --tags`
+#   - manual run from the Actions tab (workflow_dispatch)
+#
+# Pull it with:
+#   docker pull ghcr.io/yongzhe2160cs/trading-engine:latest
+# and point compose at it via `image: ghcr.io/.../trading-engine:<tag>`.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Extra tag to publish (in addition to 'latest')"
+        required: false
+        default: "manual"
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  publish:
+    name: Build & push to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Derive image tags/labels: semver from a v* tag, plus 'latest'.
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=tag
+            type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=true
+
+      - name: Build & push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          # amd64 only — multi-arch (add linux/arm64) roughly doubles build time;
+          # enable it here if you deploy on ARM VMs.
+          platforms: linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        run: |
+          {
+            echo "### Published image"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

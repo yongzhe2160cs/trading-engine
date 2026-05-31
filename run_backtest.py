@@ -13,7 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config.settings import SYMBOLS, TIMEFRAME, LOOKBACK_DAYS, RESULTS_DIR
+from config.profiles import PROFILE_NAMES
+from config.settings import SYMBOLS, TIMEFRAME, LOOKBACK_DAYS, RESULTS_DIR, apply_profile
 from data.fetcher import fetch_multiple
 from backtest.engine import run_backtest
 from backtest.optimizer import walk_forward
@@ -28,7 +29,17 @@ def main():
     ap.add_argument("--symbols", nargs="+", default=SYMBOLS)
     ap.add_argument("--no-wfo", action="store_true", help="Skip walk-forward optimisation")
     ap.add_argument("--days", type=int, default=LOOKBACK_DAYS)
+    ap.add_argument(
+        "--profile",
+        choices=list(PROFILE_NAMES),
+        default=None,
+        help="Apply a named config profile (conservative/aggressive/testnet) before backtesting",
+    )
     args = ap.parse_args()
+
+    profile = apply_profile(args.profile)
+    if profile is not None:
+        log.info(f"Profile: {profile.name} — {profile.description}")
 
     log.info(f"Fetching data for {args.symbols} ({args.days} days, {TIMEFRAME})")
     data = fetch_multiple(args.symbols, TIMEFRAME, args.days)

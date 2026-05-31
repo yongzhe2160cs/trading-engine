@@ -26,6 +26,7 @@ The normal tail uses math.erfc.
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
@@ -224,4 +225,308 @@ def format_report(rep: dict) -> str:
         f"NW t={rep['nw_t']:+.2f} (p={rep['nw_p']:.3f}, {rep['nw_lags']} lags)  "
         f"boot 95% CI=[{rep['boot_ci_low']:+.2f},{rep['boot_ci_high']:+.2f}]  "
         f"P(SR<=0)={rep['boot_p_sharpe_le_0']:.3f}  -> {sig}"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Multiple-testing / overfitting corrections
+#
+# Everything above controls for *serial dependence* in a single return series.
+# It does NOT correct for the fact that this project's headline Sharpe is a
+# maximum over dozens of tried variants (universe widening, signal
+# enhancements, ML, three alt-strategies, five+ crypto-alpha hypotheses). A
+# Sharpe selected as the best of N trials is biased upward even when no edge
+# exists. The two tools below close that gap:
+#
+#   * Deflated Sharpe Ratio (Bailey & López de Prado 2014) — deflate the
+#     observed Sharpe by the Sharpe you would *expect* as the max of N noise
+#     trials, accounting for skew/kurtosis; returns P(true SR > 0).
+#   * Probability of Backtest Overfitting via Combinatorially Symmetric
+#     Cross-Validation (Bailey, Borwein, López de Prado, Zhu 2017) — a
+#     model-free estimate of how often the in-sample-best configuration
+#     underperforms the out-of-sample median.
+#
+# Pure numpy + itertools, no scipy/sklearn, matching the module's style. The
+# normal CDF uses math.erf (so Phi(z) = 0.5*(1+erf(z/sqrt2))).
+# ---------------------------------------------------------------------------
+
+
+def _norm_cdf(z: float) -> float:
+    """Standard-normal CDF Φ(z) via math.erf (no scipy)."""
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def _norm_ppf(q: float) -> float:
+    """Inverse standard-normal CDF Φ⁻¹(q) — Acklam's rational approximation
+    (|error| < 1.15e-9). Used only by ``expected_max_sharpe``; we keep it
+    dependency-free rather than pulling in scipy.stats.norm.ppf."""
+    if not (0.0 < q < 1.0):
+        if q <= 0.0:
+            return -math.inf
+        return math.inf
+    a = [
+        -3.969683028665376e01,
+        2.209460984245205e02,
+        -2.759285104469687e02,
+        1.383577518672690e02,
+        -3.066479806614716e01,
+        2.506628277459239e00,
+    ]
+    b = [
+        -5.447609879822406e01,
+        1.615858368580409e02,
+        -1.556989798598866e02,
+        6.680131188771972e01,
+        -1.328068155288572e01,
+    ]
+    c = [
+        -7.784894002430293e-03,
+        -3.223964580411365e-01,
+        -2.400758277161838e00,
+        -2.549732539343734e00,
+        4.374664141464968e00,
+        2.938163982698783e00,
+    ]
+    d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e00, 3.754408661907416e00]
+    plow, phigh = 0.02425, 1.0 - 0.02425
+    if q < plow:
+        t = math.sqrt(-2.0 * math.log(q))
+        return (((((c[0] * t + c[1]) * t + c[2]) * t + c[3]) * t + c[4]) * t + c[5]) / (
+            (((d[0] * t + d[1]) * t + d[2]) * t + d[3]) * t + 1.0
+        )
+    if q > phigh:
+        t = math.sqrt(-2.0 * math.log(1.0 - q))
+        return -(((((c[0] * t + c[1]) * t + c[2]) * t + c[3]) * t + c[4]) * t + c[5]) / (
+            (((d[0] * t + d[1]) * t + d[2]) * t + d[3]) * t + 1.0
+        )
+    t = q - 0.5
+    r = t * t
+    return (
+        (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5])
+        * t
+        / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+    )
+
+
+def sharpe_skew_kurt(returns) -> tuple[float, float, float]:
+    """Non-annualised per-period Sharpe, skew, and *excess* kurtosis of a return
+    series. The DSR variance term needs all three (a fat-tailed, skewed return
+    series carries a noisier Sharpe estimate than a Normal one)."""
+    x = _clean(returns)
+    n = len(x)
+    if n < 2:
+        return 0.0, 0.0, 0.0
+    mu = float(x.mean())
+    sd = float(x.std(ddof=0))
+    if sd == 0.0:
+        return 0.0, 0.0, 0.0
+    sr = mu / sd
+    z = (x - mu) / sd
+    skew = float((z**3).mean())
+    excess_kurt = float((z**4).mean() - 3.0)
+    return sr, skew, excess_kurt
+
+
+def expected_max_sharpe(n_trials: int, var_trial_sharpe: float) -> float:
+    """E[max] of ``n_trials`` iid-Normal (per-period) Sharpe ratios with variance
+    ``var_trial_sharpe``. Gumbel / extreme-value approximation (Bailey-López de
+    Prado eq. for the expected maximum of a Gaussian sample):
+
+        E[max] ≈ sqrt(var) · ( (1-γ)·Z⁻¹(1 - 1/n) + γ·Z⁻¹(1 - 1/(n·e)) )
+
+    with γ the Euler-Mascheroni constant. Monotonically increasing in n. Returns
+    0 for n <= 1 or non-positive variance (no deflation to apply)."""
+    if n_trials <= 1 or var_trial_sharpe <= 0.0:
+        return 0.0
+    gamma = 0.5772156649015329  # Euler-Mascheroni
+    e = math.e
+    z1 = _norm_ppf(1.0 - 1.0 / n_trials)
+    z2 = _norm_ppf(1.0 - 1.0 / (n_trials * e))
+    return math.sqrt(var_trial_sharpe) * ((1.0 - gamma) * z1 + gamma * z2)
+
+
+def deflated_sharpe_ratio(
+    returns,
+    n_trials: int,
+    var_trial_sharpe: float,
+    periods_per_year: float,
+) -> dict:
+    """Bailey-López de Prado Deflated Sharpe Ratio.
+
+    Deflates the observed (per-period) Sharpe by the Sharpe expected as the
+    maximum of ``n_trials`` noise trials, then maps to P(true SR > 0) using the
+    skew/kurtosis-adjusted standard error of the Sharpe estimator:
+
+        DSR = Φ( (SR̂ − SR_exp_max) · sqrt(T−1)
+                 / sqrt(1 − skew·SR̂ + (kurt−1)/4 · SR̂²) )
+
+    where SR̂ and SR_exp_max are *per-period* (we de-annualise the report's
+    annualised numbers internally) and ``kurt`` is the **non-excess** kurtosis
+    (excess + 3). Returns a report dict; ``dsr`` is P(true SR > 0)."""
+    x = _clean(returns)
+    n = len(x)
+    sr_pp, skew, excess_kurt = sharpe_skew_kurt(x)
+    sr_exp_max_pp = expected_max_sharpe(n_trials, var_trial_sharpe)
+    if n < 2:
+        dsr = float("nan")
+    else:
+        kurt = excess_kurt + 3.0  # DSR formula uses non-excess kurtosis
+        denom_var = 1.0 - skew * sr_pp + (kurt - 1.0) / 4.0 * sr_pp**2
+        denom_var = max(denom_var, 1e-12)
+        z = (sr_pp - sr_exp_max_pp) * math.sqrt(n - 1) / math.sqrt(denom_var)
+        dsr = _norm_cdf(z)
+    ann = math.sqrt(periods_per_year)
+    return {
+        "sr_observed_ann": sr_pp * ann,
+        "sr_expected_max_ann": sr_exp_max_pp * ann,
+        "dsr": dsr,
+        "skew": skew,
+        "kurtosis": excess_kurt,  # excess kurtosis, for reporting
+        "n_obs": n,
+        "n_trials": n_trials,
+        "significant_5pct": (dsr > 0.95) if math.isfinite(dsr) else False,
+    }
+
+
+def _column_metric(col: np.ndarray, metric: str) -> float:
+    """Ranking statistic for one config's per-bar return column (per-period,
+    annualisation is a positive monotone transform so it does not affect ranks)."""
+    c = col[np.isfinite(col)]
+    if len(c) < 2:
+        return -math.inf
+    sd = c.std(ddof=0)
+    if sd == 0.0:
+        return -math.inf
+    if metric == "sortino":
+        downside = c[c < 0]
+        dd = downside.std(ddof=0) if len(downside) else 0.0
+        if dd == 0.0:
+            return math.inf if c.mean() > 0 else -math.inf
+        return float(c.mean() / dd)
+    return float(c.mean() / sd)  # sharpe (default)
+
+
+def cscv_pbo(
+    returns_matrix,
+    n_splits: int = 16,
+    metric: str = "sharpe",
+    seed: int = 0,
+) -> dict:
+    """Combinatorially Symmetric Cross-Validation Probability of Backtest
+    Overfitting (Bailey, Borwein, López de Prado, Zhu 2017).
+
+    ``returns_matrix`` has shape (T, N_configs); column j is config j's per-bar
+    return series on a common index. Partition the T rows into ``n_splits`` (S)
+    contiguous equal blocks. For each of the C(S, S/2) ways to pick S/2 blocks as
+    in-sample (rest = out-of-sample):
+
+      * rank configs by ``metric`` on IS; take the IS-best config n*;
+      * find n*'s OOS rank r (1 = worst), form the logit ω = ln(r / (N+1−r));
+      * the config is "overfit" on this split if ω <= 0, i.e. the IS winner sits
+        at or below the OOS median.
+
+    PBO = fraction of combinations with ω <= 0. Returns {pbo, n_combinations,
+    logits, oos_degradation}. Pure numpy + itertools; bounded to S <= 16 so
+    C(S,S/2) <= 12870.
+    """
+    M = np.asarray(returns_matrix, dtype=float)
+    if M.ndim != 2 or M.shape[1] < 2:
+        raise ValueError("returns_matrix must be 2-D with >= 2 config columns")
+    if n_splits < 4 or n_splits % 2 != 0:
+        raise ValueError("n_splits (S) must be even and >= 4")
+    if n_splits > 16:
+        raise ValueError("n_splits > 16 makes C(S,S/2) exceed the runtime bound")
+    T, N = M.shape
+    block_len = T // n_splits
+    if block_len < 1:
+        raise ValueError("not enough rows for the requested number of splits")
+    # Contiguous equal blocks (drop the ragged tail so every block is equal-size).
+    blocks = [M[i * block_len : (i + 1) * block_len] for i in range(n_splits)]
+    half = n_splits // 2
+    all_idx = range(n_splits)
+    logits: list[float] = []
+    degradations: list[float] = []
+    for is_idx in itertools.combinations(all_idx, half):
+        is_set = set(is_idx)
+        oos_idx = [i for i in all_idx if i not in is_set]
+        is_mat = np.vstack([blocks[i] for i in is_idx])
+        oos_mat = np.vstack([blocks[i] for i in oos_idx])
+        is_perf = np.array([_column_metric(is_mat[:, j], metric) for j in range(N)])
+        oos_perf = np.array([_column_metric(oos_mat[:, j], metric) for j in range(N)])
+        best = int(np.argmax(is_perf))
+        # OOS rank of the IS-best config: 1 = worst .. N = best (average ties).
+        order = np.argsort(oos_perf, kind="mergesort")
+        ranks = np.empty(N, dtype=float)
+        ranks[order] = np.arange(1, N + 1, dtype=float)
+        # Average-rank ties so identical columns give the no-preference midpoint.
+        for v in np.unique(oos_perf):
+            mask = oos_perf == v
+            if mask.sum() > 1:
+                ranks[mask] = ranks[mask].mean()
+        r = ranks[best]
+        rel = r / (N + 1.0 - r)
+        omega = math.log(rel) if rel > 0 else -math.inf
+        logits.append(omega)
+        degradations.append(oos_perf[best] - float(np.median(oos_perf)))
+    finite = [w for w in logits if math.isfinite(w)]
+
+    # Overfit weight: 1 below the OOS median (ω<0), 0 above (ω>0), and 0.5 exactly
+    # at it (ω==0) — the standard tie convention, so a panel of identical configs
+    # (every column is the median) yields the no-preference PBO of 0.5 rather than
+    # collapsing to 1.0 on the boundary.
+    def _overfit_weight(w: float) -> float:
+        if w < 0.0:
+            return 1.0
+        if w > 0.0:
+            return 0.0
+        return 0.5
+
+    pbo = float(np.mean([_overfit_weight(w) for w in logits])) if logits else float("nan")
+    return {
+        "pbo": pbo,
+        "n_combinations": len(logits),
+        "logits": logits,
+        "oos_degradation": float(np.mean(degradations)) if degradations else float("nan"),
+        "median_logit": float(np.median(finite)) if finite else float("nan"),
+        "n_configs": N,
+        "n_splits": n_splits,
+    }
+
+
+def var_of_per_period_sharpes(returns_matrix) -> float:
+    """Variance of the per-period Sharpe across the trial columns — the
+    ``var_trial_sharpe`` input the DSR needs. Columns are the configs that were
+    actually searched, so this is the realised spread of trial Sharpes."""
+    M = np.asarray(returns_matrix, dtype=float)
+    if M.ndim != 2 or M.shape[1] < 2:
+        return 0.0
+    srs = [_column_metric(M[:, j], "sharpe") for j in range(M.shape[1])]
+    srs = [s for s in srs if math.isfinite(s)]
+    if len(srs) < 2:
+        return 0.0
+    return float(np.var(srs, ddof=1))
+
+
+def format_overfitting_report(dsr: dict, pbo: dict, label: str = "") -> str:
+    """Human-readable one-block summary of the DSR + PBO verdict."""
+    verdict = (
+        "DEPLOY-BAR PASS"
+        if (dsr.get("significant_5pct") and pbo.get("pbo", 1.0) < 0.20)
+        else "below deploy bar"
+    )
+    return (
+        f"{label}\n"
+        f"  Deflated Sharpe Ratio\n"
+        f"    SR observed (ann)      : {dsr['sr_observed_ann']:+.3f}\n"
+        f"    SR expected-max (ann)  : {dsr['sr_expected_max_ann']:+.3f}  "
+        f"(over {dsr['n_trials']} trials)\n"
+        f"    skew / excess-kurt     : {dsr['skew']:+.3f} / {dsr['kurtosis']:+.3f}\n"
+        f"    DSR = P(true SR > 0)   : {dsr['dsr']:.4f}  "
+        f"({'> 0.95 OK' if dsr['significant_5pct'] else '<= 0.95'})\n"
+        f"  Probability of Backtest Overfitting (CSCV)\n"
+        f"    PBO                    : {pbo['pbo']:.4f}  "
+        f"({'< 0.20 OK' if pbo['pbo'] < 0.20 else '>= 0.20'})\n"
+        f"    combinations / configs : {pbo['n_combinations']} / {pbo['n_configs']}\n"
+        f"    mean OOS degradation   : {pbo['oos_degradation']:+.4f} (per-period SR)\n"
+        f"  -> {verdict}"
     )
