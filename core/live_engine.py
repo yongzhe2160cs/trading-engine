@@ -1,3 +1,10 @@
+"""LEGACY / STANDALONE — live loop for the legacy ``core`` spot strategy.
+
+Not wired into the product. The live trader runs the validated stack
+(``strategy.signals`` / ``backtest.engine`` / ``risk.manager``); the dashboard's
+forward-test uses ``app.SharedLiveWebTrader``. See ``ENGINE_PARITY.md``.
+"""
+
 import asyncio
 from datetime import datetime, timezone
 from core.data_manager import DataManager
