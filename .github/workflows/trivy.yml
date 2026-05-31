@@ -42,7 +42,7 @@ jobs:
 
       # Fast static scan of the Dockerfile for misconfigurations (no build).
       - name: Trivy — Dockerfile misconfig
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           scan-type: config
           scan-ref: Dockerfile
@@ -64,7 +64,7 @@ jobs:
       # Fail only on FIXABLE high/critical vulns — actionable, low-noise (an
       # unfixed base-image CVE shouldn't block a deploy you can't remediate).
       - name: Trivy — image vulnerabilities
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           scan-type: image
           image-ref: trading-engine:scan
