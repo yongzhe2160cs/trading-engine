@@ -20,6 +20,8 @@ On total failure it exits non-zero so callers can detect the offline case.
 from __future__ import annotations
 import argparse
 import csv
+import math
+import re
 import sys
 import time
 import urllib.request
@@ -29,6 +31,20 @@ from pathlib import Path
 OKX_URL = "https://www.okx.com/api/v5/public/funding-rate-history"
 CACHE = Path(__file__).parent / "cache"
 _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+MAX_PAGES = 1000
+MAX_PAUSE_SECONDS = 10.0
+
+
+def _page_count(value):
+    if isinstance(value, bool):
+        raise ValueError(f"pages must be between 1 and {MAX_PAGES}")
+    try:
+        normalized = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"pages must be between 1 and {MAX_PAGES}") from exc
+    if not 1 <= normalized <= MAX_PAGES:
+        raise ValueError(f"pages must be between 1 and {MAX_PAGES}")
+    return normalized
 
 
 def _fetch(inst_id: str, after_ms: int | None, limit: int = 100) -> list[dict]:
@@ -45,6 +61,18 @@ def _fetch(inst_id: str, after_ms: int | None, limit: int = 100) -> list[dict]:
 
 def download_symbol(base: str, pages: int = 120, pause: float = 0.15) -> int:
     """Page backward through funding history, oldest→newest, to CSV."""
+    if not isinstance(base, str) or not re.fullmatch(r"[A-Z0-9]{1,20}", base):
+        raise ValueError("base must contain 1-20 uppercase letters or digits")
+    pages = _page_count(pages)
+    if isinstance(pause, bool):
+        raise ValueError(f"pause must be between 0 and {MAX_PAUSE_SECONDS}")
+    try:
+        pause = float(pause)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"pause must be between 0 and {MAX_PAUSE_SECONDS}") from exc
+    if not math.isfinite(pause) or not 0 <= pause <= MAX_PAUSE_SECONDS:
+        raise ValueError(f"pause must be between 0 and {MAX_PAUSE_SECONDS}")
+
     inst_id = f"{base}-USDT-SWAP"
     rows: dict[int, float] = {}
     after: int | None = None
@@ -52,12 +80,26 @@ def download_symbol(base: str, pages: int = 120, pause: float = 0.15) -> int:
         batch = _fetch(inst_id, after)
         if not batch:
             break
+        if not isinstance(batch, list) or not all(isinstance(it, dict) for it in batch):
+            raise ValueError("OKX payload must contain a list of funding rows")
         for it in batch:
-            ts = int(it["fundingTime"])
+            try:
+                ts = int(it["fundingTime"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("OKX payload contains an invalid funding timestamp") from exc
             rate = it.get("realizedRate") or it.get("fundingRate")
             if rate not in (None, ""):
-                rows[ts] = float(rate)
-        after = min(int(it["fundingTime"]) for it in batch)  # next page = older
+                try:
+                    normalized_rate = float(rate)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("OKX payload contains an invalid funding rate") from exc
+                if not math.isfinite(normalized_rate):
+                    raise ValueError("OKX payload contains an invalid funding rate")
+                rows[ts] = normalized_rate
+        next_after = min(int(it["fundingTime"]) for it in batch)  # next page = older
+        if after is not None and next_after >= after:
+            raise ValueError("OKX funding pagination did not advance")
+        after = next_after
         time.sleep(pause)
     if not rows:
         return 0
@@ -84,7 +126,7 @@ def load_funding_csv(base: str):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbols", nargs="+", default=["BTC", "ETH", "SOL"])
-    ap.add_argument("--pages", type=int, default=120)
+    ap.add_argument("--pages", type=_page_count, default=120)
     args = ap.parse_args()
     total = 0
     for base in args.symbols:
