@@ -32,6 +32,11 @@ def test_sign_test_empty():
     assert U.sign_test([]) == (0, 0, 1.0)
 
 
+def test_sign_test_rejects_non_finite_returns():
+    with pytest.raises(ValueError, match="finite"):
+        U.sign_test([0.1, float("nan")])
+
+
 # ── across-fold t-ratio ──────────────────────────────────────────────────────
 
 def test_tstat_zero_variance_is_zero():
@@ -49,6 +54,11 @@ def test_tstat_empty():
     assert U.tstat([]) == (0.0, 0.0)
 
 
+def test_tstat_rejects_non_finite_sharpes():
+    with pytest.raises(ValueError, match="finite"):
+        U.tstat([0.1, float("nan")])
+
+
 # ── annualised Sharpe ────────────────────────────────────────────────────────
 
 def test_sharpe_ignores_flat_bars_and_is_positive_on_drift():
@@ -59,6 +69,11 @@ def test_sharpe_ignores_flat_bars_and_is_positive_on_drift():
 
 def test_sharpe_zero_when_all_flat():
     assert U.sharpe(pd.Series([0.0, 0.0, 0.0]), ann=24 * 365) == 0.0
+
+
+def test_sharpe_rejects_non_finite_returns():
+    with pytest.raises(ValueError, match="finite"):
+        U.sharpe(pd.Series([0.0, float("nan")]), ann=24 * 365)
 
 
 # ── leak-free walk-forward ───────────────────────────────────────────────────

@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import numpy as np
 import pandas as pd
 
 from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
@@ -68,6 +69,10 @@ def common_index(data):
 
 
 def sharpe(net: pd.Series, ann: int) -> float:
+    if not isinstance(ann, int) or isinstance(ann, bool) or ann <= 0:
+        raise ValueError("ann must be a positive integer")
+    if not np.isfinite(net).all():
+        raise ValueError("return series must be finite")
     a = net[net != 0]
     if len(a) < 2 or a.std(ddof=0) == 0:
         return 0.0
@@ -75,6 +80,8 @@ def sharpe(net: pd.Series, ann: int) -> float:
 
 
 def tstat(sh: list[float]) -> tuple[float, float]:
+    if any(not math.isfinite(value) for value in sh):
+        raise ValueError("Sharpe values must be finite")
     if not sh:
         return 0.0, 0.0
     mean = st.mean(sh)
@@ -83,6 +90,8 @@ def tstat(sh: list[float]) -> tuple[float, float]:
 
 
 def sign_test(rets: list[float]) -> tuple[int, int, float]:
+    if any(not math.isfinite(value) for value in rets):
+        raise ValueError("return values must be finite")
     n = len(rets)
     k = sum(1 for r in rets if r > 0)
     p = sum(math.comb(n, j) for j in range(k, n + 1)) / (2 ** n) if n else 1.0
