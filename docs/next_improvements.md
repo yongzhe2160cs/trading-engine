@@ -4067,3 +4067,131 @@ GPR, Sortino, Calmar) comparison table.
 - Omega ratio / Shadwick & Keating (2002): <https://www.tandfonline.com/doi/abs/10.1080/713702324>
 - Gain-to-pain ratio / Schwager (practitioner): Hedge Fund Market Wizards
 - Sortino ratio / Sortino & van der Meer (1991): <https://www.pm-research.com/content/iijpormgmt/17/4/27>
+
+---
+
+## Study JJJ — Chow test for structural breaks in strategy Sharpe
+
+### Why (research grounding)
+The Session-12 quant deep-dive reported a 2026-YTD Sharpe of −0.26, vs. the
+full-sample Sharpe of 1.35. This raises the question: has the strategy's edge
+experienced a **structural break** — a permanent shift in the mean return or
+return variance — at some identifiable date? Or is the 2026-YTD performance
+within the fat-tailed distribution of expected outcomes?
+
+The **Chow (1960) breakpoint test** is the canonical tool for testing structural
+breaks in a regression: given a hypothesised breakpoint date T*, test whether the
+pre-T* and post-T* return series have the same mean and variance. For TSMOM, the
+natural candidate breakpoints are the dates identified in Study AA (FTX collapse,
+LUNA crash, 2024 carry unwind) and the 2025–2026 calendar year boundary.
+
+Study KK (CUSUM) is the *sequential* version — it detects breaks as they happen.
+The Chow test is *retrospective* — it tests whether specific candidate breakpoints
+are statistically significant, and crucially, answers "is the 2026-YTD drawdown
+consistent with a permanent structural break or a temporary bad draw?"
+
+### Hypothesis
+The 2026-YTD period does *not* represent a structural break: the Chow test at
+the 2026-01-01 breakpoint will not reject at p < 0.10, because the 2026-YTD
+sample is too short (< 6 months) to achieve statistical power for a Sharpe shift
+from 1.35 to −0.26 at the fat-tailed distribution. The FTX-collapse breakpoint
+(2022-11-08) may be more significant (it correlates with a regime change for SOL
+specifically). **Prior:** Study HHH showed that N* months of live data are needed
+for reliable Sharpe estimation; a 5-month sample (2026-YTD) is unlikely to reach
+statistical significance for a break.
+
+### Mechanism
+Using the daily portfolio return series from the backtest and any available live
+data:
+1. For each candidate breakpoint `T* ∈ {2021-05-01, 2022-05-09, 2022-11-08, 2024-01-01, 2024-08-05, 2026-01-01}`:
+   - Fit an OLS regression of `return ~ 1 + D_post` where `D_post = 1{t > T*}`.
+   - Compute the Chow F-statistic for the break (equivalently: run the Chow test
+     as `F = [(RSS_full − RSS_pre − RSS_post)/2] / [(RSS_pre + RSS_post)/(N−4)]`).
+   - Report the F-statistic and p-value.
+2. Also run the **CUSUM of squared residuals (Brown, Durbin & Evans 1975)** to
+   detect unknown breakpoints.
+3. Cross-reference any significant breaks with the Study AA flash-crash events.
+
+### Files (research only)
+- `analysis/research/research_chow_break.py` — Chow tests at candidate breakpoints,
+  CUSUM of squared residuals, cross-reference with flash-crash dates; writeup
+  `analysis/research_chow_break.md`.
+
+### Falsification / acceptance bar
+- **HAC standard errors required:** the daily returns are autocorrelated; the
+  Chow F-statistic must use HAC-robust standard errors (Newey-West), not the
+  standard OLS variance.
+- **Multiple testing correction:** with 6 candidate breakpoints, a Bonferroni
+  correction (`α* = 0.05 / 6 = 0.0083`) is required for claiming significance.
+- **Actionable conclusion:** the study must state whether any breakpoint is
+  significant at the corrected α* level. If none: conclude "no evidence of
+  structural break; 2026-YTD performance is within the fat-tailed distribution."
+  If significant: identify which event caused the break and recommend adjusting
+  the backtest to use only post-break data for forward simulation.
+
+---
+
+## Study KKK — Round-trip cost decomposition (fee, slippage, and funding drag)
+
+### Why (research grounding)
+The backtest uses a fixed-cost model: `fee_bps = 5.5 + slippage_bps = 5.0 = 10.5 bps`
+per round-trip. Study TT (break-even cost sensitivity) tests the Sharpe sensitivity
+to the total cost. Study Q (TCA) measures the total IS. But **no study decomposes
+the total cost into its three economic components**:
+
+1. **Exchange fee** (paid to Bybit, known exactly from the fee schedule): for
+   maker = 0.02%, taker = 0.055% per side, so the deployed maker-first path pays
+   approximately 0.02% × fill_rate + 0.055% × (1 - fill_rate) per side.
+2. **Market slippage** (the price impact of the order): from the IS decomposition
+   in Study Q; conceptually the bid-ask bounce and queue impact.
+3. **Funding drag** (the carry cost of holding the perp position): from Study MM's
+   carry attribution; on average a positive cost when long in positive-funding markets.
+
+Understanding the *relative size* of these three components is essential for
+prioritising cost reduction efforts: if fee is 70% of total cost, volume-based
+fee tiers are the top priority; if slippage is 70%, execution improvement (CC, W, X)
+is the top priority; if funding drag is 70%, the funding regime gate (F, V) becomes
+the most cost-relevant overlay.
+
+### Hypothesis
+At the current deployment scale, **exchange fee dominates** (≈ 50–60% of total
+cost) because the order sizes are small (low market impact) and the funding drag
+is partially self-cancelling (the strategy is long and short across assets and
+across time). **Prior:** the fee schedule is fixed and well-known; slippage at
+small AUM is a few bps; funding averages ~0.7 bps/8h per memory `live_metrics`.
+
+### Mechanism
+From the available data:
+- **Fee component:** compute exactly from the fee schedule × number of rebalances
+  per year × average order size; for maker-first at 80% fill rate:
+  `fee = 0.8 × 0.02% + 0.2 × 0.055% = 0.027% per side = 0.054% round-trip = 5.4 bps`.
+- **Slippage component:** from Study Q's IS data (if available) or from the
+  historical spread × order size model.
+- **Funding drag component:** from Study MM's carry attribution (annualised
+  funding cost as a fraction of gross return).
+
+Produce a single table: `{fee_bps, slippage_bps, funding_bps, total_bps}` for
+each asset and for the book. Report each as a fraction of the gross CAGR and the
+gross Sharpe.
+
+### Files (research only)
+- `analysis/research/research_cost_decomp.py` — fee/slippage/funding decomposition,
+  fraction of gross return, sensitivity to maker fill rate; writeup
+  `analysis/research_cost_decomp.md`.
+
+### Falsification / acceptance bar
+- **Accounting identity:** `fee + slippage + funding ≈ total_cost`; the sum must
+  match the backtest net-vs-gross Sharpe difference within 10%. If it doesn't,
+  there's a missing cost component — investigate.
+- **Prioritisation output:** clearly state which component is largest and what
+  the specific cost-reduction action is for that component (fee → negotiate Bybit
+  VIP tier; slippage → execute Study CC/W; funding → activate Study F gate).
+- **No new data required:** this study uses only: (a) the known fee schedule,
+  (b) the carry attribution from Study MM, (c) the IS estimate from Study Q;
+  if either of the latter two are unavailable, use the backtest cost assumption
+  as a proxy and flag the approximation.
+
+## Sources (this round)
+- Chow (1960) structural break test: <https://www.jstor.org/stable/1910133>
+- Brown, Durbin & Evans (1975) CUSUM of squared residuals: <https://www.jstor.org/stable/2335405>
+- Exchange fee tier schedules / Bybit: practitioner reference (Bybit fee structure docs)
