@@ -3073,3 +3073,124 @@ Compare net Sharpe, gross Sharpe, and turnover for each k.
 - Cross-sectional skewness pricing / Harvey & Siddique (2000, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00247>
 - Grinold & Kahn active portfolio management trading condition: practitioner reference
 - Optimal execution reservation price / Almgren & Chriss (2001): <https://www.math.nyu.edu/faculty/chriss/optliq_f.pdf>
+
+---
+
+## Study TT — Break-even transaction cost sensitivity
+
+### Why (research grounding)
+The backtest cost model (`fee_bps=5.5 + slippage_bps=5.0 = 10.5 bps` round-trip)
+is an assumption, not a measured value. Study Q (post-trade TCA) will measure
+the live IS — but before going live, the operator needs to know:
+"If the true cost turns out to be 15 bps or 20 bps (not 10.5 bps), does the
+strategy still have positive net Sharpe?"
+
+The **break-even cost** is the round-trip transaction cost at which the net
+Sharpe crosses zero. It is the single most important risk parameter for live
+deployment: if the break-even cost is 25 bps, the strategy has a large margin
+of safety; if it is 12 bps (just above the backtest assumption), the strategy is
+fragile to cost over-runs. This study produces this number.
+
+Transaction cost sensitivity is standard pre-live analysis in systematic trading
+(AQR, Man AHL all publish cost sensitivity metrics; Koijen et al. 2018 uses it
+for carry strategies). The current project has no such analysis.
+
+### Hypothesis
+The break-even cost is approximately 20–30 bps round-trip (2–3× the backtest
+assumption), giving a safety margin of ~10–20 bps before the strategy turns
+Sharpe-negative. **Prior:** at a gross Sharpe of ~1.35 and annualised turnover
+of ~365 round-trips per position per year, the gross edge per round-trip is
+approximately `(1.35 × 20%) / 365 ≈ 74 bps` — suggesting a very wide safety
+margin. But the actual leverage-adjusted calculation may differ; the study
+will produce the precise number.
+
+### Mechanism
+Sweep `round_trip_bps ∈ {5, 8, 10.5, 13, 15, 18, 20, 25, 30, 40, 50}`.
+For each cost level, run `run_portfolio_backtest` with the cost parameter
+replaced. Report gross Sharpe, net Sharpe, and the annualised cost drag (total
+transaction cost / starting AUM). Plot `net_Sharpe(cost)` and mark the
+break-even point and the 90% CI lower bound on break-even (if the realized
+Sharpe is at the 5th-percentile bootstrap CI, at what cost does the strategy
+become Sharpe-negative?).
+
+Also compute the break-even separately for each asset (SOL break-even is lower
+than BTC due to higher turnover from more volatile signal) and for the full book.
+
+### Files (research only)
+- `analysis/research/research_cost_sensitivity.py` — cost sweep, break-even
+  calculation, CI-adjusted break-even, per-asset analysis; writeup
+  `analysis/research_cost_sensitivity.md`.
+
+### Falsification / acceptance bar
+- **Not a falsifiable hypothesis** — this is a sensitivity analysis. The study
+  is **complete** when it produces a table of `net_Sharpe(cost)` for all cost
+  levels and a clearly stated break-even point with a CI-adjusted lower bound.
+- **Required deliverable:** "The strategy remains Sharpe-positive up to X bps
+  round-trip cost at the point estimate and up to Y bps at the 5th-percentile
+  Sharpe CI. The backtest assumption of 10.5 bps provides a Z bps safety margin."
+- **Live deployment gate:** if Study Q (TCA) reports a realised IS materially
+  above the backtest assumption, cross-reference with this study to determine
+  whether the live cost is still within the safety margin.
+
+---
+
+## Study UU — Drawdown attribution by market regime
+
+### Why (research grounding)
+The strategy's max drawdown and drawdown-recovery profile are aggregate statistics.
+But different market conditions produce drawdowns for different reasons:
+- **High-vol regime:** vol-targeting reduces gross exposure, but the lag means
+  the first day of a vol spike is still at full size.
+- **High-corr regime:** diversification benefit disappears; all three assets
+  move together.
+- **Low-IC regime:** the signal is wrong, not just volatile — a genuine
+  regime change.
+- **Random/idiosyncratic:** within the fat tail of the i.i.d. distribution.
+
+Understanding which regime causes the most drawdown time and drawdown magnitude
+would inform which overlays (vol-regime, correlation, drawdown de-risk) should
+be enabled in production and how aggressively. Currently all overlays are off
+by default; the activation decision should be data-driven.
+
+This study is a **synthesis** of Study GG (regime-conditional IC), Study II
+(post-drawdown returns), and Study AA (flash-crash scenarios) — it applies
+the regime labelling framework to every historical drawdown, not just the four
+major crash events.
+
+### Mechanism
+Define drawdown events: any consecutive sequence of bars where the portfolio is
+more than 3% below its prior peak. For each such period, compute:
+- Dominant vol regime (above/below 75th-percentile vol during the drawdown)
+- Dominant corr regime (cross-asset correlation above/below 75th-percentile)
+- Dominant IC regime (rolling 7-day IC below 25th-percentile = "low IC")
+- Whether overlapping with a known flash-crash event (from Study AA)
+
+Produce a classification: each drawdown period is labelled with its primary
+regime driver. Compute: (a) drawdown frequency by regime, (b) mean drawdown
+depth by regime, (c) drawdown duration by regime. Report what fraction of total
+drawdown time and drawdown depth is attributable to each regime.
+
+### Files (research only)
+- `analysis/research/research_dd_attribution.py` — drawdown event detection,
+  regime labelling, frequency/depth/duration tables; writeup
+  `analysis/research_dd_attribution.md`.
+
+### Falsification / acceptance bar
+- **Not a falsifiable hypothesis** — this is a diagnostic study. The acceptance
+  bar is completeness: all drawdown periods > 3% from peak must be labelled;
+  no drawdown period should be unclassified.
+- **Actionable output:** the report must state which regime is the primary
+  driver of drawdown *depth* (not just frequency) — this is the regime for
+  which an overlay activation would provide the greatest risk reduction.
+- **IC regime labelling requires Study DD:** if Study DD (IC decay) has not been
+  run, the IC regime cannot be labelled — note the dependency and run the study
+  with vol + corr labelling only until DD is available.
+- **Overlay recommendation:** conclude with a specific recommendation: "Enable
+  [overlay] by default because it addresses the regime responsible for X%
+  of total drawdown depth." Only recommend enabling an overlay if its responsible
+  regime accounts for > 40% of total drawdown depth.
+
+## Sources (this round)
+- Transaction cost sensitivity in systematic trading / AQR (practitioner): <https://www.aqr.com/Insights/Research/White-Papers/Trading-Costs>
+- Regime-conditional drawdown analysis in managed futures: AHL / Man Group research
+- Drawdown duration and depth / practitioner: <https://www.pm-research.com/content/iijpormgmt/33/1/96>
