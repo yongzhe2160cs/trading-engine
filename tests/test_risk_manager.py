@@ -333,3 +333,48 @@ class TestPortfolioHeatGuard:
         rm.register_position(_pos(size=1.0))
         rm.equity = 0.0
         assert rm.portfolio_heat == 0.0
+
+
+# ── zero / non-positive reference-equity guards ──────────────────────────────
+# A transient zero-equity read (or a restored snapshot carrying a zero peak /
+# day-start) must never crash the live loop with a ZeroDivisionError. These
+# mirror the portfolio-heat guard for every other equity-ratio computation.
+
+
+class TestZeroReferenceGuards:
+    def test_can_trade_survives_zero_daily_start(self):
+        rm = RiskManager(equity=10_000)
+        # Force a zero day-start reference the way a bad equity read on a day
+        # rollover would: _day already set, then equity/daily_start driven to 0.
+        rm._daily_start = 0.0
+        rm.equity = 0.0
+        ok, reason = rm.can_trade()  # must not raise
+        # Daily-loss breaker is skipped (undefined); other checks still apply.
+        assert isinstance(ok, bool) and isinstance(reason, str)
+
+    def test_can_trade_survives_zero_peak_equity(self):
+        rm = RiskManager(equity=10_000)
+        rm._peak_equity = 0.0
+        rm.equity = 0.0
+        ok, reason = rm.can_trade()  # must not raise
+        assert isinstance(ok, bool) and isinstance(reason, str)
+
+    def test_drawdown_property_zero_peak_returns_zero(self):
+        rm = RiskManager(equity=10_000)
+        rm._peak_equity = 0.0
+        assert rm.drawdown == 0.0
+
+    def test_daily_pnl_pct_zero_start_returns_zero(self):
+        rm = RiskManager(equity=10_000)
+        rm._daily_start = 0.0
+        assert rm.daily_pnl_pct == 0.0
+
+    def test_restore_snapshot_zero_peak_then_can_trade(self):
+        # Crash-restore path: a snapshot with zeroed references must not make the
+        # first can_trade() call after restart explode.
+        rm = RiskManager(equity=10_000)
+        rm.restore_snapshot(
+            {"equity": 0.0, "peak_equity": 0.0, "daily_start": 0.0, "halted": False}
+        )
+        ok, reason = rm.can_trade()  # must not raise
+        assert isinstance(ok, bool) and isinstance(reason, str)

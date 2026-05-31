@@ -215,23 +215,28 @@ class RiskManager:
         if self._halted:
             return False, "manual halt"
 
-        # Daily loss circuit-breaker
-        daily_loss = (self.equity - self._daily_start) / self._daily_start
-        if daily_loss < -self.params.max_daily_loss:
-            self._halted = True
-            log.warning(
-                f"[red]CIRCUIT BREAKER: daily loss {daily_loss:.1%} > limit {self.params.max_daily_loss:.1%}[/red]"
-            )
-            return False, "daily loss limit"
+        # Daily loss circuit-breaker. A non-positive day-start reference (e.g. a
+        # transient zero equity read rolled into _daily_start, or a restored
+        # snapshot) makes the loss fraction undefined — skip rather than divide
+        # by zero (sizing already returns 0 at non-positive equity).
+        if self._daily_start > 0:
+            daily_loss = (self.equity - self._daily_start) / self._daily_start
+            if daily_loss < -self.params.max_daily_loss:
+                self._halted = True
+                log.warning(
+                    f"[red]CIRCUIT BREAKER: daily loss {daily_loss:.1%} > limit {self.params.max_daily_loss:.1%}[/red]"
+                )
+                return False, "daily loss limit"
 
-        # Max drawdown circuit-breaker
-        dd = (self._peak_equity - self.equity) / self._peak_equity
-        if dd > self.params.max_total_dd:
-            self._halted = True
-            log.warning(
-                f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]"
-            )
-            return False, "max drawdown"
+        # Max drawdown circuit-breaker (guard a non-positive peak the same way).
+        if self._peak_equity > 0:
+            dd = (self._peak_equity - self.equity) / self._peak_equity
+            if dd > self.params.max_total_dd:
+                self._halted = True
+                log.warning(
+                    f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]"
+                )
+                return False, "max drawdown"
 
         # Concurrent positions (portfolio-wide)
         if len(self.open_positions) >= self.params.max_open_trades:
@@ -389,10 +394,19 @@ class RiskManager:
 
     @property
     def drawdown(self) -> float:
-        """Current drawdown from peak equity, as a positive fraction."""
+        """Current drawdown from peak equity, as a positive fraction.
+
+        Returns 0.0 when peak equity is non-positive (undefined), mirroring the
+        guard in ``portfolio_heat`` and ``_update_derisk``."""
+        if self._peak_equity <= 0:
+            return 0.0
         return (self._peak_equity - self.equity) / self._peak_equity
 
     @property
     def daily_pnl_pct(self) -> float:
-        """Today's P&L as a fraction of the day-start equity (signed)."""
+        """Today's P&L as a fraction of the day-start equity (signed).
+
+        Returns 0.0 when the day-start reference is non-positive (undefined)."""
+        if self._daily_start <= 0:
+            return 0.0
         return (self.equity - self._daily_start) / self._daily_start
