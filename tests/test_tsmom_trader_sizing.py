@@ -1,0 +1,279 @@
+"""Tests for live portfolio sizing in :class:`live.tsmom_trader.TsmomTrader`.
+
+Covers the three sizing modes (equal / mvo / risk-parity) and each dynamic-risk
+overlay (vol-regime, drawdown circuit breaker, correlation-aware sizing), all
+driven through a fake broker with mock OHLCV / signal inputs.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from analysis.portfolio_opt import build_weights, sleeve_returns
+from config.settings import RiskParams
+from execution.broker import PositionQuery, PositionStatus
+from live.tsmom_trader import TsmomTrader
+from strategy.tsmom import TsmomParams
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Small TSMOM params so a few hundred synthetic bars yield real sleeve returns.
+TP = TsmomParams(lookback=24, vol_window=24, target_vol=0.20, max_leverage=1.0, rebalance=1)
+WINDOW = 60
+SYMBOLS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
+
+
+# --------------------------------------------------------------------------- #
+# Fakes / builders
+# --------------------------------------------------------------------------- #
+class FakeBroker:
+    def __init__(self, status=PositionStatus.CLOSED, position=None):
+        self.status = status
+        self.position = position
+        self.orders: list[tuple] = []
+
+    def get_position_state(self, symbol):
+        return PositionQuery(self.status, self.position)
+
+    def place_market_order(self, symbol, side, size):
+        self.orders.append((symbol, side, size))
+        return {"id": "ok"}
+
+
+def _ohlcv(closes: np.ndarray) -> pd.DataFrame:
+    idx = pd.date_range("2025-01-01", periods=len(closes), freq="1h", tz="UTC")
+    return pd.DataFrame({"close": closes}, index=idx)
+
+
+def _trend(n: int = 240, start: float = 100.0, end: float = 200.0) -> pd.DataFrame:
+    return _ohlcv(np.linspace(start, end, n))
+
+
+def _from_returns(rets: list[float], start: float = 100.0) -> pd.DataFrame:
+    px = start * np.cumprod(1.0 + np.asarray([0.0] + rets))
+    return _ohlcv(px)
+
+
+def _data(*frames: pd.DataFrame) -> dict:
+    return dict(zip(SYMBOLS, frames))
+
+
+def _trader(broker=None, **kw) -> TsmomTrader:
+    kw.setdefault("params", TP)
+    kw.setdefault("weight_window", WINDOW)
+    return TsmomTrader(broker or FakeBroker(), **kw)
+
+
+# --------------------------------------------------------------------------- #
+# Constructor / contract
+# --------------------------------------------------------------------------- #
+def test_invalid_sizing_mode_rejected():
+    with pytest.raises(ValueError):
+        TsmomTrader(FakeBroker(), sizing_mode="kelly")
+
+
+@pytest.mark.parametrize("mode", ["equal", "mvo", "risk-parity"])
+def test_sizing_modes_accepted(mode):
+    assert _trader(sizing_mode=mode).sizing_mode == mode
+
+
+# --------------------------------------------------------------------------- #
+# Sizing modes
+# --------------------------------------------------------------------------- #
+def test_equal_mode_splits_capital_evenly():
+    data = _data(_trend(), _trend(), _trend())
+    trader = _trader(sizing_mode="equal")
+    orders = trader.plan(data, 30_000)
+
+    assert trader.last_weights == pytest.approx({s: 1 / 3 for s in SYMBOLS})
+    assert trader.last_risk_scale == 1.0
+    # Three identical up-trends → three equal-sized long (buy) orders.
+    assert len(orders) == 3
+    sizes = [o.size for o in orders]
+    assert all(o.side == "buy" for o in orders)
+    assert max(sizes) == pytest.approx(min(sizes), rel=1e-9)
+
+
+def test_equal_mode_matches_legacy_behaviour():
+    """Default trader must reproduce the historical equal-capital plan exactly."""
+    data = _data(_trend(), _trend(), _trend())
+    legacy_cap = 30_000 / 3
+    orders = {o.symbol: o for o in _trader().plan(data, 30_000)}
+    # desired = (equity/N) * position / price for each leg.
+    from strategy.tsmom import latest_target_positions
+
+    targets = latest_target_positions(data, TP)
+    for ds, tgt in targets.items():
+        price = float(data[ds]["close"].iloc[-1])
+        expected = legacy_cap * float(tgt["position"]) / price
+        sym = TsmomTrader._exchange_symbol(ds)
+        assert orders[sym].target_contracts == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("mode", ["mvo", "risk-parity"])
+def test_optimizer_weights_match_portfolio_opt(mode):
+    # Two correlated legs + one independent → non-trivial optimiser weights.
+    rng = np.random.default_rng(0)
+    base = rng.normal(0, 0.01, 240)
+    a = _from_returns((base + rng.normal(0, 0.002, 240)).tolist())
+    b = _from_returns((base + rng.normal(0, 0.002, 240)).tolist())
+    c = _from_returns(rng.normal(0.001, 0.02, 240).tolist())
+    data = _data(a, b, c)
+
+    trader = _trader(sizing_mode=mode)
+    trader.plan(data, 30_000)
+
+    # Replicate the trader's own weighting and confirm it is wired through.
+    rets = sleeve_returns(data, TP)
+    window = min(WINDOW, len(rets))
+    warmup = min(window, max(len(rets) - 1, 1))
+    scheme = "mvo" if mode == "mvo" else "risk_parity"
+    last = build_weights(
+        rets,
+        scheme=scheme,
+        window=window,
+        rebalance=1,
+        warmup=warmup,
+        w_max=0.6,
+        turnover_lambda=0.0,
+    ).iloc[-1]
+    expected = {s: max(float(last.get(s, 0.0)), 0.0) for s in SYMBOLS}
+    total = sum(expected.values())
+    expected = {s: v / total for s, v in expected.items()}
+
+    assert trader.last_weights == pytest.approx(expected)
+    assert sum(trader.last_weights.values()) == pytest.approx(1.0)
+    assert all(w >= -1e-12 for w in trader.last_weights.values())
+
+
+# --------------------------------------------------------------------------- #
+# Dynamic-risk overlays
+# --------------------------------------------------------------------------- #
+def test_overlays_off_by_default():
+    data = _data(_trend(), _trend(), _trend())
+    trader = _trader()  # dynamic_risk=False
+    trader.plan(data, 30_000)
+    assert trader.last_risk_scale == 1.0
+    assert trader.last_overlays == {}
+
+
+def _equal_weight_rets(book_returns: list[float]) -> pd.DataFrame:
+    """3 identical sleeve columns → equal-weighted book return == the input."""
+    idx = pd.RangeIndex(len(book_returns) + 1)
+    col = pd.Series(np.asarray([0.0] + book_returns), index=idx)
+    return pd.DataFrame({s: col for s in SYMBOLS})
+
+
+EQUAL_W = {s: 1 / 3 for s in SYMBOLS}
+
+
+def test_drawdown_overlay_halves_at_10pct():
+    rp = dataclasses.replace(RiskParams(), dd_scale_enable=True)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    # ~flat, ramp up, then a -12% bar → drawdown in the soft band [10%, 15%).
+    rets = _equal_weight_rets([0.0] * 40 + [0.01] * 10 + [-0.12])
+    ov = trader._risk_overlays(rets, EQUAL_W, active=[])
+    assert ov["drawdown"] == pytest.approx(0.5)
+    assert ov["flat"] is False
+    assert ov["combined"] == pytest.approx(0.5)
+
+
+def test_drawdown_overlay_goes_flat_at_15pct():
+    rp = dataclasses.replace(RiskParams(), dd_scale_enable=True)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    # A -18% bar → drawdown past the hard band (>=15%) → flat.
+    rets = _equal_weight_rets([0.0] * 40 + [0.01] * 10 + [-0.18])
+    ov = trader._risk_overlays(rets, EQUAL_W, active=[])
+    assert ov["drawdown"] == pytest.approx(0.0)
+    assert ov["flat"] is True
+    assert ov["combined"] == pytest.approx(0.0)
+
+
+def test_vol_regime_overlay_top_quartile_halves():
+    rp = dataclasses.replace(RiskParams(), vol_regime_enable=True)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    # Calm then volatile → latest realised vol is in the top quartile.
+    calm = [0.001 * (-1) ** i for i in range(120)]
+    vol = [0.05 * (-1) ** i for i in range(30)]
+    rets = _equal_weight_rets(calm + vol)
+    ov = trader._risk_overlays(rets, EQUAL_W, active=[])
+    assert ov["vol_regime"] == pytest.approx(0.5)
+
+
+def test_vol_regime_overlay_bottom_quartile_levers_up():
+    rp = dataclasses.replace(RiskParams(), vol_regime_enable=True)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    # Volatile then calm → latest realised vol is in the bottom quartile.
+    vol = [0.05 * (-1) ** i for i in range(120)]
+    calm = [0.001 * (-1) ** i for i in range(30)]
+    rets = _equal_weight_rets(vol + calm)
+    ov = trader._risk_overlays(rets, EQUAL_W, active=[])
+    assert ov["vol_regime"] == pytest.approx(1.5)
+
+
+def test_correlation_overlay_discounts_when_btc_eth_both_signal():
+    rp = dataclasses.replace(RiskParams(), corr_combined_enable=True)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    rets = _equal_weight_rets([0.001 * (-1) ** i for i in range(80)])
+    # BTC + ETH both active (correlated cluster) → ×0.5.
+    two = trader._correlation_scale(["BTC_USDT_USDT", "ETH_USDT_USDT"], rp)
+    assert two == pytest.approx(0.5)
+    # All three correlated names active → 1 - 2*0.5 floored at 0.1.
+    three = trader._correlation_scale(SYMBOLS, rp)
+    assert three == pytest.approx(0.1)
+    # A single name → no discount.
+    assert trader._correlation_scale(["BTC_USDT_USDT"], rp) == pytest.approx(1.0)
+    # Overlay reaches the combined scale.
+    ov = trader._risk_overlays(rets, EQUAL_W, active=["BTC_USDT_USDT", "ETH_USDT_USDT"])
+    assert ov["combined"] == pytest.approx(0.5)
+
+
+def test_overlay_scales_order_sizes_end_to_end():
+    """The combined risk scale must shrink the actual order sizes."""
+    data = _data(_trend(), _trend(), _trend())
+    base = {o.symbol: o.size for o in _trader().plan(data, 30_000)}
+
+    rp = dataclasses.replace(RiskParams(), corr_combined_enable=True)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    scaled = {o.symbol: o.size for o in trader.plan(data, 30_000)}
+
+    # 3 correlated up-trends active → combined scale 0.1.
+    assert trader.last_risk_scale == pytest.approx(0.1)
+    for sym, size in scaled.items():
+        assert size == pytest.approx(base[sym] * 0.1, rel=1e-9)
+
+
+def test_flat_overlay_closes_open_positions(monkeypatch):
+    """When the drawdown overlay says flat, every leg targets zero contracts."""
+    broker = FakeBroker(PositionStatus.OPEN, {"contracts": 2.0, "side": "long"})
+    trader = _trader(broker=broker, dynamic_risk=True)
+    monkeypatch.setattr(trader, "_risk_overlays", lambda *a, **k: {"combined": 0.0, "flat": True})
+    orders = trader.plan(_data(_trend(), _trend(), _trend()), 30_000)
+    assert orders, "expected flattening orders"
+    for o in orders:
+        assert o.side == "sell"
+        assert o.target_contracts == 0.0
+        assert o.size == pytest.approx(2.0)
+
+
+# --------------------------------------------------------------------------- #
+# CLI
+# --------------------------------------------------------------------------- #
+def test_cli_exposes_sizing_flags():
+    out = subprocess.run(
+        [sys.executable, "run_tsmom_live.py", "--help"],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+    assert out.returncode == 0
+    assert "--sizing-mode" in out.stdout
+    assert "--dynamic-risk" in out.stdout
+    assert "risk-parity" in out.stdout

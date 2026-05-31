@@ -1,13 +1,56 @@
-"""Guarded daily-rebalance executor for the validated TSMOM strategy."""
+"""Guarded daily-rebalance executor for the validated TSMOM strategy.
+
+Sizing pipeline (all layers default to the historical equal-weight / full-size
+behaviour, so existing callers are unaffected):
+
+  1. **Portfolio weights** — how equity is split across the per-asset TSMOM
+     sleeves. ``equal`` (the shipped default) gives each active sleeve
+     ``1/N`` of capital; ``mvo`` (minimum-variance) and ``risk-parity``
+     (inverse-vol) re-weight the sleeves using ``analysis.portfolio_opt`` on the
+     *same* sleeve return streams the portfolio backtest uses.
+  2. **Dynamic-risk overlays** (opt-in via ``dynamic_risk=True``) — a single
+     gross-exposure multiplier composed from the shared ``RiskManager``
+     overlays so live and backtest risk logic cannot diverge:
+       * vol-regime   — realised-vol top quartile → ×0.5, bottom quartile → ×1.5
+       * drawdown     — book drawdown ≥10% → ×0.5, ≥15% → flat
+       * correlation  — when ≥2 correlated sleeves (BTC/ETH/SOL cluster) signal
+                        together, discount the combined exposure
+     The book equity curve the overlays react to is reconstructed from the
+     weighted sleeve returns, so the trader needs no external state.
+"""
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 from dataclasses import dataclass
 
+import pandas as pd
+
+from analysis.portfolio_opt import build_weights, sleeve_returns
+from config.settings import CORR_GROUP, RiskParams
 from execution.broker import Broker, PositionStatus
+from risk.manager import RiskManager, historical_var
 from strategy.tsmom import TsmomParams, latest_target_positions
 
+log = logging.getLogger(__name__)
+
 DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+
+# --sizing-mode value → analysis.portfolio_opt weighting scheme.
+SIZING_MODES = ("equal", "mvo", "risk-parity")
+_SCHEME = {"mvo": "mvo", "risk-parity": "risk_parity"}
+
+
+def default_risk_params() -> RiskParams:
+    """RiskParams with the three live overlays the task wires on (vol-regime,
+    drawdown, correlation). VaR stays off — it needs a tuned ``var_limit``."""
+    return dataclasses.replace(
+        RiskParams(),
+        vol_regime_enable=True,
+        dd_scale_enable=True,
+        corr_combined_enable=True,
+    )
 
 
 @dataclass
@@ -22,10 +65,34 @@ class RebalanceOrder:
 class TsmomTrader:
     """Diff live contracts against TSMOM targets and optionally submit market orders."""
 
-    def __init__(self, broker: Broker, execute: bool = False, params: TsmomParams = DEPLOY):
+    def __init__(
+        self,
+        broker: Broker,
+        execute: bool = False,
+        *,
+        sizing_mode: str = "equal",
+        dynamic_risk: bool = False,
+        params: TsmomParams | None = None,
+        risk_params: RiskParams | None = None,
+        weight_window: int = 720,
+        w_max: float = 0.6,
+        turnover_lambda: float = 0.0,
+    ):
+        if sizing_mode not in SIZING_MODES:
+            raise ValueError(f"sizing_mode must be one of {SIZING_MODES}, got {sizing_mode!r}")
         self.broker = broker
         self.execute = execute
-        self.params = params
+        self.sizing_mode = sizing_mode
+        self.dynamic_risk = dynamic_risk
+        self.params = params or DEPLOY
+        self.risk_params = risk_params or default_risk_params()
+        self.weight_window = weight_window
+        self.w_max = w_max
+        self.turnover_lambda = turnover_lambda
+        # Populated by plan()/rebalance() for observability and testing.
+        self.last_weights: dict[str, float] = {}
+        self.last_overlays: dict[str, float] = {}
+        self.last_risk_scale: float = 1.0
 
     def target_book(self, data: dict, equity: float) -> dict[str, float]:
         """Desired signed contracts per exchange symbol — the *full* target book.
@@ -34,21 +101,188 @@ class TsmomTrader:
         current to the target book), this returns every targeted symbol's desired
         holding, including those already on target. The daemon persists this as the
         authoritative book so a restart knows what it intends to hold.
+
+        Shares :meth:`_desired_book` with :meth:`plan`, so the persisted book
+        reflects the same sizing weights and dynamic-risk overlays that the
+        executed orders move toward. With the shipped defaults (equal weight,
+        ``dynamic_risk=False``) this reduces to ``equity / N`` per active sleeve.
         """
+        book, _ = self._desired_book(data, equity)
+        return book
+
+    # ------------------------------------------------------------------
+    # Sizing
+    # ------------------------------------------------------------------
+    def _sleeve_weights(self, symbols: list[str], rets: pd.DataFrame | None) -> dict[str, float]:
+        """Capital weight per sleeve for the configured sizing mode.
+
+        Falls back to equal weight when the optimiser cannot run (equal mode,
+        <2 sleeves, or too little aligned sleeve-return history)."""
+        n = max(len(symbols), 1)
+        if self.sizing_mode == "equal" or rets is None or rets.shape[1] < 2:
+            return {s: 1.0 / n for s in symbols}
+
+        nrows = len(rets)
+        window = min(self.weight_window, nrows)
+        # rebalance=1 + low warmup so the *last* bar carries fresh weights from
+        # the trailing window (the weight we'd hold live right now).
+        warmup = min(window, max(nrows - 1, 1))
+        weights_df = build_weights(
+            rets,
+            scheme=_SCHEME[self.sizing_mode],
+            window=window,
+            rebalance=1,
+            warmup=warmup,
+            w_max=self.w_max,
+            turnover_lambda=self.turnover_lambda,
+        )
+        last = weights_df.iloc[-1]
+        weights = {s: max(float(last.get(s, 0.0)), 0.0) for s in symbols}
+        total = sum(weights.values())
+        if total <= 0:
+            return {s: 1.0 / n for s in symbols}
+        return {s: v / total for s, v in weights.items()}
+
+    # ------------------------------------------------------------------
+    # Dynamic-risk overlays
+    # ------------------------------------------------------------------
+    def _risk_overlays(
+        self,
+        rets: pd.DataFrame | None,
+        weights: dict[str, float],
+        active: list[str],
+    ) -> dict[str, float]:
+        """Compose vol-regime, drawdown and correlation overlays into a single
+        gross-exposure multiplier, reusing the shared ``RiskManager`` logic."""
+        off = {
+            "vol_regime": 1.0,
+            "drawdown": 1.0,
+            "correlation": 1.0,
+            "var": 1.0,
+            "combined": 1.0,
+            "flat": False,
+        }
+        if rets is None or rets.empty:
+            return off
+        rp = self.risk_params
+
+        # Reconstruct the book equity curve from the weighted sleeves.
+        cur_w = pd.Series({s: weights.get(s, 0.0) for s in rets.columns})
+        book_ret = (rets * cur_w).sum(axis=1)
+        equity_curve = (1.0 + book_ret).cumprod()
+        peak = float(equity_curve.cummax().iloc[-1])
+        cur = float(equity_curve.iloc[-1])
+
+        # Drawdown de-risk via the shared state machine (HWM = book peak).
+        rm = RiskManager(params=rp, equity=peak)
+        rm.mark_to_market(cur)
+        dd_scale = rm.drawdown_scale()
+        flat = rm.derisk_flat()
+
+        # Vol-regime: percentile rank of recent realised book vol.
+        vol_scale = rm.vol_regime_scale(self._vol_rank(book_ret, rp))
+
+        # Correlation-aware combined sizing across the active cluster.
+        corr_scale = self._correlation_scale(active, rp)
+
+        # Portfolio VaR cap (empirical, opt-in).
+        var_scale = 1.0
+        if getattr(rp, "var_enable", False):
+            rm.set_var(historical_var(book_ret, getattr(rp, "var_confidence", 0.95)))
+            var_scale = rm.var_scale()
+
+        combined = vol_scale * dd_scale * corr_scale * var_scale
+        return {
+            "vol_regime": float(vol_scale),
+            "drawdown": float(dd_scale),
+            "correlation": float(corr_scale),
+            "var": float(var_scale),
+            "combined": float(combined),
+            "flat": bool(flat),
+        }
+
+    @staticmethod
+    def _vol_rank(book_ret: pd.Series, rp: RiskParams) -> float | None:
+        """Percentile of the latest realised vol within its own history."""
+        window = getattr(rp, "vol_regime_window", 20)
+        hist = getattr(rp, "vol_regime_hist", 252)
+        realised = book_ret.rolling(window).std().dropna()
+        if len(realised) < 2:
+            return None
+        recent = float(realised.iloc[-1])
+        tail = realised.iloc[-hist:]
+        return float((tail <= recent).mean())
+
+    def _correlation_scale(self, active: list[str], rp: RiskParams) -> float:
+        """Discount combined exposure when correlated sleeves signal together.
+
+        Mirrors ``RiskManager``'s correlation discount: each *additional*
+        correlated open name beyond the first cuts size by ``corr_combined_scale``
+        (e.g. BTC+ETH both long → ×0.5), floored at 0.1."""
+        if not getattr(rp, "corr_combined_enable", False):
+            return 1.0
+        correlated = [s for s in active if self._exchange_symbol(s) in CORR_GROUP]
+        n_extra = max(len(correlated) - 1, 0)
+        if n_extra <= 0:
+            return 1.0
+        discount = getattr(rp, "corr_combined_scale", 0.0)
+        return max(0.1, 1.0 - n_extra * discount)
+
+    # ------------------------------------------------------------------
+    # Plan / execute
+    # ------------------------------------------------------------------
+    def _desired_book(self, data: dict, equity: float) -> tuple[dict[str, float], dict]:
+        """Full desired signed-contract book keyed by exchange symbol, plus the
+        raw target rows.
+
+        Applies the configured sleeve weights and dynamic-risk overlays, and is
+        shared by :meth:`plan` and :meth:`target_book` so the persisted book and
+        the orders we execute toward it cannot diverge. As a side effect it
+        records ``last_weights`` / ``last_overlays`` / ``last_risk_scale`` for
+        observability."""
         targets = latest_target_positions(data, self.params)
-        capital_per_leg = equity / max(len(targets), 1)
+        symbols = list(targets.keys())
+        active = [s for s in symbols if abs(float(targets[s]["position"])) > 1e-9]
+
+        rets: pd.DataFrame | None = None
+        if self.sizing_mode != "equal" or self.dynamic_risk:
+            rets = sleeve_returns(data, self.params)
+            if rets.empty:
+                rets = None
+
+        weights = self._sleeve_weights(symbols, rets)
+        overlays = self._risk_overlays(rets, weights, active) if self.dynamic_risk else {}
+        risk_scale = float(overlays.get("combined", 1.0))
+        flat = bool(overlays.get("flat", False))
+
+        self.last_weights = weights
+        self.last_overlays = overlays
+        self.last_risk_scale = risk_scale
+        log.info(
+            "plan: mode=%s dynamic_risk=%s weights=%s risk_scale=%.3f flat=%s",
+            self.sizing_mode,
+            self.dynamic_risk,
+            {s: round(w, 3) for s, w in weights.items()},
+            risk_scale,
+            flat,
+        )
+
         book: dict[str, float] = {}
         for data_symbol, target in targets.items():
             symbol = self._exchange_symbol(data_symbol)
             price = float(data[data_symbol]["close"].iloc[-1])
-            book[symbol] = capital_per_leg * float(target["position"]) / price
-        return book
+            if flat:
+                desired = 0.0
+            else:
+                capital = equity * weights.get(data_symbol, 0.0) * risk_scale
+                desired = capital * float(target["position"]) / price
+            book[symbol] = desired
+        return book, targets
 
     def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
-        targets = latest_target_positions(data, self.params)
-        capital_per_leg = equity / max(len(targets), 1)
+        book, targets = self._desired_book(data, equity)
         orders = []
-        for data_symbol, target in targets.items():
+        for data_symbol in targets:
             symbol = self._exchange_symbol(data_symbol)
             state = self.broker.get_position_state(symbol)
             if state.status == PositionStatus.UNKNOWN:
@@ -57,8 +291,7 @@ class TsmomTrader:
             live_size = float(pos.get("contracts", 0) or 0)
             live_side = str(pos.get("side", "")).lower()
             current = -live_size if live_side in {"short", "sell"} else live_size
-            price = float(data[data_symbol]["close"].iloc[-1])
-            desired = capital_per_leg * float(target["position"]) / price
+            desired = book[symbol]
             delta = desired - current
             if abs(delta) < 0.0001:
                 continue
