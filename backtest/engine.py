@@ -28,6 +28,7 @@ from config.settings import (
 from backtest.execution import CostModel
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
+from risk.manager import RiskManager, historical_var
 from utils.logger import get_logger
 
 log = get_logger("backtest")
@@ -324,6 +325,49 @@ def _adx_scale(rp, adx_value: float | None) -> float:
     return 1.0
 
 
+# ── Dynamic-risk overlay columns ────────────────────────────────────────────
+
+
+def _pct_rank_last(w: np.ndarray) -> float:
+    """Percentile rank of the last (current) value within window ``w`` —
+    fraction of valid observations ≤ current. NaN-robust; causal."""
+    cur = w[-1]
+    valid = w[~np.isnan(w)]
+    if cur != cur or valid.size < 2:  # NaN current / too little data
+        return np.nan
+    return float((valid <= cur).sum()) / valid.size
+
+
+def _add_risk_overlays(df: pd.DataFrame, rp) -> pd.DataFrame:
+    """Attach causal ``rvol_rank`` (realized-vol percentile) and ``var1d``
+    (1-day historical-sim VaR) columns used by the dynamic-risk overlays.
+
+    Both are leak-free (use only information up to each bar) and filled with
+    neutral values (rank 0.5, VaR 0.0) so they never drop rows. The columns
+    are always computed but only *read* when the matching overlay flag is on,
+    so an overlays-off run is identical to the pre-overlay engine.
+    """
+    df = df.copy()
+    win_v = getattr(rp, "vol_regime_window", 20)
+    hist_v = getattr(rp, "vol_regime_hist", 252)
+    ret = df["close"].pct_change()
+    rvol = ret.rolling(win_v).std()
+    df["rvol_rank"] = rvol.rolling(hist_v).apply(_pct_rank_last, raw=True).fillna(0.5)
+    conf = getattr(rp, "var_confidence", 0.95)
+    win = getattr(rp, "var_window", 252)
+    if isinstance(df.index, pd.DatetimeIndex):
+        daily = df["close"].resample("1D").last()
+        dret = daily.pct_change()
+        var_daily = dret.rolling(win).apply(lambda w: historical_var(w, conf), raw=True)
+        df["var1d"] = var_daily.reindex(df.index, method="ffill").fillna(0.0)
+    else:  # no datetime index → 24-bar "day" proxy
+        dret = df["close"].pct_change(24)
+        df["var1d"] = (
+            dret.rolling(win * 24).apply(lambda w: historical_var(w, conf), raw=True).fillna(0.0)
+        )
+    return df
+
+
 # ── Core engine ───────────────────────────────────────────────────────────────
 
 
@@ -388,6 +432,9 @@ def run_backtest(
             n_positions=0,
         )
 
+    # Dynamic-risk overlay columns (leak-free; only read when flags on)
+    df = _add_risk_overlays(df, rp)
+
     slippage = slippage_bps / 10_000
     fee_rate = fee_bps / 10_000  # taker: entries + market exits
     maker_rate = maker_bps / 10_000  # maker: resting TP limit exits
@@ -411,6 +458,11 @@ def run_backtest(
 
     equity = initial_equity  # realized (cash) equity — drives sizing & circuit breakers
     peak_equity = initial_equity
+    # RiskManager drives the dynamic-risk overlays (VaR cap, drawdown de-risk,
+    # vol-regime sizing). Its state is updated at the END of each bar and read
+    # on the NEXT bar, so every overlay decision is leak-free. With all overlay
+    # flags off, every multiplier is 1.0 and behaviour is identical to before.
+    rm = RiskManager(params=rp, equity=initial_equity)
     trades: list[Trade] = []
     # Mark-to-market equity curve: realized equity + unrealised PnL of any open
     # position, sampled every bar. This captures open-position drawdown that a
@@ -660,6 +712,12 @@ def run_backtest(
                 exit_price = row["close"] * (1 - slippage if side == "long" else 1 + slippage)
                 exit_reason = "time_exit"
 
+            # Drawdown de-risk: force flat in a deep drawdown (state from prev
+            # bar → fill at this bar's open). Market exit (taker).
+            if exit_price is None and rm.derisk_flat():
+                exit_price = row["open"] * (1 - slippage if side == "long" else 1 + slippage)
+                exit_reason = "derisk"
+
             if exit_price is not None:
                 size_exit = position["size"]
                 # Market (taker) exits — SL / signal flip / liquidation / time —
@@ -758,12 +816,26 @@ def run_backtest(
                 if dd > rp.max_total_dd:
                     continue
 
+                # Dynamic-risk: don't open while the drawdown overlay says flat
+                if rm.derisk_flat():
+                    continue
+
                 # (consecutive-loss pause handled via consec_pause_remaining check above)
 
                 adx_val = prev.get("adx", float("nan"))
                 adx_scale = _adx_scale(rp, None if pd.isna(adx_val) else adx_val)
                 risk_amount = equity * rp.risk_per_trade * adx_scale
+                # Dynamic-risk overlays (leak-free: rm state + prev-bar vol rank).
+                # All multipliers are 1.0 when their flags are off.
+                vol_rank = prev.get("rvol_rank", float("nan"))
+                risk_amount *= rm.vol_regime_scale(vol_rank)
+                risk_amount *= rm.drawdown_scale()
+                risk_amount *= rm.var_scale()
+                if risk_amount <= 0:
+                    continue
                 size = risk_amount / stop_dist
+                if size <= 0:
+                    continue
 
                 # Partial TP levels
                 use_partial = getattr(p, "partial_tp_enable", False)
@@ -833,7 +905,14 @@ def run_backtest(
             bars_in_market += 1
         else:
             unrealised = 0.0
-        equity_curve.append((ts, equity + unrealised))
+        mtm = equity + unrealised
+        equity_curve.append((ts, mtm))
+
+        # Update dynamic-risk state at END of bar (consumed on the NEXT bar →
+        # leak-free): MTM drives the drawdown de-risk state machine; the causal
+        # 1-day VaR estimate drives the VaR cap.
+        rm.mark_to_market(mtm)
+        rm.set_var(float(row.get("var1d", 0.0)))
 
     # Force-close any open position at last bar
     if position is not None:
@@ -890,3 +969,350 @@ def run_backtest(
         total_bars=len(df) - 1,
         n_positions=n_positions,
     )
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# Multi-symbol portfolio backtest (shared equity + shared RiskManager)
+# ══════════════════════════════════════════════════════════════════════════
+
+
+def _max_drawdown(curve: pd.Series) -> float:
+    peak = curve.cummax()
+    return float(((curve - peak) / peak).min()) if len(curve) else 0.0
+
+
+def run_portfolio_backtest(
+    dfs: dict,
+    params=None,
+    risk_params=None,
+    initial_equity: float = 10_000.0,
+    slippage_bps: int = SLIPPAGE_BPS,
+    fee_bps: float = TAKER_FEE_BPS,
+    maker_bps: float = MAKER_FEE_BPS,
+    funding_bps: float = FUNDING_BPS,
+) -> dict:
+    """Event-driven backtest over MULTIPLE symbols sharing ONE equity pool and
+    ONE RiskManager. This is what makes the portfolio-VaR and correlation-aware
+    overlays meaningful: correlated names compete for one risk budget, the VaR
+    cap is computed on the *combined* book's mark-to-market curve, and
+    co-triggering correlated entries are discounted against each other.
+
+    Mechanics mirror ``run_backtest`` (next-open fills + slippage, taker/maker
+    fees, funding, trailing/BE stop, partial-TP, drawdown de-risk) but with a
+    shared cash balance. Returns a dict: ``equity_curve`` (shared MTM Series),
+    ``trades`` (all symbols), ``per_symbol`` (per-symbol trade lists),
+    ``metrics``.
+    """
+    p = params or STRATEGY
+    rp = risk_params or RISK
+    slippage = slippage_bps / 10_000
+    fee_rate = fee_bps / 10_000
+    maker_rate = maker_bps / 10_000
+    funding_rate = funding_bps / 10_000
+    funding_hours = set(FUNDING_HOURS)
+
+    # Prepare + align each symbol on the common timeline.
+    prepped = {}
+    for sym, raw in dfs.items():
+        d = add_indicators(raw, p)
+        sig = generate_signals(d, p)
+        d = d.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
+        if len(d) == 0:
+            continue
+        d = _add_risk_overlays(d, rp)
+        prepped[sym] = d
+    if not prepped:
+        return {
+            "equity_curve": pd.Series(dtype=float),
+            "trades": [],
+            "per_symbol": {},
+            "metrics": {"error": "no data"},
+        }
+
+    common = None
+    for d in prepped.values():
+        common = d.index if common is None else common.intersection(d.index)
+    common = common.sort_values()  # type: ignore[union-attr]
+    if len(common) < 3:
+        return {
+            "equity_curve": pd.Series(dtype=float),
+            "trades": [],
+            "per_symbol": {},
+            "metrics": {"error": "no overlap"},
+        }
+    aligned = {sym: d.loc[common] for sym, d in prepped.items()}
+
+    rm = RiskManager(params=rp, equity=initial_equity)
+    equity = initial_equity
+    positions: dict = {}
+    cooldown: dict = {sym: 0 for sym in aligned}
+    trades: list[Trade] = []
+    per_symbol: dict = {sym: [] for sym in aligned}
+    eq_times, eq_vals = [], []
+    mtm_hist: list[float] = []
+    n = len(common)
+
+    def _unrealised(at_i):
+        u = 0.0
+        for sym, pos in positions.items():
+            close = aligned[sym].iloc[at_i]["close"]
+            d = 1 if pos["side"] == "long" else -1
+            u += d * (close - pos["entry"]) * pos["size"]
+        return u
+
+    for i in range(1, n):
+        ts = common[i]
+        for sym in cooldown:
+            if cooldown[sym] > 0:
+                cooldown[sym] -= 1
+
+        # ---- manage open positions ----
+        for sym in list(positions.keys()):
+            pos = positions[sym]
+            row = aligned[sym].iloc[i]
+            prev = aligned[sym].iloc[i - 1]
+            side = pos["side"]
+            hi, lo, atr_now = row["high"], row["low"], row["atr"]
+
+            if funding_rate > 0 and _is_funding_bar(ts, funding_hours):
+                f = funding_rate * row["close"] * pos["size"]
+                equity -= f
+                pos["funding_unallocated"] += f
+
+            if p.trail_enable and not pd.isna(atr_now) and atr_now > 0:
+                sl_dist = pos["sl_dist"]
+                if side == "long":
+                    pos["best_price"] = max(pos["best_price"], hi)
+                    if (
+                        not pos["be_triggered"]
+                        and pos["best_price"] >= pos["entry"] + p.trail_be_r * sl_dist
+                    ):
+                        pos["sl"] = max(pos["sl"], pos["entry"])
+                        pos["be_triggered"] = True
+                    if pos["be_triggered"]:
+                        pos["sl"] = max(pos["sl"], pos["best_price"] - p.trail_atr_mult * atr_now)
+                else:
+                    pos["best_price"] = min(pos["best_price"], lo)
+                    if (
+                        not pos["be_triggered"]
+                        and pos["best_price"] <= pos["entry"] - p.trail_be_r * sl_dist
+                    ):
+                        pos["sl"] = min(pos["sl"], pos["entry"])
+                        pos["be_triggered"] = True
+                    if pos["be_triggered"]:
+                        pos["sl"] = min(pos["sl"], pos["best_price"] + p.trail_atr_mult * atr_now)
+
+            # partial TP1
+            if not pos["tp1_hit"] and pos["tp1"] is not None:
+                tp1_p = pos["tp1"]
+                if (side == "long" and hi >= tp1_p) or (side == "short" and lo <= tp1_p):
+                    tp1_size = pos["size"] * getattr(p, "partial_tp1_pct", 0.5)
+                    fill = tp1_p * (1 - slippage if side == "long" else 1 + slippage)
+                    d = 1 if side == "long" else -1
+                    pnl1 = d * (fill - pos["entry"]) * tp1_size
+                    exit_fee1 = fill * tp1_size * maker_rate
+                    entry_fee1 = pos["entry_fee"] * (tp1_size / pos["entry_size"])
+                    pos["entry_fee_unallocated"] -= entry_fee1
+                    leg_funding = pos["funding_unallocated"] * (tp1_size / pos["size"])
+                    pos["funding_unallocated"] -= leg_funding
+                    equity += pnl1 - exit_fee1
+                    trades.append(
+                        Trade(
+                            symbol=sym,
+                            side=side,
+                            entry_time=pos["entry_time"],
+                            entry_price=pos["entry"],
+                            exit_time=ts,
+                            exit_price=fill,
+                            size=tp1_size,
+                            sl=pos["sl"],
+                            tp=tp1_p,
+                            exit_reason="tp1",
+                            initial_sl=pos["initial_sl"],
+                            initial_tp=pos["initial_tp"],
+                            fee=exit_fee1 + entry_fee1,
+                            funding=leg_funding,
+                        )
+                    )
+                    per_symbol[sym].append(trades[-1])
+                    pos["size"] -= tp1_size
+                    pos["sl"] = pos["entry"]
+                    pos["tp"] = pos["tp2"] if pos["tp2"] else pos["tp"]
+                    pos["tp1_hit"] = True
+                    pos["be_triggered"] = True
+                    pos["best_price"] = fill
+
+            exit_price = exit_reason = None
+            if side == "long":
+                tp_val = pos["tp"]
+                if pos["tp1_hit"] and hi >= tp_val:
+                    exit_price, exit_reason = tp_val * (1 - slippage), "tp2"
+                elif lo <= pos["sl"]:
+                    exit_price, exit_reason = pos["sl"] * (1 - slippage), "sl"
+                elif not pos["tp1_hit"] and hi >= tp_val:
+                    exit_price, exit_reason = tp_val * (1 - slippage), "tp"
+                elif prev["signal"] == -1:
+                    exit_price, exit_reason = row["open"] * (1 - slippage), "signal_exit"
+            else:
+                tp_val = pos["tp"]
+                if pos["tp1_hit"] and lo <= tp_val:
+                    exit_price, exit_reason = tp_val * (1 + slippage), "tp2"
+                elif hi >= pos["sl"]:
+                    exit_price, exit_reason = pos["sl"] * (1 + slippage), "sl"
+                elif not pos["tp1_hit"] and lo <= tp_val:
+                    exit_price, exit_reason = tp_val * (1 + slippage), "tp"
+                elif prev["signal"] == 1:
+                    exit_price, exit_reason = row["open"] * (1 + slippage), "signal_exit"
+
+            if exit_price is None and rm.derisk_flat():
+                exit_price = row["open"] * (1 - slippage if side == "long" else 1 + slippage)
+                exit_reason = "derisk"
+            if exit_price is None and i == n - 1:
+                exit_price, exit_reason = row["close"], "eod"
+
+            if exit_price is not None:
+                d = 1 if side == "long" else -1
+                pnl = d * (exit_price - pos["entry"]) * pos["size"]
+                exit_rate = maker_rate if exit_reason in ("tp", "tp1", "tp2") else fee_rate
+                exit_fee = exit_price * pos["size"] * exit_rate
+                leg_fee = exit_fee + pos["entry_fee_unallocated"]
+                equity += pnl - exit_fee
+                trades.append(
+                    Trade(
+                        symbol=sym,
+                        side=side,
+                        entry_time=pos["entry_time"],
+                        entry_price=pos["entry"],
+                        exit_time=ts,
+                        exit_price=exit_price,
+                        size=pos["size"],
+                        sl=pos["sl"],
+                        tp=pos["tp"],
+                        exit_reason=exit_reason or "unknown",
+                        initial_sl=pos["initial_sl"],
+                        initial_tp=pos["initial_tp"],
+                        fee=leg_fee,
+                        funding=pos["funding_unallocated"],
+                    )
+                )
+                per_symbol[sym].append(trades[-1])
+                del positions[sym]
+                cooldown[sym] = getattr(p, "cooldown_bars", 0)
+
+        # ---- entries for flat symbols ----
+        for sym in aligned:
+            if sym in positions or cooldown[sym] > 0:
+                continue
+            row = aligned[sym].iloc[i]
+            prev = aligned[sym].iloc[i - 1]
+            sig_val = prev["signal"]
+            if sig_val == 0:
+                continue
+            if len(positions) >= getattr(rp, "max_open_trades", 99):
+                continue
+            if rm.derisk_flat():
+                continue
+            side = "long" if sig_val == 1 else "short"
+            atr_val = prev["atr"]
+            if pd.isna(atr_val) or atr_val == 0:
+                continue
+            entry = row["open"] * (1 + slippage if side == "long" else 1 - slippage)
+            sl_mult = _adaptive_sl_mult(prev.get("atr_pct_rank", float("nan")), p)
+            tp_mult = sl_mult * (p.atr_tp_mult / p.atr_sl_mult)
+            stop_dist = sl_mult * atr_val
+            if stop_dist == 0 or (tp_mult * atr_val) / stop_dist < rp.min_rrr - 0.01:
+                continue
+            sl = entry - stop_dist if side == "long" else entry + stop_dist
+            tp = entry + tp_mult * atr_val if side == "long" else entry - tp_mult * atr_val
+            # shared-risk sizing with overlays + correlation discount (rm sees
+            # the other open positions, so correlated co-entries are discounted)
+            rm.open_positions = {s: object() for s in positions}
+            size = rm.size_position(
+                entry,
+                sl,
+                symbol=sym,
+                adx_value=(None if pd.isna(prev.get("adx", float("nan"))) else prev.get("adx")),
+                vol_rank=prev.get("rvol_rank", float("nan")),
+            )
+            if size <= 0:
+                continue
+            size = min(size, equity / entry)  # never exceed full-equity notional per name
+            if size <= 0:
+                continue
+            use_partial = getattr(p, "partial_tp_enable", False)
+            tp1 = tp2 = None
+            if use_partial:
+                tp1 = (
+                    entry + getattr(p, "partial_tp1_r", 1.5) * stop_dist
+                    if side == "long"
+                    else entry - getattr(p, "partial_tp1_r", 1.5) * stop_dist
+                )
+                tp2 = (
+                    entry + getattr(p, "partial_tp2_r", 3.0) * stop_dist
+                    if side == "long"
+                    else entry - getattr(p, "partial_tp2_r", 3.0) * stop_dist
+                )
+            entry_fee = entry * size * fee_rate
+            equity -= entry_fee
+            positions[sym] = {
+                "side": side,
+                "entry": entry,
+                "sl": sl,
+                "tp": tp,
+                "initial_sl": sl,
+                "initial_tp": tp,
+                "tp1": tp1,
+                "tp2": tp2,
+                "tp1_hit": False,
+                "size": size,
+                "entry_size": size,
+                "entry_fee": entry_fee,
+                "entry_fee_unallocated": entry_fee,
+                "funding_unallocated": 0.0,
+                "entry_time": ts,
+                "entry_bar": i,
+                "sl_dist": stop_dist,
+                "best_price": entry,
+                "be_triggered": False,
+            }
+
+        # ---- end-of-bar mark-to-market + overlay state ----
+        mtm = equity + _unrealised(i)
+        eq_times.append(ts)
+        eq_vals.append(mtm)
+        rm.mark_to_market(mtm)
+        # portfolio-level VaR from the shared MTM curve (daily-sampled, causal)
+        mtm_hist.append(mtm)
+        if getattr(rp, "var_enable", False) and len(mtm_hist) >= 48:
+            arr = np.asarray(mtm_hist[::24], dtype=float)
+            if arr.size >= 3:
+                dret = np.diff(arr) / arr[:-1]
+                rm.set_var(
+                    historical_var(
+                        dret[-getattr(rp, "var_window", 252) :], getattr(rp, "var_confidence", 0.95)
+                    )
+                )
+
+    equity_curve = pd.Series(eq_vals, index=pd.DatetimeIndex(eq_times, name="ts"))
+    rets = equity_curve.pct_change().dropna()
+    sharpe_daily = 0.0
+    if isinstance(equity_curve.index, pd.DatetimeIndex) and len(equity_curve) > 2:
+        daily = equity_curve.resample("1D").last().ffill()
+        dret = daily.pct_change().dropna()
+        if len(dret) > 1 and dret.std() > 0:
+            sharpe_daily = float(dret.mean() / dret.std() * np.sqrt(365))
+    metrics = {
+        "total_return": (
+            float(equity_curve.iloc[-1] / equity_curve.iloc[0] - 1.0) if len(equity_curve) else 0.0
+        ),
+        "sharpe_daily": sharpe_daily,
+        "max_drawdown": _max_drawdown(equity_curve),
+        "n_trades": len(trades),
+        "final_equity": float(equity_curve.iloc[-1]) if len(equity_curve) else initial_equity,
+    }
+    return {
+        "equity_curve": equity_curve,
+        "trades": trades,
+        "per_symbol": per_symbol,
+        "metrics": metrics,
+    }

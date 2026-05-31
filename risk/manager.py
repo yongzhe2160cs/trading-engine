@@ -15,11 +15,28 @@ import math
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional
+import numpy as np
 from config.settings import RISK as R, CORR_GROUP
 from config.settings import RiskParams
 from utils.logger import get_logger
 
 log = get_logger("risk")
+
+
+def historical_var(returns, confidence: float = 0.95) -> float:
+    """One-period Value-at-Risk via historical simulation.
+
+    Returns the magnitude (a non-negative fraction) of the loss at the
+    ``confidence`` quantile of the empirical return distribution. A book with
+    only gains in the left tail has zero VaR. NaNs are ignored; fewer than two
+    observations returns 0.0.
+    """
+    r = np.asarray(returns, dtype=float)
+    r = r[~np.isnan(r)]
+    if r.size < 2:
+        return 0.0
+    q = np.percentile(r, (1.0 - confidence) * 100.0)
+    return float(max(0.0, -q))
 
 
 @dataclass
@@ -75,6 +92,9 @@ class RiskManager:
     _symbol_daily_pnl: dict = field(default_factory=dict)
     # Consecutive-loss counter
     _consec_losses: int = field(init=False, default=0)
+    # --- dynamic-risk overlay state ---
+    _last_var: float = field(init=False, default=0.0)
+    _derisk_state: str = field(init=False, default="full")
 
     def __post_init__(self):
         self._peak_equity = self.equity
@@ -101,6 +121,83 @@ class RiskManager:
             self._day = today
         self.equity = new_equity
         self._peak_equity = max(self._peak_equity, new_equity)
+        self._update_derisk(new_equity)
+
+    # ------------------------------------------------------------------
+    # Dynamic-risk overlays (all opt-in via RiskParams; no-ops when off)
+    # ------------------------------------------------------------------
+
+    def mark_to_market(self, mtm_equity: float) -> None:
+        """Update the high-water mark and drawdown-de-risk state from a
+        mark-to-market equity reading WITHOUT changing realised ``equity``
+        (which drives position sizing). Call this every bar with open-position
+        MTM so de-risking reacts to unrealised drawdown, not just closes."""
+        if mtm_equity > self._peak_equity:
+            self._peak_equity = mtm_equity
+        self._update_derisk(mtm_equity)
+
+    def set_var(self, var: float) -> None:
+        """Record the latest estimated 1-day portfolio VaR (positive fraction)."""
+        self._last_var = max(0.0, float(var))
+
+    def var_scale(self) -> float:
+        """Multiplier (≤1) that brings projected VaR back to ``var_limit``."""
+        if not getattr(self.params, "var_enable", False):
+            return 1.0
+        limit = getattr(self.params, "var_limit", 0.0)
+        if limit <= 0 or self._last_var <= limit:
+            return 1.0
+        return limit / self._last_var
+
+    def _update_derisk(self, eq: float) -> None:
+        """Graduated drawdown de-risk state machine with HWM-reset hysteresis."""
+        if not getattr(self.params, "dd_scale_enable", False):
+            self._derisk_state = "full"
+            return
+        peak = self._peak_equity
+        dd = (peak - eq) / peak if peak > 0 else 0.0
+        hard = getattr(self.params, "dd_hard", 0.15)
+        soft = getattr(self.params, "dd_soft", 0.10)
+        if dd >= hard:
+            self._derisk_state = "flat"
+        elif dd >= soft and self._derisk_state == "full":
+            self._derisk_state = "soft"
+        # Full size only resumes once equity reclaims the high-water mark.
+        if eq >= peak - 1e-9:
+            self._derisk_state = "full"
+
+    def drawdown_scale(self) -> float:
+        """Size multiplier from the drawdown-de-risk state (1.0 / soft / 0.0)."""
+        if not getattr(self.params, "dd_scale_enable", False):
+            return 1.0
+        if self._derisk_state == "flat":
+            return 0.0
+        if self._derisk_state == "soft":
+            return getattr(self.params, "dd_soft_scale", 0.50)
+        return 1.0
+
+    def derisk_flat(self) -> bool:
+        """True when the drawdown overlay says go flat (close & stop trading)."""
+        if not getattr(self.params, "dd_scale_enable", False):
+            return False
+        return self._derisk_state == "flat"
+
+    def vol_regime_scale(self, vol_rank: float | None) -> float:
+        """Size multiplier from the realized-vol percentile regime."""
+        if not getattr(self.params, "vol_regime_enable", False) or vol_rank is None:
+            return 1.0
+        if vol_rank != vol_rank:  # NaN
+            return 1.0
+        hi_pct = getattr(self.params, "vol_regime_hi_pct", 0.75)
+        lo_pct = getattr(self.params, "vol_regime_lo_pct", 0.25)
+        cap = getattr(self.params, "vol_regime_cap", 2.0)
+        if vol_rank >= hi_pct:
+            scale = getattr(self.params, "vol_regime_hi_scale", 0.50)
+        elif vol_rank <= lo_pct:
+            scale = getattr(self.params, "vol_regime_lo_scale", 1.50)
+        else:
+            scale = 1.0
+        return min(scale, cap)
 
     def record_trade_pnl(self, symbol: str, pnl: float) -> None:
         """Call after each closed trade to update per-symbol P&L and streak counter."""
@@ -166,6 +263,7 @@ class RiskManager:
         sl: float,
         symbol: str | None = None,
         adx_value: float | None = None,
+        vol_rank: float | None = None,
     ) -> float:
         """
         Calculate position size in base-currency units.
@@ -173,16 +271,24 @@ class RiskManager:
         Adjustments applied in order:
           1. Correlation discount  — reduce when a correlated position is open
           2. ADX-strength scaling  — increase size proportionally to trend strength
-        Returns 0.0 if stop distance is zero.
+          3. Volatility-regime     — shrink in high-vol, grow in low-vol regimes
+          4. Drawdown de-risk      — graduated cut (½ / flat) by drawdown band
+          5. Portfolio-VaR cap     — proportional cut when 1-day VaR > limit
+        Returns 0.0 if stop distance is zero (or de-risk says go flat).
         """
         stop_dist = abs(entry - sl)
         if stop_dist == 0:
             return 0.0
         risk_amount = self.equity * self.params.risk_per_trade
 
-        # Correlation discount
+        # 1. Correlation discount. The legacy `corr_discount` and the
+        #    `corr_combined_enable` overlay are the same mechanism — when a
+        #    correlated name is already open, doubling up is discounted.
         if symbol is not None:
-            discount = getattr(self.params, "corr_discount", 0.0)
+            if getattr(self.params, "corr_combined_enable", False):
+                discount = getattr(self.params, "corr_combined_scale", 0.0)
+            else:
+                discount = getattr(self.params, "corr_discount", 0.0)
             if discount > 0:
                 n_corr = sum(
                     1
@@ -194,7 +300,7 @@ class RiskManager:
                     risk_amount *= factor
                     log.debug(f"Correlation discount {factor:.0%} applied for {symbol}")
 
-        # ADX-strength scaling: size up proportionally to trend strength
+        # 2. ADX-strength scaling: size up proportionally to trend strength
         if adx_value is not None and getattr(self.params, "adx_size_scale", False):
             adx_ref = getattr(self.params, "adx_threshold_ref", 25.0)
             max_mult = getattr(self.params, "adx_size_scale_max", 1.5)
@@ -203,6 +309,17 @@ class RiskManager:
                 risk_amount *= scale
                 log.debug(f"ADX scaling {scale:.2f}× (ADX={adx_value:.1f}, ref={adx_ref})")
 
+        # 3. Volatility-regime sizing
+        risk_amount *= self.vol_regime_scale(vol_rank)
+
+        # 4. Drawdown-based de-risking
+        risk_amount *= self.drawdown_scale()
+
+        # 5. Portfolio-VaR proportional cap
+        risk_amount *= self.var_scale()
+
+        if risk_amount <= 0:
+            return 0.0
         size = risk_amount / stop_dist
         return math.floor(size * 10_000) / 10_000
 
