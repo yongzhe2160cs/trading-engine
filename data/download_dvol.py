@@ -26,6 +26,8 @@ On total failure it exits non-zero so callers can detect the offline case.
 from __future__ import annotations
 import argparse
 import csv
+import math
+import re
 import sys
 import time
 import json
@@ -40,6 +42,25 @@ _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 _RES = {"1h": 3600, "4h": 14400, "1d": 86400}
 # Deribit caps a single response at ~1000 candles; page in windows under that.
 _PAGE_CANDLES = 900
+MAX_HISTORY_DAYS = 3650
+
+
+def _validate_row(row) -> list:
+    if not isinstance(row, (list, tuple)) or len(row) < 5:
+        raise ValueError("DVOL payload contains a malformed candle")
+    if isinstance(row[0], bool):
+        raise ValueError("DVOL payload contains an invalid timestamp")
+    try:
+        timestamp = int(row[0])
+        values = [float(value) for value in row[1:5]]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("DVOL payload contains a malformed candle") from exc
+    open_, high, low, close = values
+    if timestamp < 0 or not all(math.isfinite(value) for value in values):
+        raise ValueError("DVOL payload contains an invalid candle")
+    if min(values) <= 0 or high < max(open_, low, close) or low > min(open_, high, close):
+        raise ValueError("DVOL payload contains an invalid candle")
+    return [timestamp, open_, high, low, close]
 
 
 def _fetch(currency: str, res_s: int, start_ms: int, end_ms: int) -> list[list]:
@@ -59,17 +80,30 @@ def _fetch(currency: str, res_s: int, start_ms: int, end_ms: int) -> list[list]:
 
 
 def download(currency: str, interval: str, start_ms: int, out_dir: Path) -> int:
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z0-9]{1,10}", currency):
+        raise ValueError("currency must contain 1-10 uppercase letters or digits")
+    if interval not in _RES:
+        raise ValueError(f"unsupported interval: {interval}")
+    if not isinstance(start_ms, int) or isinstance(start_ms, bool) or start_ms < 0:
+        raise ValueError("start_ms must be a non-negative integer")
     res_s = _RES[interval]
     step_ms = res_s * 1000
     window_ms = _PAGE_CANDLES * step_ms
     now_ms = int(time.time() * 1000)
+    if start_ms >= now_ms:
+        raise ValueError("start_ms must be before the current time")
+    if now_ms - start_ms > MAX_HISTORY_DAYS * 86_400_000:
+        raise ValueError(f"history range must not exceed {MAX_HISTORY_DAYS} days")
     rows: dict[int, list] = {}
     cursor = start_ms
     while cursor < now_ms:
         end = min(cursor + window_ms, now_ms)
         page = _fetch(currency, res_s, cursor, end)
+        if not isinstance(page, list):
+            raise ValueError("DVOL payload must be a list")
         for c in page:
-            rows[int(c[0])] = c  # [ts, o, h, l, c]
+            normalized = _validate_row(c)
+            rows[normalized[0]] = normalized  # [ts, o, h, l, c]
         cursor = end + step_ms
         time.sleep(0.2)  # be polite
 
