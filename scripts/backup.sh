@@ -82,7 +82,11 @@ for db in "${SQLITE_FILES[@]}"; do
     "${PYTHON}" - "${src}" "${SNAP}/${db}" <<'PY'
 import sqlite3, sys
 src, dst = sys.argv[1], sys.argv[2]
-s = sqlite3.connect(src)
+# timeout=30 sets a 30s busy-timeout: if the live daemon holds a write lock when
+# the backup starts, wait for it instead of failing the cron job with the
+# default 5s "database is locked". The backup API itself also retries busy pages
+# within this window.
+s = sqlite3.connect(src, timeout=30)
 d = sqlite3.connect(dst)
 with d:
     s.backup(d)          # consistent snapshot, safe while the writer is live
