@@ -1,0 +1,41 @@
+# The 24/7 guarded TSMOM daily-rebalance daemon.
+#
+# Install (see deploy/systemd/README.md):
+#   sudo cp deploy/systemd/*.service deploy/systemd/*.target /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now trading-engine.target
+#
+# Secrets are loaded from /opt/trading-engine/.env at runtime — never baked into
+# the unit. `-` prefix means the service still starts if the file is absent.
+[Unit]
+Description=Antigravity TSMOM trading daemon
+After=network-online.target
+Wants=network-online.target
+# Don't thrash on a crash loop: give up if it restarts >5 times in 5 min.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trader
+Group=trader
+WorkingDirectory=/opt/trading-engine
+EnvironmentFile=-/opt/trading-engine/.env
+# Dry-run on testnet by DEFAULT. To go live, override this line in a drop-in:
+#   sudo systemctl edit trading-trader.service
+# and set ExecStart to append:  --execute --mainnet --confirm-live YES
+ExecStart=/opt/trading-engine/.venv/bin/python run_tsmom_daemon.py
+Restart=always
+RestartSec=10
+# Log to journald (journalctl -u trading-trader -f).
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trading-trader
+# Hardening — the daemon only needs to write its own state dirs.
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/trading-engine/data /opt/trading-engine/logs /opt/trading-engine/results
+
+[Install]
+WantedBy=trading-engine.target

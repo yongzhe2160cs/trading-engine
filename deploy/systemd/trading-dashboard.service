@@ -1,0 +1,30 @@
+# The FastAPI dashboard / API on port 8080.
+[Unit]
+Description=Antigravity trading dashboard (FastAPI on :8080)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trader
+Group=trader
+WorkingDirectory=/opt/trading-engine
+EnvironmentFile=-/opt/trading-engine/.env
+# Bind 0.0.0.0 so the port is reachable; put a reverse proxy / firewall in
+# front of it for any public exposure. /health is served for uptime checks.
+ExecStart=/opt/trading-engine/.venv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trading-dashboard
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/trading-engine/data /opt/trading-engine/logs /opt/trading-engine/results
+
+[Install]
+WantedBy=trading-engine.target

@@ -1,0 +1,9 @@
+# Groups the trading-engine units so the whole stack can be started, stopped and
+# enabled together:  systemctl {start,stop,enable} trading-engine.target
+[Unit]
+Description=Antigravity trading engine (trader + dashboard + monitor)
+Wants=trading-trader.service trading-dashboard.service trading-monitor.service
+After=trading-trader.service trading-dashboard.service trading-monitor.service
+
+[Install]
+WantedBy=multi-user.target
