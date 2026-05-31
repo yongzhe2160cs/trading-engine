@@ -1150,8 +1150,14 @@ def run_portfolio_backtest(
                     if pos["be_triggered"]:
                         pos["sl"] = min(pos["sl"], pos["best_price"] + p.trail_atr_mult * atr_now)
 
+            # Does this bar also touch the stop? OHLC hides the intrabar path,
+            # so a bar that touches BOTH the stop and TP1 is resolved as the
+            # adverse stop — the favourable partial is NOT booked (mirrors the
+            # `not sl_hit` guard in run_backtest).
+            sl_hit = (side == "long" and lo <= pos["sl"]) or (side == "short" and hi >= pos["sl"])
+
             # partial TP1
-            if not pos["tp1_hit"] and pos["tp1"] is not None:
+            if not sl_hit and not pos["tp1_hit"] and pos["tp1"] is not None:
                 tp1_p = pos["tp1"]
                 if (side == "long" and hi >= tp1_p) or (side == "short" and lo <= tp1_p):
                     tp1_size = pos["size"] * getattr(p, "partial_tp1_pct", 0.5)

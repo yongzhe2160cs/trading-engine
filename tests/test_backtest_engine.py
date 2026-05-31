@@ -221,6 +221,47 @@ class TestRunBacktest:
         )
         assert [t.exit_reason for t in out["trades"]] == ["tp1", "sl"]
 
+    def test_portfolio_stop_preempts_partial_tp1_same_bar(self, monkeypatch):
+        # If a single bar touches BOTH the initial stop and the TP1 partial
+        # target, the portfolio engine must book the adverse full stop — NOT
+        # the favourable half-profit-then-breakeven path. Regression for the
+        # engine that booked TP1 unconditionally before the stop block (the
+        # same optimistic look-ahead the run_backtest `not sl_hit` guard
+        # prevents). With the fix the trade exits once as ["sl"].
+        import backtest.engine as engine
+
+        idx = pd.date_range("2026-01-01", periods=3, freq="1h", tz="UTC")
+        df = pd.DataFrame(
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 104],  # bar2 reaches TP1 (103)
+                "low": [100, 100, 97],  # bar2 also pierces the initial SL (98)
+                "close": [100, 100, 100],
+                "volume": [1, 1, 1],
+                "atr": [2, 2, 2],
+            },
+            index=idx,
+        )
+        sig = pd.DataFrame({"signal": [1, 0, 0], "sl_price": np.nan, "tp_price": np.nan}, index=idx)
+        monkeypatch.setattr(engine, "add_indicators", lambda raw, p: raw)
+        monkeypatch.setattr(engine, "generate_signals", lambda raw, p: sig)
+        monkeypatch.setattr(engine, "_add_risk_overlays", lambda d, rp: d)
+        p = StrategyParams(
+            adx_filter=False,
+            trail_enable=False,
+            partial_tp_enable=True,
+            partial_tp1_pct=0.5,
+            partial_tp1_r=1.5,
+            partial_tp2_r=3.0,
+            atr_sl_mult=1.0,
+            atr_tp_mult=3.0,
+            cooldown_bars=0,
+        )
+        out = engine.run_portfolio_backtest(
+            {"X": df}, params=p, fee_bps=0, maker_bps=0, slippage_bps=0, funding_bps=0
+        )
+        assert [t.exit_reason for t in out["trades"]] == ["sl"]
+
 
 class TestNoLookAhead:
     """The engine must never use future data: a trade that closes within a
