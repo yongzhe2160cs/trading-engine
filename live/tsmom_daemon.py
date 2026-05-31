@@ -205,6 +205,15 @@ class TsmomDaemon:
 
         # ── Cross-restart state: reload persisted book + breaker snapshot ──────
         self.book = load_book(self.state_path)
+        if self.book.loaded_corrupt:
+            # Corruption already forced a halted snapshot in load_book; surface
+            # it loudly here so the halt is attributed to lost state, not a
+            # tripped breaker, and reaches the alerter rather than just the log.
+            self.notify(
+                "🛑 TSMOM state file was corrupt — quarantined and started HALTED. "
+                "Verify exchange positions before resuming.",
+                level="critical",
+            )
         if self.book.risk:
             self.risk.restore_snapshot(self.book.risk)
             if self.risk._halted:
