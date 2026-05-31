@@ -42,8 +42,14 @@ from live.tsmom_trader import DEPLOY, TsmomTrader
 from risk.manager import RiskManager
 from strategy.tsmom import TsmomParams
 from utils.logger import get_logger
+from utils.obs_log import log_event
 
 log = get_logger("tsmom_daemon")
+
+# Component tag for every structured event this daemon emits (see utils.obs_log
+# and GET /api/logs). Keeping it a constant means the dashboard can filter the
+# whole live-money decision trail with ?component=tsmom_daemon.
+_OBS = "tsmom_daemon"
 
 DEFAULT_KILL_SWITCH = Path(os.getenv("TSMOM_KILL_SWITCH", str(DATA_DIR / "tsmom.kill")))
 DEFAULT_HEARTBEAT = Path(os.getenv("TSMOM_HEARTBEAT_FILE", str(DATA_DIR / "tsmom_heartbeat.json")))
@@ -333,6 +339,14 @@ class TsmomDaemon:
     def _flatten(self, reason: str) -> None:
         """Close every open position (market, reduce-only) and zero the book."""
         log.warning(f"[red]TSMOM flatten triggered: {reason}[/red]")
+        log_event(
+            _OBS,
+            "flatten",
+            level="critical",
+            reason=reason,
+            execute=self.execute,
+            symbols=self._exchange_symbols(),
+        )
         for ex_sym in self._exchange_symbols():
             state = self.broker.get_position_state(ex_sym)
             if state.status == PositionStatus.UNKNOWN:
@@ -365,10 +379,12 @@ class TsmomDaemon:
         """
         now = self._now()
         today = now.date().isoformat()
+        log_event(_OBS, "rebalance_start", date=today, execute=self.execute)
 
         ok, reason = self.breaker_check()
         if not ok:
             log.warning(f"TSMOM rebalance blocked ({reason}) — flattening")
+            log_event(_OBS, "rebalance_blocked", level="warning", reason=reason)
             self._flatten(reason)
             self.book.last_rebalance = today
             self._persist()
@@ -379,6 +395,7 @@ class TsmomDaemon:
             data = self.data_provider()
         except Exception as e:
             log.error(f"TSMOM data unavailable: {e} — skipping this window")
+            log_event(_OBS, "data_unavailable", level="error", error=str(e))
             self.notify(f"TSMOM data unavailable: {e}", level="warning")
             self._heartbeat(blocked=f"data: {e}")
             return {"executed": False, "reason": f"data unavailable: {e}", "orders": []}
@@ -387,6 +404,7 @@ class TsmomDaemon:
             gate_ok, gate_reason = self.pre_trade_check(data)
             if not gate_ok:
                 log.warning(f"TSMOM pre-trade check vetoed rebalance: {gate_reason}")
+                log_event(_OBS, "rebalance_vetoed", level="warning", reason=gate_reason)
                 self.notify(f"TSMOM rebalance vetoed: {gate_reason}", level="warning")
                 self.book.last_rebalance = today
                 self._persist()
@@ -412,6 +430,15 @@ class TsmomDaemon:
         log.info(
             f"TSMOM rebalance {'EXECUTED' if self.execute else 'DRY RUN'}: "
             f"{len(orders)} order(s) @ equity {equity:.2f}"
+        )
+        log_event(
+            _OBS,
+            "rebalance_executed",
+            equity=round(equity, 2),
+            n_orders=len(orders),
+            n_drift=len(drift),
+            execute=self.execute,
+            target=target,
         )
         if orders:
             self.notify(
@@ -553,6 +580,13 @@ class TsmomDaemon:
                 self.rebalance_once()
             except Exception as e:
                 log.error(f"TSMOM rebalance error: {e}", exc_info=True)
+                log_event(
+                    _OBS,
+                    "rebalance_error",
+                    level="critical",
+                    error=str(e),
+                    error_type=type(e).__name__,
+                )
                 self.notify(f"TSMOM rebalance error: {e}", level="critical")
                 # Throttle so a hard failure can't hot-loop the window.
                 self._sleep(self.poll_seconds)
