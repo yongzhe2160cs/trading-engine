@@ -609,6 +609,32 @@ def test_run_loop_recovers_from_rebalance_error(tmp_path):
     assert any(kw.get("level") == "critical" for _, kw in notes)
 
 
+def test_run_loop_recovers_from_monitoring_path_error(tmp_path):
+    # An error in the sleep/heartbeat/intraday path (not the rebalance) must also
+    # be caught, alerted at critical, and backed off. The long-running loop has to
+    # survive ANY single-iteration fault, not just a rebalance failure — a
+    # heartbeat-write error or a flatten that raises must never end supervision.
+    broker = FakeBroker()
+    now = datetime(2026, 5, 30, 8, 0, tzinfo=timezone.utc)  # window in the future
+    daemon = _daemon(tmp_path, broker, rebalance_hour_utc=12, now_fn=lambda: now)
+
+    notes: list = []
+    daemon.notify = lambda *a, **k: notes.append((a, k))
+    calls = {"n": 0}
+
+    def boom(*a, **k):
+        calls["n"] += 1
+        raise RuntimeError("heartbeat disk full")
+
+    daemon._heartbeat = boom  # first heartbeat in the sleep loop raises
+    # The outer-guard backoff sleep stops the loop after the first failure.
+    daemon._sleep = lambda _s: daemon.request_stop()
+    daemon.run()
+
+    assert calls["n"] == 1  # monitoring-path error didn't escape the loop
+    assert any(kw.get("level") == "critical" for _, kw in notes)
+
+
 # ── signal wiring ────────────────────────────────────────────────────────────
 
 
