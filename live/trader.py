@@ -179,7 +179,7 @@ class LiveTrader:
         if hasattr(self.broker, "cancel_order"):
             # If the limit was partially filled, cancel the unfilled remainder
             # before promoting the live contracts into managed state.
-            self.broker.cancel_order(pending["order_id"], symbol)
+            self.broker.cancel_order(symbol, pending["order_id"])
         entry = float(live_pos.get("entryPrice") or live_pos.get("average") or pending["entry"])
         size = float(live_pos.get("contracts") or live_pos.get("filled") or pending["size"])
         self.risk.register_position(
@@ -238,7 +238,7 @@ class LiveTrader:
             submitted = datetime.fromisoformat(pending["submitted_at"])
             age = (datetime.now(timezone.utc) - submitted).total_seconds()
             if age >= ENTRY_ORDER_TTL_SEC and hasattr(self.broker, "cancel_order"):
-                if self.broker.cancel_order(pending["order_id"], symbol):
+                if self.broker.cancel_order(symbol, pending["order_id"]):
                     log.warning(f"{symbol}: cancelled stale unfilled entry {pending['order_id']}")
                     self.pending_entries.pop(symbol, None)
                     self._save_state()
