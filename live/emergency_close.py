@@ -25,8 +25,13 @@ from live.state import load_state, save_state
 from risk.manager import RiskManager
 from utils.logger import get_logger
 from utils.notifier import notify as _default_notify
+from utils.obs_log import log_event
 
 log = get_logger("emergency_close")
+
+# Component tag for the structured kill-all events emitted below
+# (see utils.obs_log + GET /api/logs?component=emergency_close).
+_OBS = "emergency_close"
 
 
 @dataclass
@@ -59,6 +64,9 @@ def emergency_close_all(
     except Exception:
         local = {}
     universe = list(dict.fromkeys(list(symbols) + list(local.keys())))
+    # The kill-all itself is a critical operator action — stamp the whole
+    # attempt so /api/logs records it even if every per-symbol close then fails.
+    log_event(_OBS, "emergency_close_start", level="critical", universe=universe)
 
     results: list = []
     closed_symbols: list = []
@@ -71,6 +79,13 @@ def emergency_close_all(
                 CloseResult(
                     sym, attempted=False, closed=False, detail=f"position query failed: {e}"
                 )
+            )
+            log_event(
+                _OBS,
+                "emergency_close_failed",
+                level="error",
+                symbol=sym,
+                reason=f"query failed: {e}",
             )
             continue
         # A kill switch must never read "couldn't reach the exchange" as "flat":
@@ -123,6 +138,21 @@ def emergency_close_all(
             if ok:
                 closed_symbols.append(sym)
                 log.info(f"[cyan]Emergency-closed {sym} {side} {size}[/cyan]")
+                log_event(
+                    _OBS, "emergency_closed", level="critical", symbol=sym, side=side, size=size
+                )
+            else:
+                # Broker accepted the call but returned no order — the position
+                # may still be open. Flag it as a failure for the operator.
+                log_event(
+                    _OBS,
+                    "emergency_close_failed",
+                    level="error",
+                    symbol=sym,
+                    side=side,
+                    size=size,
+                    reason="close_position returned None",
+                )
         except Exception as e:
             results.append(
                 CloseResult(
@@ -135,6 +165,15 @@ def emergency_close_all(
                 )
             )
             log.error(f"[red]Emergency close failed for {sym}: {e}[/red]")
+            log_event(
+                _OBS,
+                "emergency_close_failed",
+                level="error",
+                symbol=sym,
+                side=side,
+                size=size,
+                reason=str(e),
+            )
 
     # Update local state: drop everything we successfully closed.
     if closed_symbols and local:
@@ -150,6 +189,15 @@ def emergency_close_all(
     n_closed = sum(1 for r in results if r.closed)
     n_failed = sum(1 for r in results if r.attempted and not r.closed)
     n_unknown = sum(1 for r in results if r.unknown)
+    log_event(
+        _OBS,
+        "emergency_close_summary",
+        level="critical",
+        n_closed=n_closed,
+        n_failed=n_failed,
+        n_unknown=n_unknown,
+        n_results=len(results),
+    )
     if notify:
         if results:
             msg = f"🛑 EMERGENCY CLOSE: {n_closed} position(s) closed, {n_failed} failed"
