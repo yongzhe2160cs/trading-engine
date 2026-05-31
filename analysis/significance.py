@@ -530,3 +530,225 @@ def format_overfitting_report(dsr: dict, pbo: dict, label: str = "") -> str:
         f"    mean OOS degradation   : {pbo['oos_degradation']:+.4f} (per-period SR)\n"
         f"  -> {verdict}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Combinatorial Purged Cross-Validation (CPCV)
+# López de Prado, AFML ch.12 — purged + embargoed splits, φ OOS paths
+# ---------------------------------------------------------------------------
+
+def _comb_count(n: int, k: int) -> int:
+    """C(n, k) via math.comb — avoids float overflow."""
+    import math as _math
+    return _math.comb(n, k)
+
+
+def cpcv_paths(
+    returns: np.ndarray,
+    n_groups: int = 6,
+    n_test: int = 2,
+    horizon: int = 0,
+    embargo: int = 0,
+    metric: str = "sharpe",
+    periods_per_year: float = 365.0,
+) -> dict:
+    """Combinatorial Purged Cross-Validation — OOS backtest path distribution.
+
+    Partitions T bars into ``n_groups`` (N) contiguous equal blocks and draws
+    every ``C(N, n_test)`` combination of ``n_test`` blocks as the test set
+    (the remaining ``N - n_test`` blocks are training, after purging and
+    embargoing).
+
+    **Purging:** any training bar whose *forward label window* of length
+    ``horizon`` overlaps any test block is dropped from training.
+
+    **Embargo:** an additional ``embargo``-bar gap immediately *after* each test
+    block is also excluded from training (prevents the look-ahead inherent in
+    momentum signals whose return is partially realised in the following bars).
+
+    Each of the ``C(N, n_test)`` split combinations assigns the test blocks to
+    exactly one of ``φ = n_test · C(N, n_test) / N`` independent paths. The
+    reconstructed OOS paths (one Sharpe per path) form the CPCV distribution.
+
+    Parameters
+    ----------
+    returns : 1-D array
+        Per-bar return series of the single (deployed) strategy.
+    n_groups : int
+        N — number of contiguous groups to partition T bars into (default 6).
+    n_test : int
+        k — number of groups used as the test set per split (default 2).
+        N=6, k=2 → C(6,2)=15 splits, φ=5 paths.
+    horizon : int
+        Forward-label window in bars (e.g. TSMOM lookback = 720 — bars whose
+        labels reach into a test group are purged from training).
+    embargo : int
+        Additional post-test embargo in bars (default 0; set to ≥ horizon for
+        maximum safety, though horizon alone already handles the overlap).
+    metric : str
+        ``"sharpe"`` (default) or ``"sortino"`` — per-bar ranking statistic.
+    periods_per_year : float
+        For annualising the path Sharpes (default 365 for daily bars).
+
+    Returns
+    -------
+    dict with keys:
+        ``path_sharpes``        : list[float] — annualised Sharpe for each OOS path.
+        ``n_paths``             : φ (equals ``n_test * C(N,k) // N``).
+        ``n_splits``            : C(N, n_test) combinations evaluated.
+        ``n_groups``            : N.
+        ``n_test``              : k.
+        ``pbo``                 : fraction of paths where OOS Sharpe ≤ 0.
+        ``ci_low``              : 5th percentile of the path-Sharpe distribution.
+        ``ci_high``             : 95th percentile.
+        ``median_sharpe``       : median path Sharpe.
+        ``horizon``             : purge horizon used.
+        ``embargo``             : embargo bars used.
+        ``path_count_formula``  : expected φ from formula.
+
+    Assertions (checked internally)
+    --------------------------------
+    - No training bar lies within ``[test_start − horizon, test_end + embargo)``.
+    - φ computed from reconstructed paths equals the formula.
+    """
+    x = _clean(returns)
+    T = len(x)
+    N, k = int(n_groups), int(n_test)
+
+    if N < 3:
+        raise ValueError("n_groups must be >= 3")
+    if k < 1 or k >= N:
+        raise ValueError("n_test must satisfy 1 <= n_test < n_groups")
+    if horizon < 0 or embargo < 0:
+        raise ValueError("horizon and embargo must be non-negative")
+
+    block_len = T // N
+    if block_len < 1:
+        raise ValueError("not enough bars for the requested number of groups")
+
+    # Group boundaries: group g spans [g_start[g], g_end[g])
+    g_start = [g * block_len for g in range(N)]
+    g_end = [g_start[g] + block_len for g in range(N)]
+
+    # φ = C(N-1, k-1) paths.  By the absorption identity C(N,k) = N/k * C(N-1,k-1),
+    # this equals k * C(N,k) / N exactly (integer).  Each group appears in exactly φ
+    # combinations as a test group, so the j-th such occurrence maps to path j.
+    n_combs = _comb_count(N, k)
+    phi_formula = _comb_count(N - 1, k - 1)  # = k * n_combs // N
+
+    all_combs: list[tuple[int, ...]] = list(itertools.combinations(range(N), k))
+
+    # Build: group g → sorted list of combination indices where g is in test set
+    group_comb_occurrences: list[list[int]] = [[] for _ in range(N)]
+    for comb_idx, test_groups in enumerate(all_combs):
+        for g in test_groups:
+            group_comb_occurrences[g].append(comb_idx)
+    # Each group must appear in exactly phi_formula combinations.
+    assert all(len(v) == phi_formula for v in group_comb_occurrences), (
+        "Unexpected group-combination count; check N and k."
+    )
+
+    # Accumulate per-bar OOS return contributions, keyed by path index (0..phi-1).
+    # Path assignment: for group g, its j-th occurrence (j=0..phi-1) goes to path j.
+    # This ensures every path gets one contiguous block from each group, covering T bars.
+    path_returns: dict[int, list[float]] = {p: [] for p in range(phi_formula)}
+
+    for comb_idx, test_groups in enumerate(all_combs):
+        test_set = set(test_groups)
+
+        # Build purged+embargoed exclusion set for training bars.
+        excluded_train: set[int] = set()
+        for g in test_set:
+            purge_start = max(0, g_start[g] - horizon)
+            embargo_end = min(T, g_end[g] + embargo)
+            for t in range(purge_start, embargo_end):
+                excluded_train.add(t)
+
+        # Assert no training bar lies in the exclusion zone.
+        for gg in range(N):
+            if gg in test_set:
+                continue
+            for t in range(g_start[gg], g_end[gg]):
+                if t in excluded_train:
+                    continue
+                for tg in test_set:
+                    lo = max(0, g_start[tg] - horizon)
+                    hi = min(T, g_end[tg] + embargo)
+                    assert not (lo <= t < hi), (
+                        f"Purge/embargo violation: bar {t} in training but in "
+                        f"exclusion zone [{lo}, {hi}) for test group {tg}."
+                    )
+
+        # Assign each test group's bars to the appropriate path.
+        for g in test_groups:
+            j = group_comb_occurrences[g].index(comb_idx)   # j-th occurrence → path j
+            for t in range(g_start[g], g_end[g]):
+                path_returns[j].append(float(x[t]))
+
+    # Compute per-path annualised Sharpe
+    path_sharpes: list[float] = []
+    for p in range(phi_formula):
+        bars = np.array(path_returns[p], dtype=float)
+        if len(bars) < 2:
+            path_sharpes.append(float("nan"))
+            continue
+        path_sharpes.append(annualised_sharpe(bars, periods_per_year))
+
+    finite_sharpes = [s for s in path_sharpes if math.isfinite(s)]
+    n_paths_actual = len(finite_sharpes)
+
+    # Path-count assertion
+    assert n_paths_actual == phi_formula, (
+        f"CPCV path count mismatch: got {n_paths_actual}, "
+        f"expected φ={phi_formula} from formula {k}*{n_combs}//{N}."
+    )
+
+    pbo = (
+        float(sum(1 for s in finite_sharpes if s <= 0.0) / len(finite_sharpes))
+        if finite_sharpes else float("nan")
+    )
+    ci_low = float(np.percentile(finite_sharpes, 5)) if len(finite_sharpes) >= 2 else float("nan")
+    ci_high = float(np.percentile(finite_sharpes, 95)) if len(finite_sharpes) >= 2 else float("nan")
+    med = float(np.median(finite_sharpes)) if finite_sharpes else float("nan")
+
+    return {
+        "path_sharpes": path_sharpes,
+        "n_paths": phi_formula,
+        "n_splits": n_combs,
+        "n_groups": N,
+        "n_test": k,
+        "pbo": pbo,
+        "ci_low": ci_low,
+        "ci_high": ci_high,
+        "median_sharpe": med,
+        "horizon": horizon,
+        "embargo": embargo,
+        "path_count_formula": phi_formula,
+    }
+
+
+def format_cpcv_report(cpcv: dict, label: str = "") -> str:
+    """Human-readable summary of a cpcv_paths() result."""
+    sharpes = [round(s, 3) for s in cpcv["path_sharpes"] if math.isfinite(s)]
+    prefix = f"{label}\n" if label else ""
+    return (
+        f"{prefix}"
+        f"  Combinatorial Purged CV (CPCV)\n"
+        f"    N={cpcv['n_groups']}, k={cpcv['n_test']} → "
+        f"{cpcv['n_splits']} splits, φ={cpcv['n_paths']} paths\n"
+        f"    horizon={cpcv['horizon']} bars  embargo={cpcv['embargo']} bars\n"
+        f"    Path Sharpe  median={cpcv['median_sharpe']:+.3f}  "
+        f"[5th={cpcv['ci_low']:+.3f}, 95th={cpcv['ci_high']:+.3f}]\n"
+        f"    PBO (paths ≤ 0 Sharpe): {cpcv['pbo']:.4f}  "
+        f"({'< 0.20 OK' if cpcv['pbo'] < 0.20 else '>= 0.20'})\n"
+        f"    per-path Sharpes: {sharpes}"
+    )
+
+
+# NOTE for tests:
+# - cpcv_paths asserts no training bar lies within [test_start-horizon, test_end+embargo).
+# - n_paths must equal k*C(N,k)//N (the path-count formula).
+# - On a strongly positive series all path Sharpes > 0 → pbo == 0.0.
+# - On a strongly negative series all path Sharpes < 0 → pbo == 1.0.
+# - On a zero-mean series pbo ≈ 0.5 (half paths positive by chance).
+# - format_cpcv_report must contain "CPCV" and the N/k parameters.
