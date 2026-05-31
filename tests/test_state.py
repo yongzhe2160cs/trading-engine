@@ -172,6 +172,29 @@ class TestSaveLoadRoundTrip:
         assert snapshot["positions"] == {}
         assert snapshot["load_error"]
 
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("side", "sideways"),
+            ("entry", float("nan")),
+            ("size", 0),
+            ("sl_dist", -1),
+        ],
+    )
+    def test_load_rejects_invalid_position_payload(self, tmp_path, field, value):
+        position = {
+            "symbol": "BTC/USDT:USDT", "side": "long", "entry": 100.0,
+            "sl": 90.0, "tp": 120.0, "size": 1.0, "entry_time": None,
+            "sl_dist": 10.0, "best_price": 100.0, "be_triggered": False,
+        }
+        position[field] = value
+        path = tmp_path / "state.json"
+        path.write_text(json.dumps({"positions": {"BTC/USDT:USDT": position}}),
+                        encoding="utf-8")
+        snapshot = load_snapshot(path)
+        assert snapshot["positions"] == {}
+        assert snapshot["load_error"]
+
     def test_risk_controls_round_trip(self, tmp_path):
         rm = _make_rm_with_positions()
         rm._peak_equity = 15_000

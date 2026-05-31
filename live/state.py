@@ -9,6 +9,7 @@ File location: data/cache/live_state.json (configurable via STATE_FILE env var).
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -98,7 +99,20 @@ def load_snapshot(path: Path | None = None) -> dict:
                     d["entry_time"] = datetime.fromisoformat(et)
                 except ValueError:
                     d["entry_time"] = None
-            positions[sym] = Position(**d)
+            position = Position(**d)
+            if position.side not in {"long", "short"}:
+                raise ValueError(f"{sym}: invalid position side {position.side!r}")
+            for field in ("entry", "sl", "tp", "size"):
+                value = getattr(position, field)
+                if not isinstance(value, (int, float)) or isinstance(value, bool) \
+                        or not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{sym}: invalid position {field} {value!r}")
+            for field in ("sl_dist", "best_price"):
+                value = getattr(position, field)
+                if not isinstance(value, (int, float)) or isinstance(value, bool) \
+                        or not math.isfinite(value) or value < 0:
+                    raise ValueError(f"{sym}: invalid position {field} {value!r}")
+            positions[sym] = position
 
         saved_at = raw.get("saved_at", "unknown")
         log.info(f"Restored {len(positions)} position(s) from state "
