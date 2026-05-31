@@ -2822,3 +2822,127 @@ vs. daily signal averaged over N days) differs from Study DD's per-day IC.
 - Clarke, de Silva & Thorley (2002) extended FLAM with correlation: <https://www.cfainstitute.org/research/financial-analysts-journal/2002/the-fundamental-law-of-active-portfolio-management>
 - Fundamental Law / Grinold (1989): <https://www.pm-research.com/content/iijpormgmt/15/3/30>
 - Trend following rebalance frequency / Hurst, Ooi & Pedersen (2017): <https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing>
+
+---
+
+## Study PP — TSMOM signal independence test (cointegration across assets)
+
+### Why (research grounding)
+The equal-weight TSMOM portfolio derives diversification from three *independent*
+momentum signals — one per asset. But if the signals are cointegrated (driven by
+a common latent trend, e.g. broad crypto market risk-on/off), the effective
+number of independent bets is < 3, the effective breadth in Study NN's FLAM
+calculation is overstated, and the diversification claim in the risk reporting
+is weakened.
+
+Engle & Granger (1987) and Johansen (1988) provide cointegration tests for
+a system of I(1) series. Applying these to the per-asset TSMOM *signals*
+(not returns — signals are bounded and may not be I(1), but the signal series
+can be tested for common factor structure via principal component analysis or
+for Granger causality) addresses the question: "Does BTC's TSMOM signal
+Granger-cause ETH's and SOL's signals with a lag, or are they contemporaneously
+correlated only?"
+
+The cross-asset spillover study (R2) was refuted: "BTC return does not predict
+ETH/SOL returns 1–4h later." This study is different — it tests whether the
+TSMOM *signals* (30-day trailing signals) are driven by a common factor, not
+whether short-horizon returns spill over.
+
+### Hypothesis
+The three TSMOM signals are driven by a single common factor (the broad
+crypto trend) at high correlation (ρ_signal > 0.7) but are *not* cointegrated
+(they are stationary bounded series, not I(1)). The principal component analysis
+would show PC1 explains > 70% of signal variance. This is a structural finding —
+it means the portfolio is effectively a leveraged single-factor bet on the crypto
+trend direction, not a diversified portfolio. **Prior:** the Session-12 quant
+deep-dive found ~0 BTC beta *in returns*, which is reassuring, but the signal
+correlation may still be high even if return correlations are moderate.
+
+### Mechanism
+1. Extract per-asset daily TSMOM signals for the full backtest period.
+2. Compute pairwise Pearson and Spearman correlations between the three signals.
+3. Run PCA on the 3×T signal matrix; report the variance explained by PC1, PC2, PC3.
+4. Run Granger causality tests (lag = 1, 3, 5 days) between the three signals.
+5. Separately, compute pairwise signal correlations *conditional on the BTC signal*
+   (partial correlation); if the BTC–ETH/SOL partial correlation drops to near zero
+   after conditioning on BTC, the signals share a common BTC factor.
+
+### Files (research only)
+- `analysis/research/research_signal_independence.py` — correlation matrix, PCA,
+  Granger causality, partial correlation analysis; writeup
+  `analysis/research_signal_independence.md`.
+
+### Falsification / acceptance bar
+- **High correlation is expected:** ρ_signal > 0.5 between ETH and SOL is
+  anticipated and is not a refutation. The study is **refuted as a concern**
+  (i.e., diversification is adequate) if PC1 explains < 50% of variance *and*
+  no Granger causality is significant at p < 0.05. If PC1 > 70%, the
+  effective breadth must be revised in Study NN.
+- **Action if common factor confirmed:** if PC1 > 70%, add a recommendation
+  to compute an "effective N" for the FLAM (e.g., `N_eff = 1 / sum(pc_weights²)`
+  using the portfolio weights in PC space) and report it alongside the standard
+  breadth in the deployment risk report.
+
+---
+
+## Study QQ — OHLCV cache data-quality audit (outlier detection)
+
+### Why (research grounding)
+The entire backtest, signal computation, and risk modelling rests on the
+OHLCV cache. The data pipeline (PRs #149, #152, #188–196) adds format
+validation and crash-safety. But it does **not** perform statistical outlier
+detection — a bar with a 50% return in one hour, or a bar with zero volume,
+passes format checks but is almost certainly a data error (exchange outage,
+bad tick aggregation, or a stale price). These "phantom" bars can distort:
+(a) the vol estimator (a spurious high-return bar inflates trailing vol),
+(b) the signal (a spurious trend direction change triggers an unnecessary
+rebalance), and (c) the backtest Sharpe (the backtest "benefits" from
+correctly following a phantom signal).
+
+The data pipeline includes quality checks at load time (`csv_loader validate=`
+from memory `data_pipeline`). This study complements those checks with
+*retrospective* statistical outlier detection on the cached data, using
+domain-aware thresholds (e.g., no single 1h bar should have a return > 25%
+for BTC/ETH, or > 40% for SOL, outside of known extreme events).
+
+### Hypothesis
+There are ≤ 10 outlier bars per asset in the full backtest window, all
+attributable to known extreme events (FTX collapse, LUNA crash — covered in
+Study AA). If more than 10 unexplained outliers per asset are found, the cache
+has data-quality issues that should be flagged and corrected before
+running further research.
+
+### Mechanism
+For each asset: (a) compute the distribution of 1h absolute log-returns; (b) flag
+bars where `|log_return| > mean + 8σ` (8-sigma filter) as statistical outliers;
+(c) also flag bars with zero volume, bars where `high < low`, or bars where
+`close < low` or `close > high` (structural inconsistencies); (d) cross-reference
+outlier dates against the known crash events (Study AA).
+
+Produce a report of: (i) outlier count per asset, (ii) outlier date/time and
+return magnitude, (iii) whether the outlier is in a known crash window, (iv)
+estimated impact on the trailing-vol estimator if the bar is present vs. excluded.
+
+### Files (research only)
+- `analysis/research/research_data_quality.py` — outlier detection, structural
+  check, crash-event cross-reference, vol-impact estimate; writeup
+  `analysis/research_data_quality.md`.
+
+### Falsification / acceptance bar
+- **Not a strategy study — no falsification condition.** The study produces a
+  data quality report. The acceptance bar is:
+  - If ≤ 10 unexplained outliers per asset: report as **PASS** and recommend no
+    data correction; the backtest is not materially affected.
+  - If > 10 unexplained outliers: report as **FLAG** — investigate each one
+    and, where clearly erroneous, impute the bar (e.g., use the mean of the
+    surrounding bars) and re-run the core backtest to check whether any key
+    metrics change by > 5%. If they do, the results should be re-reported with
+    the cleaned data.
+- **Structural check 100% pass rate required:** bars with `high < low` or
+  `close > high` are definitively wrong; any such bars must be corrected or
+  excluded before any further research on that asset.
+
+## Sources (this round)
+- Engle-Granger cointegration test: <https://en.wikipedia.org/wiki/Cointegration>
+- Johansen cointegration procedure: <https://en.wikipedia.org/wiki/Johansen_test>
+- Data quality in financial backtesting / practitioner: <https://www.pm-research.com/content/iijfandd/33/3/7>
