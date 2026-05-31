@@ -21,6 +21,14 @@
 #   docker compose logs -f trader       # follow the daemon
 #   docker compose down                 # stop (named volumes persist state)
 
+# Pin the project name so the derived resource names are deterministic. Without
+# this, Compose names the project after the working directory, which makes the
+# named volumes `<dir>_trader-data` / `<dir>_trader-logs` — e.g. `trader_*` when
+# the repo is cloned as `trader`. The backup/restore docs and the throwaway-
+# container example in scripts/backup.sh reference `trading-engine_trader-data`,
+# so pin the prefix here rather than depend on what the checkout dir is named.
+name: trading-engine
+
 x-common: &common
   build: .
   image: trading-engine:latest
