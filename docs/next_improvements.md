@@ -1751,3 +1751,131 @@ Use purged CV (Study O infrastructure) throughout; hold the last 20% strictly OO
 - VPIN flow toxicity / Easley, López de Prado & O'Hara (2012): <https://academic.oup.com/rfs/article/25/5/1457/1572899>
 - Beveridge-Nelson decomposition (1981): <https://www.sciencedirect.com/science/article/pii/0304393281900162>
 - State-space BN decomposition / Morley, Nelson & Zivot (2003): <https://direct.mit.edu/rest/article-abstract/85/3/664/57511>
+
+---
+
+## Study Z — Maximum Diversification (MD) allocator
+
+### Why (research grounding)
+`analysis/portfolio_opt.py` implements five allocators: equal-weight,
+inverse-vol (risk parity), min-variance, half-Kelly, and MVO+turnover-penalty.
+The portfolio construction study (memory `portfolio_construction`, PR #30) found
+equal-weight is hard to beat in gross Sharpe; MVO+turnover is the only win on
+net metrics (−43% turnover). Neither method maximises *diversification* explicitly.
+
+Choueifong & Coignard (2008) introduced the **Maximum Diversification (MD)**
+portfolio: `w* = argmax (wᵀσ / √(wᵀΣw))` — maximise the ratio of the weighted-
+average asset volatility to portfolio volatility. The numerator is the sum of
+standalone risks; the denominator is the portfolio risk. When correlations are
+zero, MD = inverse-vol (risk parity). As correlations rise, MD systematically
+over-weights the least-correlated asset, making it *adaptive to correlation regime*
+without requiring expected-return estimates.
+
+For the BTC/ETH/SOL book, MD is a 3-asset constrained quadratic problem solvable
+in closed form when long-only. It requires only the covariance matrix (already
+estimated for min-variance), adds no new estimation surface, and is theoretically
+optimal for diversification capture. The prior from the portfolio study is that
+equal-weight is a strong baseline — MD may tie or marginally improve; the study is
+worth running because it's architecturally complementary to HRP (Study J) and
+fills the final theoretical gap in the allocator toolkit.
+
+### Hypothesis
+The MD portfolio outperforms equal-weight on realised Sharpe in moderate-to-high
+correlation regimes (cross-asset corr > 0.5) while matching it in low-correlation
+regimes, because it systematically reduces weight on the more-correlated asset.
+**Prior:** with only 3 assets, the benefit over risk parity is small (the
+diversification ratio improves by less than 5% vs. equal-weight in typical
+crypto correlations); expect a marginal improvement or tie.
+
+### Mechanism
+Add `_max_diversification(Σ, σ)` to `analysis/portfolio_opt.py`:
+`w* = Σ⁻¹σ / (1ᵀΣ⁻¹σ)` (the closed-form solution under long-only, no
+leverage constraint; verify by checking it maximises the diversification
+ratio `wᵀσ / √(wᵀΣw)` at the solution). Use the same rolling 720h covariance
+window as min-variance. Run `run_portfolio_backtest` with method=`max_div` against
+the equal-weight and MVO+turnover baselines. Report Sharpe, max-DD, turnover,
+and the diversification ratio over time.
+
+### Files (research only)
+- Add `_max_diversification` to `analysis/portfolio_opt.py` and a research script
+  `analysis/research/research_max_div.py` that runs the comparative backtest;
+  writeup `analysis/research_max_div.md`.
+
+### Falsification / acceptance bar
+- **Diversification ratio > equal-weight:** the realised diversification ratio
+  (`wᵀσ / σ_portfolio`) must be higher for MD than equal-weight on average. If
+  not, the implementation is wrong.
+- **Sharpe at least equal:** OOS Sharpe (purged CV) must be within −0.05 of
+  equal-weight. If MD reduces Sharpe more than 0.05, the diversification
+  maximisation is harming risk-adjusted return — refute as **harmful in this
+  universe**.
+- **Turnover acceptable:** annualised turnover must be ≤ 1.5× equal-weight
+  turnover; otherwise the rebalancing cost erodes any Sharpe gain.
+- **Adopt** only if Sharpe improvement ≥ 0.05 over equal-weight AND over
+  MVO+turnover on the OOS period — must beat both current best methods.
+
+---
+
+## Study AA — Crypto flash-crash scenario P&L stress test
+
+### Why (research grounding)
+All backtest metrics in this project are averages over a multi-year sample.
+The quant deep-dive (Session 12, memory `quant_deepdive_session12`) found kurtosis
+≈ 25 and a 2026-YTD drawdown of −26% Sharpe, consistent with tail events dominating
+the distribution. Yet no report quantifies how the TSMOM book specifically behaved
+during the four worst crypto flash-crash events in the backtest window:
+
+| Event | Date | BTC peak-to-trough | Notable feature |
+|---|---|---|---|
+| COVID crash | 2020-03-12/13 | −50% in 24h | Broad asset liquidation |
+| LUNA/UST collapse | 2022-05-09/12 | −37% in 1 week | Contagion to SOL |
+| FTX collapse | 2022-11-08/10 | −26% + SOL −68% in 3 days | Correlated cascade |
+| Yen carry unwind | 2024-08-05 | −25% intraday | Macro-driven deleveraging |
+
+A **scenario stress test** isolates performance in each of these windows and asks:
+(a) Did TSMOM's signal flip bearish before or after the crash onset? (b) What was
+the per-event drawdown vs. the equivalent passive long? (c) Do the circuit breakers
+and vol-regime overlay trigger in time? This is standard pre-live due diligence in
+any systematic fund and is *missing* from this project's current reporting.
+
+### Hypothesis
+TSMOM's trend-following nature means it will be caught long at the onset of a
+sudden crash (signal is based on 720h trailing return — cannot flip within hours)
+but will exit and possibly reverse within 1–3 days as the loss accumulates in the
+trailing window. The net scenario loss should be materially smaller than a passive
+long, but the first 24–48h will show full long exposure. If the scenario losses
+exceed 3× the average monthly drawdown, that is a **calibration finding** for the
+circuit breaker thresholds.
+
+### Mechanism
+For each scenario, define a `[T_onset − 5d, T_onset + 10d]` window. Run the
+standard `run_backtest` over this window (the full backtest data is already cached).
+Report: daily signal values, position weights, cumulative P&L, drawdown vs.
+passive equal-weight long, date of signal flip if applicable. Layer in the
+circuit-breaker and vol-regime overlay (switching them on) to show the overlay's
+effect in the actual crash window. This requires no new data infrastructure — only
+a scenario-slicing wrapper around the existing backtest engine.
+
+### Files (research only)
+- `analysis/research/research_flash_crash.py` — scenario slicer, per-event tables,
+  overlay-on vs. overlay-off comparison; writeup `analysis/research_flash_crash.md`.
+
+### Falsification / acceptance bar
+- **Data coverage check:** if the OHLCV cache does not have SOL data before
+  2021-01-01, the COVID-2020 event is BTC/ETH only — flag and reduce scope.
+- **Overlay activation check:** the vol-regime overlay must fire within the first
+  48h of each event (otherwise the overlay threshold is mis-calibrated for crypto
+  tail events). If it does not fire within 48h, report the calibration gap as a
+  finding and suggest a tighter threshold.
+- **No cherry-pick:** all four events must be reported; if any individual event
+  shows worse performance than passive long for > 5 consecutive days post-onset,
+  report it as a finding (not a reason to exclude the event).
+- **Output:** a single table with {event, max_drawdown_tsmom, max_drawdown_passive,
+  signal_flip_lag_hours, overlay_triggered_Y/N, overlay_triggered_lag_hours}
+  suitable for inclusion in a live deployment risk report.
+
+## Sources (this round)
+- Maximum Diversification portfolio / Choueifong & Coignard (2008): <https://www.pm-research.com/content/iijpormgmt/34/4/40>
+- FTX collapse timeline (Wikipedia / Reuters): <https://en.wikipedia.org/wiki/FTX_(company)>
+- LUNA/UST collapse analysis (Chainalysis): <https://www.chainalysis.com/blog/how-terrausd-collapsed/>
+- 2024 Yen carry unwind (BIS Quarterly, 2024-Q3): <https://www.bis.org/publ/qtrpdf/r_qt2409.htm>
