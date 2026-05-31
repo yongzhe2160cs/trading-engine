@@ -128,3 +128,18 @@ class TestPartialTpFees:
         reasons = {t.exit_reason for t in rf.trades}
         if "tp1" in reasons:
             assert sum(t.fee for t in rf.trades) > 0
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"initial_equity": 0},
+        {"slippage_bps": -1},
+        {"fee_bps": float("nan")},
+        {"maker_bps": float("inf")},
+        {"funding_bps": -1},
+    ],
+)
+def test_backtest_rejects_invalid_model_inputs(bull_ohlcv, kwargs):
+    with pytest.raises(ValueError):
+        run_backtest(bull_ohlcv, "BULL", **kwargs)
