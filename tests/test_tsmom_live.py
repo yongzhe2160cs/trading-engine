@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from execution.broker import PositionQuery, PositionStatus
 from live.tsmom_trader import TsmomTrader
@@ -65,3 +66,28 @@ def test_tsmom_execution_passes_reduce_only_flag():
         ("BTC/USDT:USDT", "sell", 2.0, True),
     ]
     assert len(submitted) == 1
+
+
+@pytest.mark.parametrize("equity", [0, -1, np.inf, np.nan])
+def test_tsmom_plan_rejects_invalid_equity(equity):
+    with pytest.raises(ValueError, match="equity"):
+        TsmomTrader(FakeBroker()).plan({"BTC_USDT_USDT": _trend()}, equity)
+
+
+def test_tsmom_plan_rejects_invalid_latest_price():
+    data = _trend()
+    data.loc[data.index[-1], "close"] = 0
+    with pytest.raises(ValueError, match="latest close"):
+        TsmomTrader(FakeBroker()).plan({"BTC_USDT_USDT": data}, 10_000)
+
+
+def test_tsmom_plan_rejects_empty_data():
+    with pytest.raises(ValueError, match="must not be empty"):
+        TsmomTrader(FakeBroker()).plan({}, 10_000)
+
+
+def test_tsmom_plan_rejects_invalid_normalized_amount():
+    broker = FakeBroker()
+    broker.normalize_amount = lambda symbol, amount: float("nan")
+    with pytest.raises(ValueError, match="normalized order size"):
+        TsmomTrader(broker).plan({"BTC_USDT_USDT": _trend()}, 10_000)
