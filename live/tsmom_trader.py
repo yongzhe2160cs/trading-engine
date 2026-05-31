@@ -97,6 +97,7 @@ class TsmomTrader:
         maker_attempts: int = 3,
         maker_wait_seconds: float = 10.0,
         sleep_fn: Callable[[float], None] = time.sleep,
+        max_gross_leverage: float | None = None,
     ):
         if sizing_mode not in SIZING_MODES:
             raise ValueError(f"sizing_mode must be one of {SIZING_MODES}, got {sizing_mode!r}")
@@ -113,12 +114,23 @@ class TsmomTrader:
         self.maker_attempts = max(int(maker_attempts), 0)
         self.maker_wait_seconds = max(float(maker_wait_seconds), 0.0)
         self._sleep = sleep_fn
+        # Hard ceiling on total |notional| / equity. Defaults to the params'
+        # max_leverage, which equal/optimiser weights already respect by
+        # construction — so the cap is a safety net that only ever bites a
+        # sizing/overlay/config bug, never normal operation.
+        self.max_gross_leverage = (
+            float(max_gross_leverage)
+            if max_gross_leverage is not None
+            else float(self.params.max_leverage)
+        )
         # Populated by plan()/rebalance() for observability and testing.
         self.last_weights: dict[str, float] = {}
         self.last_overlays: dict[str, float] = {}
         self.last_risk_scale: float = 1.0
         # Per-rebalance fill attribution: contracts filled as maker vs taker.
         self.last_fills: dict[str, float] = {"maker": 0.0, "taker": 0.0}
+        # Gross leverage of the most recent desired book (|notional| / equity).
+        self.last_gross_leverage: float = 0.0
 
     def target_book(self, data: dict, equity: float) -> dict[str, float]:
         """Desired signed contracts per exchange symbol — the *full* target book.
@@ -294,6 +306,7 @@ class TsmomTrader:
         )
 
         book: dict[str, float] = {}
+        notional: dict[str, float] = {}
         for data_symbol, target in targets.items():
             symbol = self._exchange_symbol(data_symbol)
             price = float(data[data_symbol]["close"].iloc[-1])
@@ -303,7 +316,36 @@ class TsmomTrader:
                 capital = equity * weights.get(data_symbol, 0.0) * risk_scale
                 desired = capital * float(target["position"]) / price
             book[symbol] = desired
+            notional[symbol] = abs(desired) * price
+
+        book = self._cap_gross(book, notional, equity)
         return book, targets
+
+    def _cap_gross(
+        self, book: dict[str, float], notional: dict[str, float], equity: float
+    ) -> dict[str, float]:
+        """Scale the whole book down so total |notional| ≤ ``max_gross_leverage``×equity.
+
+        A proportional scale-down preserves the relative sleeve weights and signs,
+        so a breach degrades exposure gracefully rather than dropping legs. Records
+        ``last_gross_leverage`` and warns when the cap actually bites — which, given
+        the sizing math, only happens on a sizing/overlay/config fault."""
+        gross = sum(notional.values())
+        self.last_gross_leverage = gross / equity if equity > 0 else 0.0
+        cap = self.max_gross_leverage
+        # 1e-9 slack so float noise at the boundary (normal books sit exactly at
+        # the cap) never trips a spurious scale-down.
+        if equity <= 0 or cap <= 0 or gross <= equity * cap * (1.0 + 1e-9):
+            return book
+        scale = (equity * cap) / gross
+        log.warning(
+            "gross-exposure cap engaged: %.2fx > %.2fx limit — scaling book by %.3f",
+            self.last_gross_leverage,
+            cap,
+            scale,
+        )
+        self.last_gross_leverage = cap
+        return {sym: contracts * scale for sym, contracts in book.items()}
 
     def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
         book, targets = self._desired_book(data, equity)
