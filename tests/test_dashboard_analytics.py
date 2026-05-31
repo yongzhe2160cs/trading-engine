@@ -52,7 +52,8 @@ def test_drawdown_periods_identifies_peak_trough_recovery():
     assert deepest["trough"].startswith("2021-01-01 05")  # the 90 trough bar
     assert deepest["recovery"] is not None
     assert deepest["ongoing"] is False
-    assert deepest["days_to_trough"] == pytest.approx(3 / 24, abs=1e-9)
+    # _dd_row rounds to 2 dp; 3h / 24 = 0.125 → round(0.125, 2) = 0.12 (banker's rounding)
+    assert deepest["days_to_trough"] == pytest.approx(3 / 24, abs=0.01)
 
 
 def test_drawdown_periods_flags_ongoing_and_sorts_deepest_first():
@@ -162,5 +163,6 @@ def test_signal_strengths_shape_and_bounds():
     for r in rows:
         assert r["side"] in ("LONG", "SHORT", "FLAT")
         assert 0.0 <= r["strength"] <= 100.0
-        # strength is |position| as a % of the leverage cap.
-        assert r["strength"] == pytest.approx(min(abs(r["position"]) / SMALL.max_leverage, 1) * 100, abs=1e-6)
+        # strength is |position| as a % of the leverage cap, rounded to 1 dp.
+        expected = round(min(abs(r["position"]) / SMALL.max_leverage, 1) * 100, 1)
+        assert r["strength"] == pytest.approx(expected, abs=1e-6)
