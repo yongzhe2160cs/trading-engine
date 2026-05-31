@@ -58,6 +58,21 @@ class UnknownBroker(FakeBroker):
         return PositionQuery(PositionStatus.UNKNOWN, error="boom")
 
 
+class RaisingEquityBroker(FakeBroker):
+    """Broker whose equity endpoint is down (raises)."""
+
+    def get_equity(self):
+        raise RuntimeError("equity api down")
+
+
+class FailCloseBroker(FakeBroker):
+    """Broker that accepts a close request but the exchange rejects it."""
+
+    def close_position(self, symbol, side, size):
+        self.closes.append((symbol, side, size))
+        return None  # falsy → flatten treats it as a failed order
+
+
 def _trend(periods=1100):
     idx = pd.date_range("2025-01-01", periods=periods, freq="1h", tz="UTC")
     close = pd.Series(np.linspace(100, 200, len(idx)), index=idx)
@@ -411,6 +426,226 @@ def test_daemon_beats_every_poll_chunk_while_sleeping(tmp_path):
     assert waits == sorted(waits, reverse=True)
     assert waits[0] > waits[-1]
     assert daemon.book.last_rebalance is None  # never rebalanced (slept only)
+
+
+# ── equity-read resilience ──────────────────────────────────────────────────
+
+
+def test_read_equity_swallows_broker_error(tmp_path):
+    # A broker whose equity endpoint raises must not crash construction or the
+    # breaker check; _read_equity degrades to 0.0 and the daemon falls back to
+    # the 10k seed equity rather than dying.
+    daemon = _daemon(tmp_path, RaisingEquityBroker())
+    assert daemon._read_equity() == 0.0
+    assert daemon.risk.equity == 10_000.0  # construction used the default seed
+
+
+def test_breaker_check_tolerates_equity_outage(tmp_path):
+    # When equity can't be read mid-run, breaker_check must skip the equity
+    # update (not feed 0.0 into the RiskManager and trip a phantom drawdown) and
+    # still answer from the existing breaker state.
+    daemon = _daemon(tmp_path, RaisingEquityBroker())
+    before = daemon.risk.equity
+    ok, _ = daemon.breaker_check()
+    assert ok is True
+    assert daemon.risk.equity == before  # untouched by the failed read
+
+
+# ── flatten edge cases (must never blind-trade on bad state) ─────────────────
+
+
+def test_flatten_skips_symbol_with_unknown_exchange_state(tmp_path):
+    # If the exchange state can't be read during a flatten, we must NOT issue a
+    # close (we don't know the size/side) and must leave the persisted book
+    # intact rather than wrongly zeroing it.
+    save_book(TsmomBook(positions={EX_SYMBOL: 4.0}), tmp_path / "tsmom_state.json")
+    broker = UnknownBroker()
+    daemon = _daemon(tmp_path, broker, execute=True, data_provider=_exploding_provider)
+    (tmp_path / "tsmom.kill").write_text("stop")
+
+    result = daemon.rebalance_once()
+
+    assert "kill-switch" in result["reason"]
+    assert broker.closes == []  # couldn't read state → no blind close
+    assert daemon.book.positions[EX_SYMBOL] == 4.0  # left intact, not zeroed
+
+
+def test_flatten_keeps_book_when_close_order_fails(tmp_path):
+    # A close order rejected by the exchange must leave the book reflecting the
+    # still-open position (not optimistically zeroed) so the next cycle retries.
+    save_book(TsmomBook(positions={EX_SYMBOL: 4.0}), tmp_path / "tsmom_state.json")
+    broker = FailCloseBroker(positions={EX_SYMBOL: {"contracts": 4.0, "side": "long"}})
+    daemon = _daemon(tmp_path, broker, execute=True, data_provider=_exploding_provider)
+    (tmp_path / "tsmom.kill").write_text("stop")
+
+    result = daemon.rebalance_once()
+
+    assert "kill-switch" in result["reason"]
+    assert broker.closes == [(EX_SYMBOL, "long", 4.0)]  # close was attempted
+    assert daemon.book.positions[EX_SYMBOL] == 4.0  # failed → book NOT zeroed
+
+
+def test_flatten_dry_run_zeroes_book_without_ordering(tmp_path):
+    # In dry-run (execute=False) a flatten must zero the local book for planning
+    # but never touch the exchange.
+    save_book(TsmomBook(positions={EX_SYMBOL: 4.0}), tmp_path / "tsmom_state.json")
+    broker = FakeBroker(positions={EX_SYMBOL: {"contracts": 4.0, "side": "long"}})
+    daemon = _daemon(tmp_path, broker, execute=False, data_provider=_exploding_provider)
+    (tmp_path / "tsmom.kill").write_text("stop")
+
+    daemon.rebalance_once()
+
+    assert broker.closes == []  # dry run never closes live
+    assert daemon.book.positions[EX_SYMBOL] == 0.0  # but the plan is flat
+
+
+# ── data-provider failure: skip the window, hold the book ────────────────────
+
+
+def test_data_provider_failure_skips_window_without_flatten(tmp_path):
+    # Stale/missing data is transient: skip the window and HOLD the existing
+    # book. Crucially it must not flatten (that would churn on every feed blip)
+    # and must not consume the day (last_rebalance stays unset so it retries).
+    broker = FakeBroker(positions={EX_SYMBOL: {"contracts": 2.0, "side": "long"}})
+    notes: list = []
+
+    def boom():
+        raise RuntimeError("stale feed")
+
+    daemon = _daemon(
+        tmp_path,
+        broker,
+        execute=True,
+        data_provider=boom,
+        notify=lambda *a, **k: notes.append((a, k)),
+        now_fn=lambda: datetime(2026, 5, 30, tzinfo=timezone.utc),
+    )
+
+    result = daemon.rebalance_once()
+
+    assert result["executed"] is False
+    assert "data unavailable" in result["reason"]
+    assert broker.closes == []  # NOT flattened on a data blip
+    assert broker.market_orders == []
+    assert daemon.book.last_rebalance is None  # window not consumed → will retry
+    assert any(kw.get("level") == "warning" for _, kw in notes)
+
+
+# ── pre-trade gate ───────────────────────────────────────────────────────────
+
+
+def test_pre_trade_check_veto_holds_book(tmp_path):
+    # A vetoed gate consumes the day (so we don't re-fire all day) but holds the
+    # existing book and issues no orders — distinct from a breaker flatten.
+    save_book(TsmomBook(positions={EX_SYMBOL: 2.0}), tmp_path / "tsmom_state.json")
+    broker = FakeBroker(positions={EX_SYMBOL: {"contracts": 2.0, "side": "long"}})
+    notes: list = []
+    daemon = _daemon(
+        tmp_path,
+        broker,
+        execute=True,
+        pre_trade_check=lambda data: (False, "deploy gate red"),
+        notify=lambda *a, **k: notes.append((a, k)),
+        now_fn=lambda: datetime(2026, 5, 30, tzinfo=timezone.utc),
+    )
+
+    result = daemon.rebalance_once()
+
+    assert result["executed"] is False
+    assert "vetoed" in result["reason"] and "deploy gate red" in result["reason"]
+    assert broker.market_orders == [] and broker.closes == []
+    assert daemon.book.positions[EX_SYMBOL] == 2.0  # held, not flattened
+    assert daemon.book.last_rebalance == "2026-05-30"  # day consumed
+
+
+def test_pre_trade_check_pass_allows_rebalance(tmp_path):
+    # A passing gate must be called with the fetched data and let the rebalance
+    # proceed to produce orders.
+    broker = FakeBroker()
+    seen: dict = {}
+
+    def gate(data):
+        seen["data"] = data
+        return True, "clear"
+
+    daemon = _daemon(
+        tmp_path,
+        broker,
+        pre_trade_check=gate,
+        now_fn=lambda: datetime(2026, 5, 30, tzinfo=timezone.utc),
+    )
+
+    result = daemon.rebalance_once()
+
+    assert SYMBOL in seen["data"]  # gate saw the live data
+    assert result["reason"] == ""
+    assert result["orders"], "trending market from flat should produce an entry"
+
+
+# ── run-loop fault tolerance ─────────────────────────────────────────────────
+
+
+def test_run_loop_recovers_from_rebalance_error(tmp_path):
+    # A rebalance that raises must be caught, alerted at critical, and backed off
+    # — never allowed to kill the daemon.
+    broker = FakeBroker()
+    now = datetime(2026, 5, 30, 12, 0, tzinfo=timezone.utc)
+    daemon = _daemon(tmp_path, broker, rebalance_hour_utc=12, now_fn=lambda: now)
+
+    notes: list = []
+    daemon.notify = lambda *a, **k: notes.append((a, k))
+    calls = {"n": 0}
+
+    def boom():
+        calls["n"] += 1
+        raise RuntimeError("kaboom")
+
+    daemon.rebalance_once = boom
+    # The error-path backoff sleep stops the loop after the first failure.
+    daemon._sleep = lambda _s: daemon.request_stop()
+    daemon.run()
+
+    assert calls["n"] == 1  # error didn't escape the loop
+    assert any(kw.get("level") == "critical" for _, kw in notes)
+
+
+# ── signal wiring ────────────────────────────────────────────────────────────
+
+
+def test_install_signals_wires_request_stop(tmp_path, monkeypatch):
+    # With install_signals=True, SIGTERM/SIGINT must be wired to request_stop so
+    # an orchestrator (systemd/k8s) can ask for a graceful drain. We stub the
+    # signal module so the test never mutates the real process handlers.
+    import live.tsmom_daemon as mod
+
+    captured: dict = {}
+
+    def fake_signal(sig, handler):
+        captured[sig] = handler
+
+    monkeypatch.setattr(mod._signal, "signal", fake_signal)
+    daemon = _daemon(tmp_path, FakeBroker(), install_signals=True)
+
+    assert mod._signal.SIGTERM in captured
+    assert mod._signal.SIGINT in captured
+
+    daemon._running = True
+    captured[mod._signal.SIGTERM]()  # simulate delivery
+    assert daemon._running is False
+
+
+def test_install_signals_tolerates_non_main_thread(tmp_path, monkeypatch):
+    # signal.signal raises ValueError off the main thread (e.g. a worker/pytest
+    # thread). The daemon must swallow that and construct anyway rather than
+    # refusing to start.
+    import live.tsmom_daemon as mod
+
+    def raising_signal(sig, handler):
+        raise ValueError("signal only works in main thread")
+
+    monkeypatch.setattr(mod._signal, "signal", raising_signal)
+    daemon = _daemon(tmp_path, FakeBroker(), install_signals=True)
+    assert daemon is not None  # construction survived the ValueError
 
 
 if __name__ == "__main__":
