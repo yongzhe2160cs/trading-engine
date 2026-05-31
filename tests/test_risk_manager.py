@@ -77,6 +77,17 @@ class TestSizePosition:
         disc = rm.size_position(100.0, 98.0, symbol="AAPL/USD")
         assert disc == pytest.approx(full, rel=1e-2)
 
+    @pytest.mark.parametrize(
+        ("entry", "sl", "adx"),
+        [
+            (float("nan"), 98.0, None),
+            (100.0, float("inf"), None),
+            (100.0, 98.0, float("nan")),
+        ],
+    )
+    def test_invalid_numeric_inputs_return_zero(self, entry, sl, adx):
+        assert RiskManager(equity=10_000).size_position(entry, sl, adx_value=adx) == 0.0
+
 
 # ── can_trade ──────────────────────────────────────────────────────────────────
 
@@ -222,6 +233,9 @@ class TestCheckRRR:
         rm = RiskManager()
         assert rm.check_rrr(entry=100, sl=98, tp=103, side="long")  # RRR = 1.5
 
+    def test_accepts_good_short_rrr(self):
+        assert RiskManager().check_rrr(entry=100, sl=102, tp=97, side="short")
+
     def test_rejects_bad_rrr(self):
         rm = RiskManager()
         assert not rm.check_rrr(entry=100, sl=98, tp=101, side="long")  # RRR = 0.5
@@ -229,3 +243,17 @@ class TestCheckRRR:
     def test_rejects_zero_risk(self):
         rm = RiskManager()
         assert not rm.check_rrr(entry=100, sl=100, tp=103, side="long")
+
+    @pytest.mark.parametrize(
+        ("entry", "sl", "tp", "side"),
+        [
+            (100, 102, 104, "long"),
+            (100, 98, 96, "long"),
+            (100, 98, 96, "short"),
+            (100, 102, 104, "short"),
+            (100, 98, 103, "sideways"),
+            (100, 98, float("nan"), "long"),
+        ],
+    )
+    def test_rejects_wrong_side_or_invalid_prices(self, entry, sl, tp, side):
+        assert not RiskManager().check_rrr(entry, sl, tp, side)

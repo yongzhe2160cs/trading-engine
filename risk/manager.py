@@ -19,6 +19,14 @@ from utils.logger import get_logger
 log = get_logger("risk")
 
 
+def _is_finite_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
 @dataclass
 class Position:
     symbol:       str
@@ -56,7 +64,7 @@ class RiskManager:
     # ------------------------------------------------------------------
 
     def update_equity(self, new_equity: float) -> None:
-        if not math.isfinite(new_equity) or new_equity <= 0:
+        if not _is_finite_number(new_equity) or new_equity <= 0:
             self._halted = True
             log.error(f"Invalid equity update {new_equity}; trading halted")
             return
@@ -140,6 +148,10 @@ class RiskManager:
           2. ADX-strength scaling  — increase size proportionally to trend strength
         Returns 0.0 if stop distance is zero.
         """
+        if not all(_is_finite_number(value) for value in (entry, sl, self.equity)):
+            return 0.0
+        if adx_value is not None and not _is_finite_number(adx_value):
+            return 0.0
         stop_dist = abs(entry - sl)
         if stop_dist == 0:
             return 0.0
@@ -172,6 +184,16 @@ class RiskManager:
 
     def check_rrr(self, entry: float, sl: float, tp: float, side: str) -> bool:
         """Reject trades whose reward-to-risk ratio is below the minimum."""
+        if not all(_is_finite_number(value) for value in (entry, sl, tp)):
+            return False
+        if side == "long":
+            if not sl < entry < tp:
+                return False
+        elif side == "short":
+            if not tp < entry < sl:
+                return False
+        else:
+            return False
         risk   = abs(entry - sl)
         reward = abs(tp - entry)
         if risk == 0:
