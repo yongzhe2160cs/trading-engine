@@ -1,5 +1,7 @@
 # Crypto Perpetual-Futures Trading Engine
 
+**Version:** `v0.1.0` · see [CHANGELOG.md](CHANGELOG.md) · deploy with [DEPLOYMENT.md](DEPLOYMENT.md)
+
 A research-grade quantitative trading system for crypto perpetual futures on
 **Bybit** (USDT-margined linear perps). It pairs a realistic, cost-aware
 backtester with a rigorous statistical-validation pipeline, a live execution
@@ -171,6 +173,10 @@ cp .env.example .env          # API keys only needed for live / CCXT fetch
 ```bash
 python -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT --start 2021-01-01
 # → data/cache/{BTC,ETH,SOL}_USDT_USDT_1h.csv  (gitignored, reproducible)
+
+# Keep the cache fresh later without a full re-download — resumes from the last
+# cached bar and back-fills internal gaps only:
+python -m data.backfill --symbols BTCUSDT ETHUSDT SOLUSDT --interval 1h
 ```
 
 ### 2. See the validated TSMOM result
