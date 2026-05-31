@@ -7,7 +7,7 @@ import importlib
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, List
 import pandas as pd
 from datetime import datetime, timezone
@@ -145,18 +145,30 @@ def _backfill_from_binance(symbol: str, timeframe: str, warm_start: pd.Timestamp
 
 
 class BacktestRequest(BaseModel):
+    # Numeric params are constrained so degenerate input can't reach the engine:
+    # ``atr_multiplier`` becomes ``atr_sl_mult`` and a 0 would ZeroDivisionError on
+    # ``atr_tp_mult / atr_sl_mult`` (engine.py); a 0 ``initial_capital`` divides by a
+    # zero peak-equity in the drawdown check. ``gt=0`` turns these into a clean 422.
     symbol: str = "BTC/USDT"
     timeframe: str = "1h"
     start_date: str = "2025-01-01"
     end_date: str = "2026-05-01"
-    initial_capital: float = 10000.0
-    ema_fast: int = 20
-    ema_slow: int = 50
-    atr_multiplier: float = 2.0
-    rsi_oversold: int = 35
-    rsi_overbought: int = 65
-    risk_pc: float = 0.01
+    initial_capital: float = Field(10000.0, gt=0)
+    ema_fast: int = Field(20, gt=0)
+    ema_slow: int = Field(50, gt=0)
+    atr_multiplier: float = Field(2.0, gt=0)
+    rsi_oversold: int = Field(35, ge=0, le=100)
+    rsi_overbought: int = Field(65, ge=0, le=100)
+    risk_pc: float = Field(0.01, gt=0, le=1)
     enable_shorting: bool = True
+
+    @model_validator(mode="after")
+    def _check_ordering(self):
+        if self.ema_fast >= self.ema_slow:
+            raise ValueError("ema_fast must be < ema_slow")
+        if self.rsi_oversold >= self.rsi_overbought:
+            raise ValueError("rsi_oversold must be < rsi_overbought")
+        return self
 
 
 class OptimizationRequest(BaseModel):
@@ -164,13 +176,31 @@ class OptimizationRequest(BaseModel):
     timeframe: str = "1h"
     start_date: str = "2025-01-01"
     end_date: str = "2026-05-01"
-    initial_capital: float = 10000.0
+    initial_capital: float = Field(10000.0, gt=0)
     ema_fast_range: List[int] = [15, 20]
     ema_slow_range: List[int] = [40, 50]
     atr_mult_range: List[float] = [1.5, 2.0]
     rsi_low_range: List[int] = [30, 40]
     rsi_high_range: List[int] = [60, 70]
     enable_shorting: bool = True
+
+    @field_validator("atr_mult_range")
+    @classmethod
+    def _atr_mults_positive(cls, v: List[float]) -> List[float]:
+        # Each swept ATR multiplier becomes ``atr_sl_mult``; a 0 would
+        # ZeroDivisionError on ``atr_tp_mult / atr_sl_mult`` in the engine.
+        if any(m <= 0 for m in v):
+            raise ValueError("atr_mult_range values must be > 0")
+        return v
+
+    @field_validator(
+        "ema_fast_range", "ema_slow_range", "rsi_low_range", "rsi_high_range"
+    )
+    @classmethod
+    def _ranges_nonempty(cls, v: List[int]) -> List[int]:
+        if not v:
+            raise ValueError("parameter range must not be empty")
+        return v
 
 
 class ForwardStartRequest(BaseModel):
