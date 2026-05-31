@@ -58,6 +58,9 @@ class RiskManager:
     def __post_init__(self):
         self._peak_equity  = self.equity
         self._daily_start  = self.equity
+        if not _is_finite_number(self.equity) or self.equity <= 0:
+            self._halted = True
+            log.error(f"Invalid initial equity {self.equity}; trading halted")
 
     # ------------------------------------------------------------------
     # Public API
@@ -99,7 +102,8 @@ class RiskManager:
         """Return (True, '') if trading is allowed, or (False, reason) otherwise."""
         if self._halted:
             return False, "manual halt"
-        if self.equity <= 0 or self._daily_start <= 0 or self._peak_equity <= 0:
+        if not all(_is_finite_number(value) and value > 0
+                   for value in (self.equity, self._daily_start, self._peak_equity)):
             self._halted = True
             return False, "invalid equity state"
 

@@ -98,6 +98,12 @@ class TestCanTrade:
         assert ok
         assert reason == ""
 
+    @pytest.mark.parametrize("equity", [0, -1, float("nan"), float("inf")])
+    def test_invalid_initial_equity_starts_halted(self, equity):
+        rm = RiskManager(equity=equity)
+        assert rm.can_trade()[0] is False
+        assert rm._halted is True
+
     def test_blocks_after_daily_loss_limit(self):
         rp = RiskParams(max_daily_loss=0.03)
         rm = RiskManager(params=rp, equity=10_000)
@@ -221,6 +227,12 @@ class TestUpdateEquity:
     def test_invalid_equity_update_halts_without_overwriting_last_value(self):
         rm = RiskManager(equity=10_000)
         rm.update_equity(0)
+        assert rm.equity == 10_000
+        assert rm._halted is True
+
+    def test_malformed_equity_update_halts_without_raising(self):
+        rm = RiskManager(equity=10_000)
+        rm.update_equity("bad")
         assert rm.equity == 10_000
         assert rm._halted is True
 
