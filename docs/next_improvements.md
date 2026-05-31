@@ -1879,3 +1879,140 @@ a scenario-slicing wrapper around the existing backtest engine.
 - FTX collapse timeline (Wikipedia / Reuters): <https://en.wikipedia.org/wiki/FTX_(company)>
 - LUNA/UST collapse analysis (Chainalysis): <https://www.chainalysis.com/blog/how-terrausd-collapsed/>
 - 2024 Yen carry unwind (BIS Quarterly, 2024-Q3): <https://www.bis.org/publ/qtrpdf/r_qt2409.htm>
+
+---
+
+## Study BB — Bootstrap confidence intervals on secondary backtest statistics
+
+### Why (research grounding)
+`analysis/significance.py` uses the stationary bootstrap (Politis & Romano 1994)
+to produce a confidence interval on the **Sharpe ratio** only. But institutional
+risk consumers (LPs, risk officers, the operator themselves) base deployment
+decisions on a broader statistics set:
+
+| Statistic | Current status |
+|---|---|
+| Sharpe ratio | ✅ bootstrap CI in significance.py |
+| Max drawdown | ❌ point estimate only |
+| Calmar ratio (CAGR / max-DD) | ❌ point estimate only |
+| Monthly win-rate (% months > 0) | ❌ point estimate only |
+| Skewness, excess kurtosis | ❌ reported but no CI |
+
+Max drawdown and Calmar in particular have *wider* bootstrap CIs than Sharpe —
+they are driven by tail samples, and the CI reflects genuine uncertainty about
+whether the observed max-DD is the "true" max-DD or a lucky/unlucky realisation.
+Opdyke (2007) formalises this for Sharpe; the stationary bootstrap generalises
+naturally to any functional of the return path.
+
+This study extends `significance.py` with a unified bootstrap report on all five
+statistics. It has no alpha hypothesis — it is a **reporting and calibration** study
+that sets more realistic expectations for live deployment and correctly scopes the
+uncertainty in the backtest results.
+
+### Mechanism
+In `analysis/significance.py`, add `backtest_stats_ci(returns, B=10_000, block_len=None)`:
+run the stationary bootstrap over the return series (same block-length selection
+as `sharpe_ci`); for each bootstrap resample compute {Sharpe, max-DD, Calmar,
+monthly-win-rate, skewness, excess-kurtosis}; return the 5th and 95th percentile
+of each statistic across the B resamples. Report the 90% CI for all six statistics
+in a single table.
+
+Separately, test whether each statistic is significantly different from the
+IID-returns null (i.e., does the point estimate fall outside the IID-bootstrap CI?
+— if the max-DD CI under IID overlaps with the realised max-DD, the observed
+drawdown is consistent with luck, not structural edge, and the CI on the Calmar is
+correspondingly wide).
+
+### Files (research only)
+- Extend `analysis/significance.py` (research-mode addition; not a production
+  change until validated) and a script `analysis/research/research_stats_ci.py`
+  that runs the full CI report on the deployed TSMOM backtest; writeup
+  `analysis/research_stats_ci.md`.
+
+### Falsification / acceptance bar
+- **IID recovery test:** generate 10,000 IID N(μ,σ) return series with the same
+  mean and variance as the backtest; verify the CI function's coverage is ≈90%
+  for all statistics. If coverage fails for any statistic (< 85% or > 95%),
+  the bootstrap is misconfigured for that statistic — fix before reporting.
+- **Sharpe CI must match existing:** the `backtest_stats_ci` Sharpe CI must be
+  numerically consistent (within 5%) with the existing `sharpe_ci` from
+  `significance.py`; if not, a bug is present.
+- **Deliverable:** a formatted table with point estimates and 90% CI for all six
+  statistics suitable for inclusion in a live deployment risk report. If the
+  max-DD 90% CI lower bound is worse than −50%, flag explicitly as a live risk
+  concern.
+
+---
+
+## Study CC — Urgency-weighted maker/taker switching policy
+
+### Why (research grounding)
+The maker-first path switches to taker after a fixed time-out (`post_only_timeout_s`
+in `execution/broker.py`). This is a pure *time* threshold — it ignores the economic
+cost of staying in maker mode when urgency is high. The standard framework
+(Almgren & Chriss 2001, Avellaneda & Stoikov 2008) shows the optimal split between
+a passive limit order and an aggressive market order depends on:
+
+1. **Signal decay rate** — how fast does the expected edge erode if execution is
+   delayed? (Study P monitors this at the strategy level; here we need it at the
+   order level.)
+2. **Market impact** — the taker cost vs. the value of speed.
+3. **Fill probability** — a function of queue depth and micro-price (Study W).
+
+The current time-out is the degenerate case where only (2) matters and (1)/(3)
+are ignored. A richer policy: compute an **urgency score** at each re-quote step
+= `|signal_strength| × realized_vol × time_since_submit / spread_bps`. When the
+score exceeds a threshold, switch to taker. This keeps maker mode when the signal
+is weak or spread is wide (taker expensive + low edge) and switches early when the
+signal is strong, vol is high, and time is running (high edge + cheap to delay
+costs more).
+
+This synthesises infrastructure from Studies W (micro-price, fill probability),
+Q (IS decomposition, spread cost), and X (VPIN), but is an independent
+**execution decision** study — it optimises the switching rule, not the underlying
+signal.
+
+### Hypothesis
+An urgency-score-based switching rule reduces average execution cost (IS per order)
+by ≥2 bps vs. the fixed timeout, particularly for high-signal-strength orders,
+without meaningfully reducing maker fill rate on low-urgency orders. **Prior:**
+at daily rebalance frequency the signal is slow; urgency-score gains are expected
+to be small (< 2 bps) — refutation is plausible. The study validates or
+rules out this class of adaptive execution policy.
+
+### Mechanism
+Define `urgency_score[t] = |w_target − w_current| / spread_bps × realized_vol × t_elapsed_s`.
+This is dimensionless (deviation to fill × cost of delaying per unit vol × time).
+Set threshold `U* = 1.0` (calibrated so that at median signal strength, median vol,
+and median spread, the timeout occurs at ~ the current hard timeout). Sweep
+`U* ∈ {0.5, 1.0, 2.0, 3.0}`.
+
+Replay the `executions` log with both policies; compute per-order IS under the
+urgency-score rule vs. the time-only rule. If the urgency-score rule would have
+triggered taker earlier for N% of orders (those with high signal × vol), report
+the expected IS saving for those orders using the arrival-mid benchmark.
+
+### Files (research only)
+- `analysis/research/research_urgency_exec.py` — urgency score replay on the
+  executions SQLite, IS comparison, sweep over `U*`; writeup
+  `analysis/research_urgency_exec.md`.
+
+### Falsification / acceptance bar
+- **Urgency score must be computable at order time** — all inputs (`|w_target−w_current|`,
+  `spread_bps`, `realized_vol`, `t_elapsed_s`) are available in the live execution
+  path; verify none require future data.
+- **IS improvement ≥ 2 bps** on the population of orders where the policy fires
+  differently from the time-only rule. If < 2 bps, the gain is indistinguishable
+  from spread noise at current order sizes.
+- **Maker fill-rate neutral on low-urgency orders:** for orders where urgency score
+  < threshold for the full timeout duration, the maker fill rate must not decrease
+  (i.e., the urgency policy must not accidentally accelerate taker on low-signal
+  orders vs. the baseline).
+- **Adopt** only if (a) IS improvement ≥ 2 bps confirmed, (b) net Sharpe
+  improvement ≥ 0.03 in backtest simulation of the new policy, (c) implementation
+  adds only a single additional computation per re-quote step.
+
+## Sources (this round)
+- Bootstrap CIs for performance statistics / Opdyke (2007): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=985264>
+- Optimal execution and limit/market order split / Avellaneda & Stoikov (2008): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=1107135>
+- Almgren & Chriss (2001) optimal execution: <https://www.math.nyu.edu/faculty/chriss/optliq_f.pdf>
