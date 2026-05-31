@@ -1079,6 +1079,12 @@ def run_portfolio_backtest(
     common = common.sort_values()
     aligned = {sym: d.loc[common] for sym, d in prepped.items()}
 
+    # Pre-extract per-symbol column arrays + the timeline once, so the hot loop
+    # indexes numpy arrays via _RowView instead of building a pandas Series per
+    # symbol per bar (df.iloc[i]) — the same optimisation as run_backtest.
+    _cols = {sym: {c: d[c].to_numpy() for c in d.columns} for sym, d in aligned.items()}
+    _common = common.to_list()
+
     rm = RiskManager(params=rp, equity=initial_equity)
     equity = initial_equity
     positions: dict = {}
@@ -1092,13 +1098,13 @@ def run_portfolio_backtest(
     def _unrealised(at_i):
         u = 0.0
         for sym, pos in positions.items():
-            close = aligned[sym].iloc[at_i]["close"]
+            close = _cols[sym]["close"][at_i]
             d = 1 if pos["side"] == "long" else -1
             u += d * (close - pos["entry"]) * pos["size"]
         return u
 
     for i in range(1, n):
-        ts = common[i]
+        ts = _common[i]
         for sym in cooldown:
             if cooldown[sym] > 0:
                 cooldown[sym] -= 1
@@ -1106,8 +1112,8 @@ def run_portfolio_backtest(
         # ---- manage open positions ----
         for sym in list(positions.keys()):
             pos = positions[sym]
-            row = aligned[sym].iloc[i]
-            prev = aligned[sym].iloc[i - 1]
+            row = _RowView(_cols[sym], i)
+            prev = _RowView(_cols[sym], i - 1)
             side = pos["side"]
             hi, lo, atr_now = row["high"], row["low"], row["atr"]
 
@@ -1241,8 +1247,8 @@ def run_portfolio_backtest(
         for sym in aligned:
             if sym in positions or cooldown[sym] > 0:
                 continue
-            row = aligned[sym].iloc[i]
-            prev = aligned[sym].iloc[i - 1]
+            row = _RowView(_cols[sym], i)
+            prev = _RowView(_cols[sym], i - 1)
             sig_val = prev["signal"]
             if sig_val == 0:
                 continue
