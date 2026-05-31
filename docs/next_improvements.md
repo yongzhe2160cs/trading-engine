@@ -6807,3 +6807,98 @@ From the backtest daily return series:
 - Rolling Sharpe bias correction / Lo (2002): <https://www.pm-research.com/content/iijfandd/18/4/36>
 - Losing streak distribution / practitioner: CTA performance reporting
 - Geometric distribution of runs: standard probability reference
+
+---
+
+## Study IIIII — Per-asset performance across crypto market structure periods
+
+### Why (research grounding)
+The full-sample Sharpe of 1.35 aggregates over periods with very different crypto
+market structures:
+- **2020–2021:** retail-driven bull run, high trend persistence, low institutional presence.
+- **2022:** institutional liquidation (3AC, Celsius, FTX), contagion, correlated crash.
+- **2023:** recovery, ETF speculation, BTC dominance.
+- **2024:** halving, first spot Bitcoin ETFs, institutional inflows.
+- **2025–2026:** post-halving normalization, possible rate environment changes.
+
+If the strategy's edge is driven by retail-momentum (2020-2021), and the market
+has become more institutionally driven (2024+), the full-sample Sharpe overstates
+forward performance expectations. Conversely, if the edge survives across all
+structural periods, it is robust to market evolution.
+
+This extends Study JJJ (Chow break test, which tests specific breakpoint dates)
+by providing a descriptive performance breakdown across natural market phases.
+
+### Mechanism
+Define structural periods based on well-known market events:
+1. 2020-01-01 to 2021-11-30 (bull run).
+2. 2021-12-01 to 2022-12-31 (bear market, multi-crisis).
+3. 2023-01-01 to 2023-12-31 (recovery).
+4. 2024-01-01 to 2024-12-31 (ETF era).
+5. 2025-01-01 onwards (current).
+
+Report per-asset Sharpe (SOL, ETH, BTC) and portfolio Sharpe for each period.
+Also report the dominant driver (which asset contributed most in each period).
+
+### Files (research only)
+- `analysis/research/research_market_structure.py` — period-based performance split,
+  per-asset table; writeup `analysis/research_market_structure.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — descriptive study. Acceptance bar: report Sharpe for all
+  five periods for all four series (3 assets + portfolio). If any single period
+  drives > 60% of the total Sharpe, flag as concentration risk.
+- **Deliverable:** a per-period performance table for the deployment risk report,
+  with a qualitative assessment of whether the strategy's edge is structural or
+  cyclical.
+
+---
+
+## Study JJJJJ — Intraday vs. overnight return decomposition
+
+### Why (research grounding)
+Academic equity research shows that most equity market returns accrue overnight
+(while US markets are closed), not intraday. For crypto (24/7 market), the
+equivalent split is: **US-session returns** (16:00–00:00 UTC, when US desks are
+active) vs. **Asian/off-session returns** (00:00–08:00 UTC). The TSMOM signal
+captures the 720h trend regardless of which session generates it; but if most
+of the trend's P&L comes from one session, the strategy's alpha has session
+concentration risk.
+
+This study decomposes the 720h rolling return into: (a) returns accumulated during
+US session hours and (b) returns during off-session hours. If TSMOM's alpha is
+primarily a US-session effect, it may be captured more efficiently with an
+intraday strategy rather than a 24h holding.
+
+### Mechanism
+Define "US session" as 13:00–23:00 UTC (US market hours) and "off session" as
+23:00–13:00 UTC. For each daily bar:
+- `US_session_return[t]` = log(close_23_UTC / close_13_UTC).
+- `off_session_return[t]` = log(close_13_UTC_{t} / close_23_UTC_{t-1}).
+
+Compute the running Sharpe of the TSMOM signal conditioned on US vs. off-session:
+does the signal have higher IC for US-session returns or off-session returns?
+
+Also compute: what fraction of the total 720h return in each direction comes from
+US vs. off-session hours?
+
+### Files (research only)
+- `analysis/research/research_intraday_decomp.py` — session-based return split,
+  IC by session, P&L decomposition; writeup `analysis/research_intraday_decomp.md`.
+
+### Falsification / acceptance bar
+- **Session return data at 1h resolution required:** this study needs 1h OHLCV
+  bars to identify specific session returns. If hourly data is unavailable for
+  some period, note the limitation.
+- **No significant session concentration:** if US-session and off-session returns
+  contribute approximately equally to the total P&L (within 60/40 split), the
+  strategy has no session concentration risk — a positive finding. If > 75% comes
+  from one session, flag as session-concentrated.
+- **Connection to Study I:** cross-reference with the optimal rebalance hour (Study I).
+  If the optimal rebalance hour falls at the session boundary, the two studies are
+  related — note this.
+
+## Sources (this round)
+- Crypto market structure periods: practitioner reference (CoinGecko / Messari reports)
+- Intraday vs. overnight returns / Barclay & Hendershott (2003, RFS): <https://academic.oup.com/rfs/article-abstract/16/4/1553/1598993>
+- Session effects in crypto: <https://www.sciencedirect.com/science/article/pii/S1057521920301253>
