@@ -27,9 +27,19 @@ def validated_params() -> TsmomParams:
                        max_leverage=1.0, rebalance=24, bars_per_year=BARS_PER_YEAR)
 
 
-def load_data(directory: str | Path = None) -> dict[str, pd.DataFrame]:
-    directory = Path(directory) if directory else ROOT / "data" / "cache"
-    return load_multiple_csv(directory, SYMBOLS, "1h")
+def load_data(directory: str | Path = None, balanced: bool = True) -> dict[str, pd.DataFrame]:
+    """Load BTC/ETH/SOL 1h. ``balanced`` (default) clips every asset to the
+    overlapping date range so the pooled book is a consistent 3-asset panel —
+    the cache can hold uneven histories (e.g. BTC back to 2018 but ETH/SOL only
+    to 2021), which would otherwise make the equal-weight pool BTC-only for the
+    pre-2021 stretch and silently change the baseline Sharpe.
+    """
+    data = load_multiple_csv(directory or ROOT / "data" / "cache", SYMBOLS, "1h")
+    if balanced and data:
+        start = max(df.index.min() for df in data.values())
+        end = min(df.index.max() for df in data.values())
+        data = {s: df.loc[start:end] for s, df in data.items()}
+    return data
 
 
 def oos_cutoff(index: pd.DatetimeIndex) -> pd.Timestamp:
