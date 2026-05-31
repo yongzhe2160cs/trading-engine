@@ -18,9 +18,14 @@ from config.settings import DATA_DIR, LOOKBACK_DAYS
 from utils.logger import get_logger
 
 log = get_logger("fetcher")
+MAX_SINCE_DAYS = 3650
+MAX_RETRIES = 10
+MAX_PAGES = 10_000
 
 
 def _timeframe_delta(timeframe: str) -> pd.Timedelta:
+    if not isinstance(timeframe, str):
+        raise ValueError(f"Unsupported timeframe: {timeframe!r}")
     match = re.fullmatch(r"(\d+)([mhdw])", timeframe)
     if not match:
         raise ValueError(f"Unsupported timeframe: {timeframe}")
@@ -96,10 +101,12 @@ def fetch_ohlcv(
     Uses parquet cache and only fetches new candles.
     """
     _timeframe_delta(timeframe)
-    if not isinstance(since_days, int) or since_days <= 0:
-        raise ValueError("since_days must be a positive integer")
-    if not isinstance(max_retries, int) or max_retries <= 0:
-        raise ValueError("max_retries must be a positive integer")
+    if not isinstance(since_days, int) or isinstance(since_days, bool) \
+            or not 1 <= since_days <= MAX_SINCE_DAYS:
+        raise ValueError(f"since_days must be between 1 and {MAX_SINCE_DAYS}")
+    if not isinstance(max_retries, int) or isinstance(max_retries, bool) \
+            or not 1 <= max_retries <= MAX_RETRIES:
+        raise ValueError(f"max_retries must be between 1 and {MAX_RETRIES}")
     exchange = exchange or _make_exchange()
     market_type = "linear" if exchange.id == "bybit" else "spot"
     cache_file = _cache_file(exchange.id, symbol, timeframe, market_type)
@@ -125,6 +132,7 @@ def fetch_ohlcv(
     # Paginate fetch
     all_candles = []
     retries = 0
+    pages = 0
     while True:
         try:
             candles = exchange.fetch_ohlcv(symbol, timeframe, since=since_ms, limit=1000)
@@ -150,8 +158,14 @@ def fetch_ohlcv(
 
         if not candles:
             break
+        pages += 1
+        if pages > MAX_PAGES:
+            raise ValueError(f"OHLCV pagination exceeded {MAX_PAGES} pages for {symbol}")
         all_candles.extend(candles)
-        since_ms = candles[-1][0] + 1
+        next_since_ms = candles[-1][0] + 1
+        if next_since_ms <= since_ms:
+            raise ValueError(f"Non-advancing OHLCV pagination for {symbol} {timeframe}")
+        since_ms = next_since_ms
         if len(candles) < 1000:
             break
         time.sleep(exchange.rateLimit / 1000)

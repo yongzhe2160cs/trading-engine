@@ -8,6 +8,10 @@ import pytest
 import data.fetcher as fetcher
 
 
+def _closed_timestamp_ms():
+    return int((pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=2)).timestamp() * 1000)
+
+
 def _frame(*timestamps):
     return pd.DataFrame(
         {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 1},
@@ -56,7 +60,7 @@ def test_fetch_ohlcv_does_not_delete_completed_last_bar(tmp_path, monkeypatch):
         rateLimit = 0
 
         def fetch_ohlcv(self, *args, **kwargs):
-            return [[1704067200000, 1, 1, 1, 1, 1]]
+            return [[_closed_timestamp_ms(), 1, 1, 1, 1, 1]]
 
     monkeypatch.setattr(fetcher, "DATA_DIR", tmp_path)
     monkeypatch.setattr(pd.DataFrame, "to_parquet", lambda self, path: None)
@@ -82,10 +86,10 @@ def test_fetch_ohlcv_does_not_return_incomplete_cached_bar(tmp_path, monkeypatch
 @pytest.mark.parametrize(
     "candle",
     [
-        [1704067200000, 0, 1, 1, 1, 1],
-        [1704067200000, 1, 0.5, 1, 1, 1],
-        [1704067200000, 1, 1, 1, 1, -1],
-        [1704067200000, 1, float("inf"), 1, 1, 1],
+        [0, 1, 1, 1, 1],
+        [1, 0.5, 1, 1, 1],
+        [1, 1, 1, 1, -1],
+        [1, float("inf"), 1, 1, 1],
     ],
 )
 def test_fetch_ohlcv_rejects_invalid_exchange_candles(tmp_path, monkeypatch, candle):
@@ -94,17 +98,57 @@ def test_fetch_ohlcv_rejects_invalid_exchange_candles(tmp_path, monkeypatch, can
         rateLimit = 0
 
         def fetch_ohlcv(self, *args, **kwargs):
-            return [candle]
+            return [[_closed_timestamp_ms(), *candle]]
 
     monkeypatch.setattr(fetcher, "DATA_DIR", tmp_path)
     with pytest.raises(ValueError, match="invalid OHLCV"):
         fetcher.fetch_ohlcv("BTC/USDT", exchange=Exchange())
 
 
-@pytest.mark.parametrize("kwargs", [{"timeframe": "0h"}, {"since_days": 0}, {"max_retries": 0}])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"timeframe": "0h"}, {"timeframe": None},
+        {"since_days": 0}, {"since_days": 3651},
+        {"max_retries": 0}, {"max_retries": 11},
+    ],
+)
 def test_fetch_ohlcv_rejects_invalid_arguments(kwargs):
     with pytest.raises(ValueError):
         fetcher.fetch_ohlcv("BTC/USDT", exchange=object(), **kwargs)
+
+
+def test_fetch_ohlcv_rejects_non_advancing_pagination(tmp_path, monkeypatch):
+    class Exchange:
+        id = "kraken"
+        rateLimit = 0
+
+        def fetch_ohlcv(self, *args, **kwargs):
+            candle = [_closed_timestamp_ms(), 1, 1, 1, 1, 1]
+            return [candle] * 1000
+
+    monkeypatch.setattr(fetcher, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(fetcher.time, "sleep", lambda _: None)
+    with pytest.raises(ValueError, match="Non-advancing"):
+        fetcher.fetch_ohlcv("BTC/USDT", exchange=Exchange())
+
+
+def test_fetch_ohlcv_caps_pagination_pages(tmp_path, monkeypatch):
+    class Exchange:
+        id = "kraken"
+        rateLimit = 0
+        calls = 0
+
+        def fetch_ohlcv(self, *args, **kwargs):
+            self.calls += 1
+            candle = [_closed_timestamp_ms() + self.calls, 1, 1, 1, 1, 1]
+            return [candle] * 1000
+
+    monkeypatch.setattr(fetcher, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(fetcher, "MAX_PAGES", 1)
+    monkeypatch.setattr(fetcher.time, "sleep", lambda _: None)
+    with pytest.raises(ValueError, match="exceeded 1 pages"):
+        fetcher.fetch_ohlcv("BTC/USDT", exchange=Exchange())
 
 
 def test_make_exchange_reads_current_settings(monkeypatch):
