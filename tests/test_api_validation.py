@@ -9,6 +9,12 @@ import app as appmod  # noqa: E402
 
 
 client = TestClient(appmod.app)
+ADMIN_HEADERS = {"X-Admin-Token": "test-token"}
+
+
+@pytest.fixture(autouse=True)
+def _admin_token(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ADMIN_TOKEN", "test-token")
 
 
 @pytest.mark.parametrize(
@@ -26,7 +32,7 @@ client = TestClient(appmod.app)
 def test_dashboard_rejects_invalid_workloads_before_execution(path, body, monkeypatch):
     monkeypatch.setattr(appmod, "fetch_ohlcv",
                         lambda *args, **kwargs: pytest.fail("fetch should not run"))
-    assert client.post(path, json=body).status_code == 422
+    assert client.post(path, json=body, headers=ADMIN_HEADERS).status_code == 422
 
 
 def test_optimizer_uses_submitted_bounded_grid(monkeypatch):
@@ -45,7 +51,7 @@ def test_optimizer_uses_submitted_bounded_grid(monkeypatch):
         "ema_fast_range": [12], "ema_slow_range": [34],
         "atr_mult_range": [1.25], "rsi_low_range": [25], "rsi_high_range": [75],
     }
-    assert client.post("/api/optimize", json=body).status_code == 418
+    assert client.post("/api/optimize", json=body, headers=ADMIN_HEADERS).status_code == 418
     assert captured == {
         "ema_fast": [12], "ema_slow": [34], "atr_sl_mult": [1.25],
         "atr_tp_mult": [1.875], "rsi_os": [25], "rsi_ob": [75],

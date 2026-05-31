@@ -239,7 +239,7 @@ async function updateLiveCandleChart(symbol, timeframe) {
     try {
         const response = await fetch(`/api/backtest`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: adminHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 symbol: symbol,
                 timeframe: timeframe,
@@ -453,7 +453,7 @@ async function runBacktest() {
     try {
         const response = await fetch("/api/backtest", {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: adminHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 symbol: symbol,
                 timeframe: timeframe,
@@ -720,7 +720,7 @@ async function runOptimization() {
     try {
         const response = await fetch("/api/optimize", {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: adminHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({
                 symbol: symbol,
                 timeframe: timeframe,
@@ -963,7 +963,9 @@ let tsmomEquityChart = null;
 
 async function loadTsmomBacktest() {
     try {
-        const res = await fetch("/api/tsmom/backtest?initial_equity=10000");
+        const res = await fetch("/api/tsmom/backtest?initial_equity=10000", {
+            headers: adminHeaders()
+        });
         if (!res.ok) return;
         const d = await res.json();
         const m = d.metrics;
@@ -1012,7 +1014,9 @@ async function loadTsmomGate() {
     btn.textContent = "Running…"; btn.disabled = true;
     verdict.textContent = "running…";
     try {
-        const res = await fetch("/api/tsmom/gate?n_boot=1000");
+        const res = await fetch("/api/tsmom/gate?n_boot=1000", {
+            headers: adminHeaders()
+        });
         if (!res.ok) {
             const err = await res.json();
             verdict.textContent = "error";

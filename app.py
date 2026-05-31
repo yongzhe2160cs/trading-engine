@@ -261,7 +261,7 @@ def get_symbols():
     }
 
 @app.post("/api/backtest")
-def run_api_backtest(req: BacktestRequest):
+def run_api_backtest(req: BacktestRequest, _: None = Depends(require_admin)):
     try:
         symbol = format_symbol(req.symbol)
         _validate_backtest_params(req)
@@ -368,7 +368,7 @@ def run_api_backtest(req: BacktestRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/optimize")
-def run_api_optimize(req: OptimizationRequest):
+def run_api_optimize(req: OptimizationRequest, _: None = Depends(require_admin)):
     try:
         symbol = format_symbol(req.symbol)
         param_grid = _optimizer_grid(req)
@@ -607,6 +607,7 @@ def tsmom_backtest(
     rebalance: int = Query(24, ge=1, le=24 * 30),
     funding_bps: float = Query(1.0, ge=0, le=100),
     initial_equity: float = Query(10000.0, gt=0, le=1_000_000_000),
+    _: None = Depends(require_admin),
 ):
     """Historical performance of the equal-capital 3-major TSMOM book at the
     deployable config — headline metrics plus a downsampled equity curve for
@@ -649,6 +650,7 @@ def tsmom_deploy_gate(
     folds: int = Query(12, ge=2, le=52),
     funding_bps: float = Query(1.0, ge=0, le=100),
     n_boot: int = Query(1000, ge=100, le=10_000),
+    _: None = Depends(require_admin),
 ):
     """Programmatic deploy go/no-go for the TSMOM book: PASS iff the 3-major book
     is return-level significant AND SOL clears the fold |t|>=2 bar, net of

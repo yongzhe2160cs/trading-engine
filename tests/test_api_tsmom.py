@@ -26,6 +26,12 @@ needs_cache = pytest.mark.skipif(not HAVE_CACHE,
                                  reason="real OHLCV cache not present")
 
 client = TestClient(appmod.app)
+ADMIN_HEADERS = {"X-Admin-Token": "test-token"}
+
+
+@pytest.fixture(autouse=True)
+def _admin_token(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_ADMIN_TOKEN", "test-token")
 
 
 def test_paths_are_repo_relative_not_hardcoded():
@@ -71,7 +77,7 @@ def test_tsmom_signal_equity_scales_notional():
 
 @needs_cache
 def test_tsmom_gate_passes_on_real_data():
-    r = client.get("/api/tsmom/gate?n_boot=500")
+    r = client.get("/api/tsmom/gate?n_boot=500", headers=ADMIN_HEADERS)
     assert r.status_code == 200
     body = r.json()
     assert body["passed"] is True
@@ -82,7 +88,7 @@ def test_tsmom_gate_passes_on_real_data():
 
 @needs_cache
 def test_tsmom_backtest_returns_metrics_and_curve():
-    r = client.get("/api/tsmom/backtest?initial_equity=10000")
+    r = client.get("/api/tsmom/backtest?initial_equity=10000", headers=ADMIN_HEADERS)
     assert r.status_code == 200
     body = r.json()
     m = body["metrics"]
@@ -115,4 +121,5 @@ def test_tsmom_signal_404_when_cache_missing(tmp_path, monkeypatch):
     ],
 )
 def test_tsmom_endpoints_reject_invalid_or_unbounded_inputs(path):
-    assert client.get(path).status_code == 422
+    headers = ADMIN_HEADERS if path.startswith(("/api/tsmom/backtest", "/api/tsmom/gate")) else {}
+    assert client.get(path, headers=headers).status_code == 422

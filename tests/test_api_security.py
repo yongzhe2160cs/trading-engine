@@ -19,6 +19,10 @@ def test_sensitive_controls_disabled_without_admin_token(monkeypatch):
     assert client.post("/api/forward/stop").status_code == 503
     assert client.post("/api/settings/save", json={}).status_code == 503
     assert client.get("/api/forward/status").status_code == 503
+    assert client.post("/api/backtest", json={}).status_code == 503
+    assert client.post("/api/optimize", json={}).status_code == 503
+    assert client.get("/api/tsmom/backtest").status_code == 503
+    assert client.get("/api/tsmom/gate").status_code == 503
 
 
 def test_sensitive_controls_reject_wrong_admin_token(monkeypatch):
