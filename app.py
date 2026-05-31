@@ -1,6 +1,7 @@
 import os
 import io
 import csv
+import time
 import asyncio
 import importlib
 from fastapi import FastAPI, HTTPException
@@ -28,6 +29,9 @@ import analysis.tsmom_gate as tsmom_gate
 import analysis.dashboard_analytics as da
 
 app = FastAPI(title="Antigravity Unified Algorithmic Trading Engine")
+
+# Process start time, captured at import, for the /health uptime figure.
+_PROCESS_START = time.time()
 
 # Mount static folder for visual interface (repo-relative, not a hardcoded path)
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -606,6 +610,30 @@ def get_index():
     if os.path.exists(index_file):
         return FileResponse(index_file)
     return HTMLResponse("<h1>Antigravity Automated Trader API</h1>")
+
+
+@app.get("/health")
+def health():
+    """Liveness/health probe for load balancers, uptime monitors and the Docker
+    healthcheck.
+
+    Reports the dashboard process uptime and the freshness of the trading
+    loop's heartbeat (written by the live trader / TSMOM daemon). ``status`` is
+    ``"ok"`` while the dashboard is serving; ``last_heartbeat`` / ``heartbeat_age_s``
+    are ``null`` when no loop has beaten yet (e.g. dashboard-only deploys), so
+    callers that care about the loop should check ``heartbeat_age_s`` against
+    their own staleness threshold rather than treating a 200 as "loop alive".
+    """
+    from live.heartbeat import read_heartbeat, heartbeat_age_seconds
+
+    hb = read_heartbeat()
+    age = heartbeat_age_seconds(hb)
+    return {
+        "status": "ok",
+        "uptime_s": round(time.time() - _PROCESS_START, 1),
+        "last_heartbeat": hb.get("ts") if hb else None,
+        "heartbeat_age_s": round(age, 1) if age is not None else None,
+    }
 
 
 @app.get("/api/symbols")
