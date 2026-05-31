@@ -4789,3 +4789,106 @@ timeline" for the deployment risk report.
 - Ledoit-Wolf OAS shrinkage / Ledoit & Wolf (2004): <https://www.sciencedirect.com/science/article/pii/S0047259X03000964>
 - Diversification in crisis / Longin & Solnik (2001, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00326>
 - Signal cointegration in crisis (practitioner): AQR "Crashes and Collateral" (2012)
+
+---
+
+## Study VVV — Rolling tail-thickness ratio (CVaR / VaR) as a live risk monitor
+
+### Why (research grounding)
+The Value-at-Risk at 5% (`VaR(5%)`) and the Conditional VaR / Expected Tail Loss
+at 5% (`CVaR(5%) = E[loss | loss > VaR(5%)]`) both estimate the portfolio's
+tail risk. The **ratio** `τ = CVaR / VaR` measures *tail thickness beyond the
+VaR threshold*: for a Gaussian distribution `τ ≈ 1.25`; for a fat-tailed
+distribution (kurtosis > 3), `τ > 1.25`. The session-12 finding of kurtosis=25
+implies `τ` should be substantially above 1.5.
+
+Rolling this ratio over a 30-day window provides a **real-time tail-thickness
+monitor**: when `τ` spikes (fat tails are thickening), the next drawdown is likely
+to be worse than VaR alone would predict. This is the conditional tail beyond the
+90th percentile — exactly what kills strategies that only monitor VaR.
+
+The ratio complements the composite regime health score (Study BBB) by adding a
+*distributional shape* flag alongside the level-based flags (vol, skewness, IC).
+
+### Mechanism
+For each rolling 30-day window of daily portfolio returns:
+1. Estimate `VaR(5%)` = 5th percentile of returns (positive = loss).
+2. Estimate `CVaR(5%)` = mean of returns below the 5th percentile.
+3. Compute `τ = CVaR / VaR`.
+4. Flag `tail_thick_flag[t] = 1` if `τ[t] > 1.5 × median(τ_rolling)` — i.e., the
+   current period is unusually fat-tailed relative to the historical rolling distribution.
+
+Report: time series of `τ`, the historical distribution of `τ`, and whether
+elevated `τ` predicts worse next-30d returns (Newey-West regression).
+
+### Files (research only)
+- `analysis/research/research_tail_ratio.py` — rolling CVaR/VaR ratio, flag
+  trigger, predictive regression; writeup `analysis/research_tail_ratio.md`.
+
+### Falsification / acceptance bar
+- **Full-sample τ > 1.25 required:** the full-sample `τ` must exceed the Gaussian
+  benchmark of 1.25 to confirm fat-tailed behaviour. If `τ ≈ 1.25`, the returns
+  are approximately Gaussian and kurtosis=25 is a single-event artefact — refute
+  the fat-tail narrative.
+- **Predictive regression:** if rolling `τ` predicts worse next-30d returns at
+  p < 0.10 (Newey-West), flag `τ > 1.5×median` as an additional composite regime
+  health score component (Study BBB).
+- **Adopt as live metric:** if predictive power is confirmed, add rolling `CVaR/VaR`
+  to the live metrics dashboard (Study P's infrastructure) with a notification
+  threshold at `τ > 2.0`.
+
+---
+
+## Study WWW — Component VaR (marginal contribution to portfolio tail risk per asset)
+
+### Why (research grounding)
+The portfolio VaR overlay (risk/manager.py) monitors the *portfolio-level* VaR.
+But it does not decompose how much each asset contributes to the portfolio's tail
+risk. **Component VaR** (Garman 1997; Jorion 2007): the marginal contribution of
+asset `i` to portfolio CVaR is `CVaR_i = w_i × ∂CVaR / ∂w_i` where the
+derivative is the expected asset return conditional on the portfolio being in
+its tail event. The sum `∑ CVaR_i = portfolio_CVaR` exactly.
+
+For the TSMOM book, the component VaR decomposition answers:
+- "Is SOL contributing 70% of the portfolio's tail risk despite being only 33%
+  of the allocation?" → if yes, the equal-weight allocation concentrates tail risk.
+- "During the 2026-YTD drawdown, which asset was driving the CVaR?" → diagnostic
+  for the ongoing underperformance.
+
+This is distinct from Study D (CVaR *sizing*, which adjusts overall portfolio
+size) and Study RRR (P&L HHI, which measures total P&L concentration). Component
+VaR is specifically about *tail risk* contribution, not mean P&L contribution.
+
+### Mechanism
+Using the daily return matrix `R ∈ R^{T×3}`:
+1. Compute portfolio returns `r_p = w' R` (equal weights).
+2. Identify tail event days: `T_tail = {t : r_p[t] < VaR(5%)}`.
+3. Component CVaR: `CVaR_i = mean(R_i[T_tail]) × w_i` (the expected contribution
+   of asset i on the worst 5% of portfolio days).
+4. Normalise: `pct_CVaR_i = CVaR_i / portfolio_CVaR`.
+
+Report the component CVaR percentages for: (a) full sample, (b) bull vs. bear
+sub-periods, (c) the 2026-YTD window. Compare to the equal-weight allocation
+(33% / 33% / 33%) to show whether tail risk is proportional to allocation.
+
+Also compute the rolling 90-day component CVaR to show whether the allocation's
+tail risk contribution is stable or shifts over time.
+
+### Files (research only)
+- `analysis/research/research_component_var.py` — component CVaR decomposition,
+  per-period and rolling; writeup `analysis/research_component_var.md`.
+
+### Falsification / acceptance bar
+- **Sum check:** `∑ CVaR_i = portfolio_CVaR` must hold exactly. Assert.
+- **Concentration finding:** if any single asset contributes > 50% of portfolio
+  CVaR persistently (rolling 90d), the equal-weight allocation is concentrating
+  tail risk — recommend using risk parity weights calibrated on CVaR contribution
+  rather than vol contribution (extending Study J's HRP concept to CVaR).
+- **2026-YTD attribution:** if the 2026-YTD drawdown is dominated by one asset
+  (e.g., SOL > 60% of CVaR in 2026), this confirms the drawdown is
+  asset-specific (not strategy-level) — flag for the deployment risk report.
+
+## Sources (this round)
+- Tail-thickness and CVaR/VaR ratio / Rockafellar & Uryasev (2002): <https://www.jstor.org/stable/2661686>
+- Component VaR / Garman (1997): practitioner reference; Jorion (2007) Value at Risk
+- CVaR decomposition / Tasche (2000): <https://www.risk.net/risk-magazine/technical-paper/1511348/conditional-expectation-as-quantile-derivative>
