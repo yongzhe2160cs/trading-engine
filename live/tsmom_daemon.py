@@ -52,6 +52,12 @@ DEFAULT_HEARTBEAT = Path(os.getenv("TSMOM_HEARTBEAT_FILE", str(DATA_DIR / "tsmom
 # churn / spurious reconcile mismatches from float noise).
 _CONTRACT_TOL = 1e-6
 
+# Post-execution fill check: a symbol whose live contracts differ from target by
+# more than this is flagged as drift. Set above plan()'s 1e-4 no-trade threshold
+# (and 4-decimal order rounding) so a leg intentionally left untraded — already
+# within an order's worth of target — is not mistaken for an unfilled order.
+_FILL_TOL = 1e-3
+
 
 @dataclass
 class ReconcileEntry:
@@ -378,12 +384,20 @@ class TsmomDaemon:
 
         equity = self.risk.equity
         orders = self.trader.rebalance(data, equity)
+        target = self.trader.target_book(data, equity)
         # Persist the *full* target book (not just the changed legs) as the new
         # intended holding, so a restart reconciles against the correct target.
-        self.book.positions = self.trader.target_book(data, equity)
+        self.book.positions = target
         self.book.last_rebalance = today
         self._persist()
-        self._heartbeat(orders=len(orders))
+
+        # Post-execution fill verification: confirm the exchange actually reached
+        # the target. A rejected/partial fill (or an order that errored after some
+        # legs went through) would otherwise sit undetected until the next restart
+        # reconcile. We alert but do not mutate the persisted intended book.
+        drift = self.verify_fills(target) if self.execute else []
+
+        self._heartbeat(orders=len(orders), drift=len(drift))
         log.info(
             f"TSMOM rebalance {'EXECUTED' if self.execute else 'DRY RUN'}: "
             f"{len(orders)} order(s) @ equity {equity:.2f}"
@@ -394,7 +408,49 @@ class TsmomDaemon:
                 f"({'live' if self.execute else 'dry run'})",
                 level="info",
             )
-        return {"executed": self.execute, "reason": "", "orders": orders}
+        return {
+            "executed": self.execute,
+            "reason": "",
+            "orders": orders,
+            "drift": drift,
+        }
+
+    def verify_fills(self, target: dict[str, float]) -> list[ReconcileEntry]:
+        """Confirm the exchange book matches ``target`` after execution.
+
+        Reads each symbol's live signed contracts and compares against the
+        intended target. Any deviation beyond ``_FILL_TOL`` (a rejected order, a
+        partial fill, or a leg that errored after earlier legs filled) is logged
+        and alerted so an operator can intervene — the daemon's own startup
+        reconcile would otherwise be the first thing to notice. Returns the list
+        of drifting symbols (empty when every fill landed on target).
+
+        Does not mutate the persisted book: that stays the *intended* target so a
+        restart still reconciles toward where the strategy means to be.
+        """
+        drift: list[ReconcileEntry] = []
+        for data_sym, ex_sym in zip(self.symbols, self._exchange_symbols()):
+            want = float(target.get(ex_sym, 0.0))
+            state = self.broker.get_position_state(ex_sym)
+            if state.status == PositionStatus.UNKNOWN:
+                log.warning(
+                    f"[yellow]{ex_sym}: cannot verify fill — exchange state unavailable[/yellow]"
+                )
+                drift.append(ReconcileEntry(ex_sym, want, float("nan"), "unknown"))
+                continue
+            have = _signed_contracts(state.position)
+            if abs(have - want) > _FILL_TOL:
+                log.warning(
+                    f"[red]{ex_sym}: fill drift — target {want:+.4f}, exchange {have:+.4f} "
+                    f"(Δ {have - want:+.4f})[/red]"
+                )
+                self.notify(
+                    f"⚠️ TSMOM fill drift: {ex_sym} target {want:+.4f} vs "
+                    f"exchange {have:+.4f} — check for a rejected/partial order",
+                    level="warning",
+                )
+                drift.append(ReconcileEntry(ex_sym, want, have, "drift"))
+        return drift
 
     # ------------------------------------------------------------------
     # Daily loop
