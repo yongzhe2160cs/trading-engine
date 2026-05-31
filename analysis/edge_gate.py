@@ -37,6 +37,14 @@ def validate_folds(folds: int) -> int:
     return folds
 
 
+def fold_count_arg(value: str) -> int:
+    """Argparse adapter for bounded sequential fold counts."""
+    try:
+        return validate_folds(int(value))
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
 def fold_sharpes(df, symbol, params=STRATEGY, folds=6, equity=10_000.0):
     """Per-fold sharpe_daily for folds that have a meaningful trade count."""
     folds = validate_folds(folds)
@@ -86,7 +94,7 @@ def main():
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=SYMBOLS)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--folds", type=int, default=6)
+    ap.add_argument("--folds", type=fold_count_arg, default=6)
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)

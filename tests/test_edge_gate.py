@@ -1,7 +1,9 @@
 """Tests for the edge-gate significance verdict (pure stats, no backtest)."""
+import argparse
+
 import pytest
 
-from analysis.edge_gate import validate_folds, verdict_from_sharpes
+from analysis.edge_gate import fold_count_arg, validate_folds, verdict_from_sharpes
 
 
 class TestVerdict:
@@ -41,3 +43,8 @@ class TestVerdict:
 def test_validate_folds_rejects_invalid_values(folds):
     with pytest.raises(ValueError, match="folds"):
         validate_folds(folds)
+
+
+def test_fold_count_arg_returns_argparse_error():
+    with pytest.raises(argparse.ArgumentTypeError, match="folds"):
+        fold_count_arg("0")
