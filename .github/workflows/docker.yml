@@ -10,6 +10,7 @@ on:
     branches: ["**"]
     paths:
       - "Dockerfile"
+      - ".hadolint.yaml"
       - ".dockerignore"
       - "docker-compose.yml"
       - "requirements.txt"
@@ -18,6 +19,7 @@ on:
     branches: ["**"]
     paths:
       - "Dockerfile"
+      - ".hadolint.yaml"
       - ".dockerignore"
       - "docker-compose.yml"
       - "requirements.txt"
@@ -29,6 +31,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Fast static lint of the Dockerfile (no image build). Catches root USER,
+  # ADD-vs-COPY misuse, missing --no-install-recommends, etc. DL3008 is ignored
+  # in .hadolint.yaml (build-essential is purged in-layer; pinning is brittle).
+  hadolint:
+    name: Lint Dockerfile (hadolint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+
   build:
     name: Build & smoke-test image
     runs-on: ubuntu-latest

@@ -1,0 +1,7 @@
+# hadolint config — https://github.com/hadolint/hadolint
+# DL3008: "pin versions in apt-get install". We deliberately do not pin
+# build-essential: it is installed and purged in the same RUN layer (never ships
+# in the final image), and pinning it to a Debian point release is brittle and
+# breaks on every base-image refresh for zero security benefit.
+ignored:
+  - DL3008
