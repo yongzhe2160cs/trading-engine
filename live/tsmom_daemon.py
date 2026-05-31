@@ -90,6 +90,9 @@ class TsmomDaemon:
         weight_window: int = 720,
         w_max: float = 0.6,
         turnover_lambda: float = 0.0,
+        maker_first: bool = False,
+        maker_attempts: int = 3,
+        maker_wait_seconds: float = 10.0,
         rebalance_hour_utc: int = 0,
         kill_switch_path: str | Path | None = None,
         state_path: str | Path | None = None,
@@ -124,6 +127,13 @@ class TsmomDaemon:
                 (defaults to the three-overlay live config inside ``TsmomTrader``).
             weight_window / w_max / turnover_lambda: optimiser knobs forwarded to
                 ``TsmomTrader`` for the non-equal sizing modes.
+            maker_first: opt-in maker-first execution — rest each rebalance leg
+                as a PostOnly limit (re-quoting the unfilled remainder up to
+                ``maker_attempts`` times, ``maker_wait_seconds`` apart) and cross
+                as a taker only for what is left. Captures the validated maker
+                fee/spread saving; defaults off (plain market orders).
+            maker_attempts / maker_wait_seconds: passive re-quote budget and the
+                wait between attempts before the market fallback.
             rebalance_hour_utc: hour of day (UTC) to rebalance, 0-23.
             kill_switch_path: presence of this file halts + flattens the book.
             state_path / heartbeat_path: override persistence locations (tests).
@@ -165,6 +175,9 @@ class TsmomDaemon:
             weight_window=weight_window,
             w_max=w_max,
             turnover_lambda=turnover_lambda,
+            maker_first=maker_first,
+            maker_attempts=maker_attempts,
+            maker_wait_seconds=maker_wait_seconds,
         )
 
         # ── Cross-restart state: reload persisted book + breaker snapshot ──────
@@ -224,6 +237,8 @@ class TsmomDaemon:
             "equity": round(self.risk.equity, 2),
             "drawdown": round(self.risk.drawdown, 4),
             "halted": self.risk._halted,
+            "maker_first": self.trader.maker_first,
+            "last_fills": dict(self.trader.last_fills),
             "last_rebalance": self.book.last_rebalance,
             "open_symbols": [s for s, c in self.book.positions.items() if abs(c) > _CONTRACT_TOL],
         }
