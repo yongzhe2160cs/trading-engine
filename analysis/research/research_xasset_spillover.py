@@ -7,6 +7,7 @@ regressions and a tradable lead signal with an OOS holdout.
 
 Run: .venv/bin/python3 analysis/research/research_xasset_spillover.py
 """
+
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _harness import load_data, ann_sharpe, oos_cutoff, BARS_PER_YEAR, sig
+from _harness import load_data, ann_sharpe, oos_cutoff, sig
 
 
 def trailing_ret(close: pd.Series, L: int) -> pd.Series:
@@ -32,8 +33,10 @@ def main():
     for tgt_name, key in [("ETH", "ETH/USDT:USDT"), ("SOL", "SOL/USDT:USDT")]:
         c = close[key]
         print(f"--- target {tgt_name} ---")
-        print(f"{'BTC_lb':>7}{'lead_h':>7}{'beta_BTC':>10}{'HAC_t':>8}{'p':>8}"
-              f"{'beta_own':>10}{'own_t':>8}")
+        print(
+            f"{'BTC_lb':>7}{'lead_h':>7}{'beta_BTC':>10}{'HAC_t':>8}{'p':>8}"
+            f"{'beta_own':>10}{'own_t':>8}"
+        )
         for L in (1, 4, 24):
             bmom = trailing_ret(btc, L)
             omom = trailing_ret(c, L)
@@ -54,9 +57,11 @@ def main():
                 bb, *_ = np.linalg.lstsq(bx, X[:, 0], rcond=None)
                 btc_resid = X[:, 0] - bx @ bb
                 rr = sig.newey_west_se_slope(btc_resid, y)
-                tb = rr["t"]; pb = sig.normal_two_sided_p(tb)
-                print(f"{L:>7}{h:>7}{beta[1]:>10.4f}{tb:>8.2f}{pb:>8.3f}"
-                      f"{beta[2]:>10.4f}{'':>8}")
+                tb = rr["t"]
+                pb = sig.normal_two_sided_p(tb)
+                print(
+                    f"{L:>7}{h:>7}{beta[1]:>10.4f}{tb:>8.2f}{pb:>8.3f}" f"{beta[2]:>10.4f}{'':>8}"
+                )
         print()
 
     # Tradable lead signal: long target when BTC trailing-L>0, short when <0,
@@ -77,8 +82,10 @@ def main():
                 cut = oos_cutoff(c.index)
                 isr = net[(net.index < cut) & (net != 0)]
                 oosr = net[(net.index >= cut) & (net != 0)]
-                print(f"{tgt_name} {nm:<9} IS Sharpe {ann_sharpe(isr):>6.3f}  "
-                      f"OOS Sharpe {ann_sharpe(oosr):>6.3f}")
+                print(
+                    f"{tgt_name} {nm:<9} IS Sharpe {ann_sharpe(isr):>6.3f}  "
+                    f"OOS Sharpe {ann_sharpe(oosr):>6.3f}"
+                )
         print()
 
 
@@ -106,16 +113,22 @@ def contrarian_test():
             isr = net[(net.index < cut) & (net != 0)]
             oosr = net[(net.index >= cut) & (net != 0)]
             # per-year
-            yrs = {y: ann_sharpe(net[(net.index.year == y) & (net != 0)])
-                   for y in sorted(set(net.index.year))}
+            yrs = {
+                y: ann_sharpe(net[(net.index.year == y) & (net != 0)])
+                for y in sorted(set(net.index.year))
+            }
             ys = " ".join(f"{y}:{v:+.2f}" for y, v in yrs.items())
-            print(f"{tgt_name} L={L:>2}  IS {ann_sharpe(isr):+.3f}  OOS {ann_sharpe(oosr):+.3f}  | {ys}")
+            print(
+                f"{tgt_name} L={L:>2}  IS {ann_sharpe(isr):+.3f}  OOS {ann_sharpe(oosr):+.3f}  | {ys}"
+            )
         # gross (no cost) to see if signal exists pre-cost at hourly churn
         pos = -np.sign(trailing_ret(btc, 24)).fillna(0.0)
         gross = (pos * fwd).fillna(0.0)
         g = gross[gross != 0]
-        print(f"   {tgt_name} L=24 GROSS (no cost) Sharpe {ann_sharpe(g):+.3f}  "
-              f"avg turnover {pos.diff().abs().mean():.3f}")
+        print(
+            f"   {tgt_name} L=24 GROSS (no cost) Sharpe {ann_sharpe(g):+.3f}  "
+            f"avg turnover {pos.diff().abs().mean():.3f}"
+        )
 
 
 if __name__ == "__main__":

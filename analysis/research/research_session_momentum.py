@@ -11,6 +11,7 @@ its edge is concentrated in any session.
 
 Run: .venv/bin/python3 analysis/research/research_session_momentum.py
 """
+
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -19,7 +20,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _harness import load_data, validated_params, ann_sharpe, oos_cutoff, sig
-from strategy.tsmom import tsmom_signals, tsmom_net_returns
+from strategy.tsmom import tsmom_net_returns
 
 SESSIONS = {"ASIA": (0, 8), "EU": (8, 16), "US": (16, 24)}
 
@@ -61,11 +62,15 @@ def main():
             r = b["ret"]
             nxt = r.shift(-1)
             mask = (b["sess"] == this_s) & r.notna() & nxt.notna()
-            xs.append(r[mask].values); ys.append(nxt[mask].values)
-        x = np.concatenate(xs); y = np.concatenate(ys)
+            xs.append(r[mask].values)
+            ys.append(nxt[mask].values)
+        x = np.concatenate(xs)
+        y = np.concatenate(ys)
         rr = sig.newey_west_se_slope(x, y)
-        print(f"{this_s:>10}{len(x):>8}{rr['slope']:>10.4f}{rr['t']:>8.2f}"
-              f"{sig.normal_two_sided_p(rr['t']):>8.3f}")
+        print(
+            f"{this_s:>10}{len(x):>8}{rr['slope']:>10.4f}{rr['t']:>8.2f}"
+            f"{sig.normal_two_sided_p(rr['t']):>8.3f}"
+        )
 
     # also same-session-next-day autocorrelation
     print("\n   same-session next-DAY return autocorrelation (HAC):")
@@ -73,12 +78,17 @@ def main():
         xs, ys = [], []
         for s, b in blocks.items():
             sub = b[b["sess"] == this_s]["ret"]
-            xs.append(sub.shift(1).values[1:]); ys.append(sub.values[1:])
-        x = np.concatenate(xs); y = np.concatenate(ys)
-        m = np.isfinite(x) & np.isfinite(y); x, y = x[m], y[m]
+            xs.append(sub.shift(1).values[1:])
+            ys.append(sub.values[1:])
+        x = np.concatenate(xs)
+        y = np.concatenate(ys)
+        m = np.isfinite(x) & np.isfinite(y)
+        x, y = x[m], y[m]
         rr = sig.newey_west_se_slope(x, y)
-        print(f"{this_s:>10}{len(x):>8}{rr['slope']:>10.4f}{rr['t']:>8.2f}"
-              f"{sig.normal_two_sided_p(rr['t']):>8.3f}")
+        print(
+            f"{this_s:>10}{len(x):>8}{rr['slope']:>10.4f}{rr['t']:>8.2f}"
+            f"{sig.normal_two_sided_p(rr['t']):>8.3f}"
+        )
 
     # (B) split validated TSMOM net returns by session of the bar
     print("\n(B) Validated TSMOM book hourly net-return Sharpe by session:")
@@ -88,8 +98,10 @@ def main():
         mask = pd.Series([session_of(t.hour) == nm for t in pooled.index], index=pooled.index)
         sub = pooled[mask & (pooled != 0)]
         t = sig.mean_tstat(sub)
-        print(f"   {nm:>5}  n={len(sub):>6}  Sharpe {ann_sharpe(sub):+.3f}  "
-              f"mean {sub.mean()*1e4:+.3f}bp  HAC_t {t:+.2f}")
+        print(
+            f"   {nm:>5}  n={len(sub):>6}  Sharpe {ann_sharpe(sub):+.3f}  "
+            f"mean {sub.mean()*1e4:+.3f}bp  HAC_t {t:+.2f}"
+        )
 
     # (C) tradable: trade next session in the direction of the prior session, OOS
     print("\n(C) Tradable session-momentum (long next 8h if prior session up), per asset:")
@@ -105,7 +117,10 @@ def main():
         oosr = net[(net.index >= cut) & (net != 0)]
         # session blocks are 8h -> 3*365/yr
         bpy = 3 * 365
-        def sh(x): return sig.annualised_sharpe(x, bpy)
+
+        def sh(x):
+            return sig.annualised_sharpe(x, bpy)
+
         print(f"   {s:<14} IS {sh(isr):+.3f}  OOS {sh(oosr):+.3f}")
 
 
@@ -121,7 +136,10 @@ def asia_reversal_test():
     data = load_data()
     cost = (5.5 + 5.0) / 1e4
     bpy = 3 * 365
-    def sh(x): return sig.annualised_sharpe(x, bpy)
+
+    def sh(x):
+        return sig.annualised_sharpe(x, bpy)
+
     print("\n=== Same-session next-day CONTRARIAN (short if prior same-session up) ===")
     for s, df in data.items():
         b = session_returns(df["close"].astype(float))
@@ -136,10 +154,14 @@ def asia_reversal_test():
             isr = net[(net.index < cut) & (net != 0)]
             oosr = net[(net.index >= cut) & (net != 0)]
             g = gross[gross != 0]
-            yrs = {y: sh(net[(net.index.year == y) & (net != 0)]) for y in sorted(set(net.index.year))}
+            yrs = {
+                y: sh(net[(net.index.year == y) & (net != 0)]) for y in sorted(set(net.index.year))
+            }
             ys = " ".join(f"{y}:{v:+.1f}" for y, v in yrs.items())
-            print(f"{s.split('/')[0]:>4} {target:<5} GROSS {sh(g):+.2f}  net IS {sh(isr):+.2f}  "
-                  f"OOS {sh(oosr):+.2f} | {ys}")
+            print(
+                f"{s.split('/')[0]:>4} {target:<5} GROSS {sh(g):+.2f}  net IS {sh(isr):+.2f}  "
+                f"OOS {sh(oosr):+.2f} | {ys}"
+            )
         print()
 
 

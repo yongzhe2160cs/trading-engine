@@ -11,6 +11,7 @@ no look-ahead) compared IS vs OOS.
 
 Run: .venv/bin/python3 analysis/research/research_vol_of_vol.py
 """
+
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -24,7 +25,8 @@ from strategy.tsmom import tsmom_signals
 
 def expanding_quartile_rank(x: pd.Series, min_periods: int = 720) -> pd.Series:
     r = x.expanding(min_periods=min_periods).apply(
-        lambda w: (w.iloc[-1] > w.iloc[:-1]).mean() if len(w) > 1 else np.nan, raw=False)
+        lambda w: (w.iloc[-1] > w.iloc[:-1]).mean() if len(w) > 1 else np.nan, raw=False
+    )
     return (r * 4).clip(0, 3.999)
 
 
@@ -41,14 +43,17 @@ def main():
         close = df["close"].astype(float)
         sg = tsmom_signals(df, p)
         pos = sg["position"]
-        vol = sg["vol"]                       # annualised realised vol (causal)
-        vov = vol.rolling(VOV_WIN).std()       # vol-of-vol (causal)
+        vol = sg["vol"]  # annualised realised vol (causal)
+        vov = vol.rolling(VOV_WIN).std()  # vol-of-vol (causal)
         # normalise VoV by vol level so it's a *relative* instability measure
         vov_rel = (vov / vol).replace([np.inf, -np.inf], np.nan)
         fwd = close.shift(-1) / close - 1.0
         turn = pos.diff().abs().fillna(pos.abs())
         net = (pos * fwd - turn * cost).fillna(0.0)
-        pos_all[s] = pos; fwd_all[s] = fwd; net_all[s] = net; vov_all[s] = vov_rel
+        pos_all[s] = pos
+        fwd_all[s] = fwd
+        net_all[s] = net
+        vov_all[s] = vov_rel
 
     # pool (net, VoV) over active bars
     rows = []
@@ -64,15 +69,21 @@ def main():
     for q in range(4):
         sub = R[R["q"] == q]["ret"]
         t = sig.mean_tstat(sub)
-        print(f"Q{q:<8}{len(sub):>8}{sub.mean()*1e4:>9.2f}b{ann_sharpe(sub):>9.3f}"
-              f"{t:>8.2f}{sig.normal_two_sided_p(t):>8.3f}")
+        print(
+            f"Q{q:<8}{len(sub):>8}{sub.mean()*1e4:>9.2f}b{ann_sharpe(sub):>9.3f}"
+            f"{t:>8.2f}{sig.normal_two_sided_p(t):>8.3f}"
+        )
 
     # HAC regression fwd-net ~ causal VoV level
-    x = R["vov"].values; y = R["ret"].values
-    m = np.isfinite(x) & np.isfinite(y); x, y = x[m], y[m]
+    x = R["vov"].values
+    y = R["ret"].values
+    m = np.isfinite(x) & np.isfinite(y)
+    x, y = x[m], y[m]
     rr = sig.newey_west_se_slope(x, y)
-    print(f"\nHAC slope net~VoV: beta={rr['slope']:.5f} t={rr['t']:.2f} "
-          f"p={sig.normal_two_sided_p(rr['t']):.3f}")
+    print(
+        f"\nHAC slope net~VoV: beta={rr['slope']:.5f} t={rr['t']:.2f} "
+        f"p={sig.normal_two_sided_p(rr['t']):.3f}"
+    )
 
     # de-risk overlay: scale to 0.5x when causal VoV in top quartile
     base_all, ov_all = {}, {}
@@ -80,21 +91,31 @@ def main():
         qr = expanding_quartile_rank(vov_all[s])
         mult = pd.Series(1.0, index=vov_all[s].index)
         mult[qr >= 3] = 0.5
-        pos = pos_all[s]; fwd = fwd_all[s]
+        pos = pos_all[s]
+        fwd = fwd_all[s]
         pos_ov = pos * mult.reindex(pos.index).fillna(1.0)
+
         def net_of(pp):
             turn = pp.diff().abs().fillna(pp.abs())
             return (pp * fwd - turn * cost).fillna(0.0)
-        base_all[s] = net_of(pos); ov_all[s] = net_of(pos_ov)
+
+        base_all[s] = net_of(pos)
+        ov_all[s] = net_of(pos_ov)
     base = pd.DataFrame(base_all).mean(axis=1)
     ov = pd.DataFrame(ov_all).mean(axis=1)
     cut = oos_cutoff(base.index)
     print()
-    for label, mask in [("FULL", slice(None)), ("IS ", base.index < cut), ("OOS", base.index >= cut)]:
+    for label, mask in [
+        ("FULL", slice(None)),
+        ("IS ", base.index < cut),
+        ("OOS", base.index >= cut),
+    ]:
         b = base.loc[mask] if label != "FULL" else base
         o = ov.loc[mask] if label != "FULL" else ov
-        print(f"{label}  baseline {ann_sharpe(b[b!=0]):+.3f}   VoV-derisk {ann_sharpe(o[o!=0]):+.3f}   "
-              f"delta {ann_sharpe(o[o!=0])-ann_sharpe(b[b!=0]):+.3f}")
+        print(
+            f"{label}  baseline {ann_sharpe(b[b!=0]):+.3f}   VoV-derisk {ann_sharpe(o[o!=0]):+.3f}   "
+            f"delta {ann_sharpe(o[o!=0])-ann_sharpe(b[b!=0]):+.3f}"
+        )
     oosd = (ov - base)[base.index >= cut]
     oosd = oosd[base[base.index >= cut] != 0]
     t = sig.mean_tstat(oosd)

@@ -12,6 +12,7 @@ TSMOM book.
 
 Run: .venv/bin/python3 analysis/research/research_hmm_regime.py
 """
+
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -51,26 +52,31 @@ def fit_hmm_2state(obs, n_iter=50, seed=0):
     for _ in range(n_iter):
         B = np.column_stack([_gauss(x, mu[k], var[k]) for k in range(2)]) + 1e-300
         # forward-backward with scaling
-        alpha = np.zeros((n, 2)); c = np.zeros(n)
-        alpha[0] = pi * B[0]; c[0] = alpha[0].sum(); alpha[0] /= c[0]
+        alpha = np.zeros((n, 2))
+        c = np.zeros(n)
+        alpha[0] = pi * B[0]
+        c[0] = alpha[0].sum()
+        alpha[0] /= c[0]
         for t in range(1, n):
-            alpha[t] = (alpha[t-1] @ A) * B[t]
-            c[t] = alpha[t].sum(); alpha[t] /= c[t]
-        beta = np.zeros((n, 2)); beta[-1] = 1.0
-        for t in range(n-2, -1, -1):
-            beta[t] = (A @ (B[t+1] * beta[t+1])) / c[t+1]
+            alpha[t] = (alpha[t - 1] @ A) * B[t]
+            c[t] = alpha[t].sum()
+            alpha[t] /= c[t]
+        beta = np.zeros((n, 2))
+        beta[-1] = 1.0
+        for t in range(n - 2, -1, -1):
+            beta[t] = (A @ (B[t + 1] * beta[t + 1])) / c[t + 1]
         gamma = alpha * beta
         gamma /= gamma.sum(1, keepdims=True)
         xi_sum = np.zeros((2, 2))
-        for t in range(n-1):
-            denom = (alpha[t][:, None] * A * (B[t+1] * beta[t+1])[None, :]).sum()
-            xi_sum += (alpha[t][:, None] * A * (B[t+1] * beta[t+1])[None, :]) / denom
+        for t in range(n - 1):
+            denom = (alpha[t][:, None] * A * (B[t + 1] * beta[t + 1])[None, :]).sum()
+            xi_sum += (alpha[t][:, None] * A * (B[t + 1] * beta[t + 1])[None, :]) / denom
         pi = gamma[0]
         A = xi_sum / xi_sum.sum(1, keepdims=True)
         for k in range(2):
             w = gamma[:, k]
             mu[k] = (w * x).sum() / w.sum()
-            var[k] = (w * (x - mu[k])**2).sum() / w.sum() + 1e-6
+            var[k] = (w * (x - mu[k]) ** 2).sum() / w.sum() + 1e-6
         ll = np.log(c).sum()
         if abs(ll - prev_ll) < 1e-4:
             break
@@ -81,13 +87,15 @@ def fit_hmm_2state(obs, n_iter=50, seed=0):
 
 def filter_prob(obs, hmm):
     """Causal forward-filtered P(trend_state | obs_1..t) for each t."""
-    x = np.asarray(obs, float); n = len(x)
+    x = np.asarray(obs, float)
+    n = len(x)
     mu, var, A, pi = hmm["mu"], hmm["var"], hmm["A"], hmm["pi"]
     B = np.column_stack([_gauss(x, mu[k], var[k]) for k in range(2)]) + 1e-300
     alpha = np.zeros((n, 2))
-    a = pi * B[0]; alpha[0] = a / a.sum()
+    a = pi * B[0]
+    alpha[0] = a / a.sum()
     for t in range(1, n):
-        a = (alpha[t-1] @ A) * B[t]
+        a = (alpha[t - 1] @ A) * B[t]
         alpha[t] = a / a.sum()
     return alpha[:, hmm["trend_state"]]
 
@@ -121,25 +129,33 @@ def main():
 
         base_all[s] = net_of(pos)
         hard_all[s] = net_of(pos.where(ptrend > 0.5, 0.0))  # gate: flat if not trending
-        soft_all[s] = net_of(pos * ptrend)                   # scale by P(trend)
+        soft_all[s] = net_of(pos * ptrend)  # scale by P(trend)
         # report state separation
         tr = ptrend > 0.5
-        print(f"{s}: trend_state mu={hmm['mu'][hmm['trend_state']]:.3f} "
-              f"other mu={hmm['mu'][1-hmm['trend_state']]:.3f}  "
-              f"frac-trending={tr.mean():.2f}")
+        print(
+            f"{s}: trend_state mu={hmm['mu'][hmm['trend_state']]:.3f} "
+            f"other mu={hmm['mu'][1-hmm['trend_state']]:.3f}  "
+            f"frac-trending={tr.mean():.2f}"
+        )
 
     base = pd.DataFrame(base_all).mean(axis=1)
     hard = pd.DataFrame(hard_all).mean(axis=1)
     soft = pd.DataFrame(soft_all).mean(axis=1)
     cut = oos_cutoff(base.index)
     print()
-    for label, mask in [("FULL", slice(None)), ("IS ", base.index < cut), ("OOS", base.index >= cut)]:
+    for label, mask in [
+        ("FULL", slice(None)),
+        ("IS ", base.index < cut),
+        ("OOS", base.index >= cut),
+    ]:
         b = base.loc[mask] if label != "FULL" else base
         h = hard.loc[mask] if label != "FULL" else hard
         sft = soft.loc[mask] if label != "FULL" else soft
-        print(f"{label}  baseline {ann_sharpe(b[b!=0]):+.3f}   "
-              f"HMM-gate {ann_sharpe(h[h!=0]):+.3f}   "
-              f"HMM-soft {ann_sharpe(sft[sft!=0]):+.3f}")
+        print(
+            f"{label}  baseline {ann_sharpe(b[b!=0]):+.3f}   "
+            f"HMM-gate {ann_sharpe(h[h!=0]):+.3f}   "
+            f"HMM-soft {ann_sharpe(sft[sft!=0]):+.3f}"
+        )
     # OOS significance of soft-overlay delta
     oosd = (soft - base)[base.index >= cut]
     oosd = oosd[base[base.index >= cut] != 0]
