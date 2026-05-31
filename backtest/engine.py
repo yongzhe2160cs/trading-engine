@@ -18,6 +18,7 @@ from typing import Optional
 from config.settings import (
     STRATEGY, RISK, SLIPPAGE_BPS, TAKER_FEE_BPS, MAKER_FEE_BPS, FUNDING_BPS, FUNDING_HOURS,
 )
+from backtest.execution import CostModel
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from utils.logger import get_logger
@@ -323,6 +324,8 @@ def run_backtest(
     maker_bps: float = MAKER_FEE_BPS,
     funding_bps: float = FUNDING_BPS,
     realism: "RealismParams | None" = None,
+    post_only_entry: bool = False,
+    maker_fill_prob: float = 0.70,
 ) -> BacktestResult:
     """
     Run a single backtest pass on *df_raw* (raw OHLCV DataFrame).
@@ -335,6 +338,15 @@ def run_backtest(
     funding_bps : per-interval funding cost (bps of notional) charged at each
               funding timestamp (FUNDING_HOURS, UTC) the position is held.
               Modeled as a conservative cost on both sides. Pass 0 to disable.
+    post_only_entry : if True, model entries as passive limit (post-only) orders
+              resting at the bar open (mid) rather than crossing the spread. The
+              entry fills at the open with NO slippage, and the entry cost becomes
+              the *expected* cost of passive execution (see CostModel.
+              expected_limit_bps): a maker fill with probability ``maker_fill_prob``
+              blended with a taker chase on a miss. Exits are unchanged. Default
+              False preserves the original taker-entry behaviour exactly.
+    maker_fill_prob : probability a post-only entry rests and fills as maker within
+              the bar (only used when ``post_only_entry`` is True).
     """
     p   = params      or STRATEGY
     rp  = risk_params or RISK
@@ -360,6 +372,19 @@ def run_backtest(
     maker_rate   = maker_bps / 10_000    # maker: resting TP limit exits
     funding_rate = funding_bps / 10_000
     funding_hours = set(FUNDING_HOURS)
+
+    # Entry cost rate: for post-only entries, use the expected passive-execution
+    # cost (maker fill blended with taker chase on a miss); otherwise taker.
+    if post_only_entry:
+        _entry_cm = CostModel(
+            taker_bps=fee_bps, maker_bps=maker_bps,
+            slippage_bps=slippage_bps, maker_fill_prob=maker_fill_prob,
+        )
+        entry_cost_rate = _entry_cm.expected_limit_bps() / 10_000
+        entry_slippage = 0.0   # passive entry rests at mid — no spread crossed
+    else:
+        entry_cost_rate = fee_rate
+        entry_slippage = slippage
 
     equity      = initial_equity   # realized (cash) equity — drives sizing & circuit breakers
     peak_equity = initial_equity
@@ -660,8 +685,9 @@ def run_backtest(
             if sig_val != 0:
                 side = "long" if sig_val == 1 else "short"
 
-                # Fill on current open + slippage
-                entry = row["open"] * (1 + slippage if side == "long" else 1 - slippage)
+                # Fill on current open + slippage. Post-only entry rests at mid
+                # (entry_slippage=0); taker entry crosses the spread (entry_slippage=slippage).
+                entry = row["open"] * (1 + entry_slippage if side == "long" else 1 - entry_slippage)
                 # Re-anchor SL/TP to actual fill price so distances are exact
                 atr_val = prev["atr"]
                 if pd.isna(atr_val) or atr_val == 0:
@@ -723,8 +749,10 @@ def run_backtest(
                 fill_entry = entry * (1 + imp if side == "long" else 1 - imp)
                 entry_impact = entry * imp * first_chunk   # $ impact on the first chunk
 
-                # Entry fee on the filled notional, charged immediately.
-                entry_fee = fill_entry * first_chunk * fee_rate
+                # Entry fee on the filled notional, charged immediately. With post-only
+                # entry this is the *expected* passive-execution cost (maker fill
+                # blended with a taker chase on a miss); otherwise the taker fee.
+                entry_fee = fill_entry * first_chunk * entry_cost_rate
                 equity -= entry_fee
                 n_positions += 1
 
