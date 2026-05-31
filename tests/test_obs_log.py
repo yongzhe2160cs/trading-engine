@@ -7,7 +7,7 @@ nothing touches the real ``logs/events.jsonl``.
 
 import importlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 
 import pytest
 
