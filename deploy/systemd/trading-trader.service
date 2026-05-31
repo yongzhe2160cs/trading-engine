@@ -1,8 +1,9 @@
 # The 24/7 guarded TSMOM daily-rebalance daemon.
 #
 # Install (see deploy/systemd/README.md):
-#   sudo cp deploy/systemd/*.service deploy/systemd/*.target /etc/systemd/system/
+#   sudo cp deploy/systemd/*.service deploy/systemd/*.target deploy/systemd/*.timer /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now trading-engine.target
+#   sudo systemctl enable --now trading-backup.timer   # 6-hourly state backup
 #
 # Secrets are loaded from /opt/trading-engine/.env at runtime — never baked into
 # the unit. `-` prefix means the service still starts if the file is absent.
