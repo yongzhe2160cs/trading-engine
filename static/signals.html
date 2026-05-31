@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TSMOM Live Signals</title>
+  <style>
+    :root { --bg:#0b0e17; --panel:#141926; --line:#222a3d; --dim:#5c667e;
+            --text:#e6e9f0; --green:#15c39a; --red:#ff5b6e; --accent:#00f2fe; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text);
+           font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,monospace;
+           padding:32px; }
+    .wrap { max-width:920px; margin:0 auto; }
+    header { display:flex; justify-content:space-between; align-items:baseline;
+             border-bottom:1px solid var(--line); padding-bottom:16px; margin-bottom:24px; }
+    h1 { font-size:22px; margin:0; letter-spacing:.5px; }
+    .sub { color:var(--dim); font-size:13px; margin-top:6px; }
+    .meta { color:var(--dim); font-size:12px; text-align:right; }
+    .meta strong { color:var(--accent); }
+    table { width:100%; border-collapse:collapse; background:var(--panel);
+            border-radius:10px; overflow:hidden; }
+    th, td { padding:14px 16px; text-align:right; font-size:14px;
+             border-bottom:1px solid var(--line); }
+    th { color:var(--dim); font-weight:600; font-size:11px; text-transform:uppercase;
+         letter-spacing:.6px; background:#0f1320; }
+    td.sym, th.sym { text-align:left; font-weight:700; }
+    tr:last-child td { border-bottom:none; }
+    .long { color:var(--green); } .short { color:var(--red); } .flat { color:var(--dim); }
+    .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px;
+            font-weight:700; letter-spacing:.5px; }
+    .pill.long { background:rgba(21,195,154,.15); }
+    .pill.short { background:rgba(255,91,110,.15); }
+    .pill.flat { background:rgba(92,102,126,.15); }
+    .bar { position:relative; height:8px; width:120px; background:#0f1320;
+           border-radius:4px; display:inline-block; vertical-align:middle; margin-left:8px; }
+    .bar > span { position:absolute; left:0; top:0; bottom:0; border-radius:4px;
+                  background:linear-gradient(90deg,#00f2fe,#15c39a); }
+    .err { color:var(--red); padding:24px; text-align:center; }
+    footer { color:var(--dim); font-size:12px; margin-top:18px; text-align:center; }
+    a { color:var(--accent); text-decoration:none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>TSMOM — Live Signals</h1>
+        <div class="sub" id="cfg">lb=720 · vol-tgt 20% · lev 1.0 · daily rebalance · BTC/ETH/SOL</div>
+      </div>
+      <div class="meta">
+        <div>As of <strong id="asof">—</strong></div>
+        <div>Refreshed <span id="updated">—</span></div>
+        <div>auto-refresh: 5 min</div>
+      </div>
+    </header>
+
+    <table>
+      <thead>
+        <tr>
+          <th class="sym">Asset</th>
+          <th>Momentum (lb)</th>
+          <th>Direction</th>
+          <th>Ann. Vol</th>
+          <th>Target</th>
+          <th>Signal Strength</th>
+          <th>Side</th>
+        </tr>
+      </thead>
+      <tbody id="rows">
+        <tr><td colspan="7" style="text-align:center;color:var(--dim);padding:28px">Loading…</td></tr>
+      </tbody>
+    </table>
+
+    <footer>
+      Advisory targets only — no orders are placed.
+      JSON: <a href="/api/signals">/api/signals</a> · Full dashboard: <a href="/">/</a>
+    </footer>
+  </div>
+
+  <script>
+    const REFRESH_MS = 5 * 60 * 1000;
+    const cls = s => s === "LONG" ? "long" : s === "SHORT" ? "short" : "flat";
+    const fmtPc = v => v === null || v === undefined ? "—"
+      : (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
+
+    async function load() {
+      const tbody = document.getElementById("rows");
+      try {
+        const res = await fetch("/api/signals");
+        if (!res.ok) {
+          const e = await res.json().catch(() => ({}));
+          tbody.innerHTML = `<tr><td colspan="7" class="err">${e.detail || "Failed to load signals."}</td></tr>`;
+          return;
+        }
+        const data = await res.json();
+        const c = data.config;
+        document.getElementById("cfg").textContent =
+          `lb=${c.lookback} · vol-tgt ${(c.target_vol * 100).toFixed(0)}% · lev ${c.max_leverage} · rebalance ${c.rebalance}h · BTC/ETH/SOL`;
+        document.getElementById("asof").textContent = data.asof || "—";
+        document.getElementById("updated").textContent = new Date().toLocaleTimeString();
+        tbody.innerHTML = data.signals.map(s => `
+          <tr>
+            <td class="sym">${s.symbol}</td>
+            <td class="${s.momentum_pc >= 0 ? 'long' : 'short'}">${fmtPc(s.momentum_pc)}</td>
+            <td>${s.direction.toFixed(2)}</td>
+            <td>${s.vol_pc === null ? "—" : s.vol_pc.toFixed(1) + "%"}</td>
+            <td class="${cls(s.side)}">${s.target.toFixed(2)}</td>
+            <td>${s.strength.toFixed(0)}
+              <span class="bar"><span style="width:${Math.min(s.strength, 100)}%"></span></span>
+            </td>
+            <td><span class="pill ${cls(s.side)}">${s.side}</span></td>
+          </tr>`).join("");
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="err">Error: ${err}</td></tr>`;
+      }
+    }
+
+    load();
+    setInterval(load, REFRESH_MS);
+  </script>
+</body>
+</html>

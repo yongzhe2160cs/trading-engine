@@ -1,9 +1,11 @@
 import os
+import io
+import csv
 import asyncio
 import importlib
 from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, Response
 from pydantic import BaseModel
 from typing import Optional, List, Dict
 import pandas as pd
@@ -25,6 +27,7 @@ from live.trader import LiveTrader
 from strategy.tsmom import TsmomParams, latest_target_positions
 from data.csv_loader import load_multiple_csv
 import analysis.tsmom_gate as tsmom_gate
+import analysis.dashboard_analytics as da
 
 app = FastAPI(title="Antigravity Unified Algorithmic Trading Engine")
 
@@ -894,6 +897,15 @@ def tsmom_backtest(lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
     eq = m["equity_curve"]
     step = max(1, len(eq) // 300)  # cap at ~300 points for the chart
     eq_ds = eq.iloc[::step]
+
+    # Buy-and-hold BTC reference line + alpha/beta/IR vs the benchmark. The book
+    # return per bar is the equal-capital mean of the per-asset net returns.
+    book_ret = m["per_asset_returns"].mean(axis=1)
+    btc_close = data["BTC_USDT_USDT"]["close"].astype(float)
+    bh = da.buy_and_hold(btc_close, eq.index, initial_equity)
+    bh_ds = bh.reindex(eq_ds.index)
+    bstats = da.benchmark_stats(book_ret, btc_close.pct_change().reindex(book_ret.index),
+                                bars_per_year=24 * 365)
     return {
         "config": {"lookback": lookback, "rebalance": rebalance,
                    "funding_bps": funding_bps},
@@ -905,6 +917,12 @@ def tsmom_backtest(lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
             "calmar": round(m["calmar"], 3),
             "avg_pairwise_corr": round(m["avg_pairwise_corr"], 3),
             "n_assets": m["n_assets"],
+        },
+        "benchmark": {
+            "label": "Buy & Hold BTC",
+            "stats": bstats,
+            "equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
+                       for ts, v in bh_ds.items()],
         },
         "equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
                    for ts, v in eq_ds.items()],
@@ -970,6 +988,175 @@ def tsmom_reopt_history():
         "note": r.get("note", ""),
     } for r in rows]
     return {"live": settings.TSMOM_DEPLOY_PARAMS, "history": history}
+
+
+# ── Dashboard reporting upgrades ───────────────────────────────────────────────
+# Live signal strength, performance attribution, drawdown anatomy, a buy-and-hold
+# benchmark, and a CSV trade export — all computed off the same cached real OHLCV
+# and the same deployable TSMOM config the deploy gate validates.
+
+# Deployable book config (lb=720, daily rebalance) — the one that clears the bars.
+TSMOM_DEPLOY = {"lookback": 720, "vol_window": 336, "target_vol": 0.20,
+                "max_leverage": 1.0, "rebalance": 24}
+
+
+def _load_majors_or_404():
+    """Load the 3-major cache or raise the standard reproducible-404."""
+    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
+    if not data:
+        raise HTTPException(status_code=404, detail=(
+            f"No cached OHLCV in {TSMOM_CACHE}. Run "
+            "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
+            "--start 2021-01-01` first."))
+    return data
+
+
+def _deploy_params(lookback: int, rebalance: int) -> TsmomParams:
+    return TsmomParams(**{**TSMOM_DEPLOY, "lookback": lookback, "rebalance": rebalance})
+
+
+@app.get("/signals", response_class=HTMLResponse)
+def get_signals_page():
+    """Standalone live-signal page (auto-refreshes every 5 min). The same data is
+    also rendered inside the SPA dashboard's Live Signals tab."""
+    page = os.path.join(static_path, "signals.html")
+    if os.path.exists(page):
+        return FileResponse(page)
+    return HTMLResponse("<h1>Signals page missing</h1>", status_code=404)
+
+
+@app.get("/api/signals")
+def api_signals(lookback: int = 720, rebalance: int = 24):
+    """Current TSMOM signal strength for each major: raw trailing momentum, the
+    vol-targeted target exposure, and a 0-100 strength score. Reads the latest
+    cached bar — this is the live decision a desk would act on today."""
+    data = _load_majors_or_404()
+    params = _deploy_params(lookback, rebalance)
+    rows = da.signal_strengths(data, params)
+    asof = max(str(r["asof"]) for r in rows) if rows else None
+    signals = [{
+        "symbol": TSMOM_LABEL.get(r["symbol"], r["symbol"]),
+        "asof": str(r["asof"]),
+        "momentum_pc": round(r["momentum"] * 100, 3) if r["momentum"] == r["momentum"] else None,
+        "direction": round(r["direction"], 3),
+        "vol_pc": round(r["vol"] * 100, 2) if r["vol"] == r["vol"] else None,
+        "weight": round(r["weight"], 3),
+        "target": round(r["position"], 3),
+        "side": r["side"],
+        "strength": r["strength"],
+    } for r in rows]
+    return {
+        "config": {**TSMOM_DEPLOY, "lookback": lookback, "rebalance": rebalance},
+        "asof": asof, "signals": signals,
+    }
+
+
+@app.get("/api/tsmom/attribution")
+def api_attribution(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0):
+    """Decompose the book's return by signal direction, asset, year and market
+    regime (trending vs choppy). Each breakdown is additive and sums to the same
+    total, so the shares are directly comparable."""
+    data = _load_majors_or_404()
+    params = _deploy_params(lookback, rebalance)
+    res = da.attribution(data, params, fee_bps=settings.TAKER_FEE_BPS,
+                         slippage_bps=float(settings.SLIPPAGE_BPS),
+                         funding_bps=funding_bps)
+    if "error" in res:
+        raise HTTPException(status_code=422, detail=res["error"])
+    # Relabel asset buckets to friendly symbols.
+    for row in res["by_asset"]:
+        row["bucket"] = TSMOM_LABEL.get(row["bucket"], row["bucket"])
+    return res
+
+
+@app.get("/api/tsmom/drawdowns")
+def api_drawdowns(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
+                  top: int = 10, min_depth: float = 0.01):
+    """Every distinct drawdown episode of the book equity curve: peak (start),
+    trough and recovery dates, depth, and durations — deepest first."""
+    data = _load_majors_or_404()
+    params = _deploy_params(lookback, rebalance)
+    panel = da.book_panel(data, params, fee_bps=settings.TAKER_FEE_BPS,
+                          slippage_bps=float(settings.SLIPPAGE_BPS),
+                          funding_bps=funding_bps)
+    if "error" in panel:
+        raise HTTPException(status_code=422, detail=panel["error"])
+    periods = da.drawdown_periods(panel["equity"], top=top, min_depth=min_depth)
+    return {"count": len(periods), "drawdowns": periods}
+
+
+@app.get("/api/tsmom/benchmark")
+def api_benchmark(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
+                  initial_equity: float = 10000.0):
+    """The book vs a buy-and-hold BTC benchmark: both equity curves (downsampled
+    for plotting) and the alpha / beta / information-ratio stats of the book
+    against the benchmark."""
+    data = _load_majors_or_404()
+    params = _deploy_params(lookback, rebalance)
+    panel = da.book_panel(data, params, fee_bps=settings.TAKER_FEE_BPS,
+                          slippage_bps=float(settings.SLIPPAGE_BPS),
+                          funding_bps=funding_bps)
+    if "error" in panel:
+        raise HTTPException(status_code=422, detail=panel["error"])
+    idx = panel["equity"].index
+    strat_eq = panel["equity"] * initial_equity
+    btc_close = data["BTC_USDT_USDT"]["close"].astype(float)
+    bh = da.buy_and_hold(btc_close, idx, initial_equity)
+    stats = da.benchmark_stats(panel["book_ret"],
+                               btc_close.pct_change().reindex(idx),
+                               bars_per_year=24 * 365)
+    step = max(1, len(idx) // 300)
+    s_ds, b_ds = strat_eq.iloc[::step], bh.iloc[::step]
+    return {
+        "config": {"lookback": lookback, "rebalance": rebalance,
+                   "funding_bps": funding_bps},
+        "benchmark_label": "Buy & Hold BTC",
+        "stats": stats,
+        "strategy_equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
+                            for ts, v in s_ds.items()],
+        "benchmark_equity": [{"t": str(ts.date()), "v": round(float(v), 2)}
+                             for ts, v in b_ds.items()],
+    }
+
+
+@app.get("/api/trades/export")
+def api_export_trades(source: str = "tsmom", lookback: int = 720, rebalance: int = 24):
+    """Export trade records as a downloadable CSV.
+
+    source=tsmom (default): the reconstructed round-trip ledger of the deployable
+        TSMOM book (reproducible from the cache).
+    source=live: the live forward-tester's executed trades (empty header-only CSV
+        when the engine is idle / has no fills yet).
+    """
+    if source == "live":
+        fields = ["type", "entry_time", "exit_time", "entry_price", "exit_price",
+                  "size", "net_pnl", "pnl_pc", "exit_reason"]
+        trades = live_engine.trades if live_engine is not None else []
+        filename = "live_trades.csv"
+    elif source == "tsmom":
+        data = _load_majors_or_404()
+        params = _deploy_params(lookback, rebalance)
+        trades = da.trade_ledger(data, params)
+        # Friendly symbols in the export.
+        for t in trades:
+            t["symbol"] = TSMOM_LABEL.get(t["symbol"], t["symbol"])
+        fields = ["symbol", "side", "entry_time", "exit_time", "entry_price",
+                  "exit_price", "bars_held", "avg_target", "return_pct"]
+        filename = "tsmom_trades.csv"
+    else:
+        raise HTTPException(status_code=400,
+                            detail="source must be 'tsmom' or 'live'.")
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    for t in trades:
+        writer.writerow(t)
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 if __name__ == "__main__":

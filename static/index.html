@@ -41,6 +41,12 @@
                 <button class="nav-btn" id="nav-tsmom" onclick="switchTab('tsmom')">
                     <span class="btn-icon">🎯</span> TSMOM Signal
                 </button>
+                <button class="nav-btn" id="nav-signals" onclick="switchTab('signals')">
+                    <span class="btn-icon">📡</span> Live Signals
+                </button>
+                <button class="nav-btn" id="nav-analytics" onclick="switchTab('analytics')">
+                    <span class="btn-icon">📊</span> Analytics
+                </button>
                 <button class="nav-btn" id="nav-settings" onclick="switchTab('settings')">
                     <span class="btn-icon">⚙️</span> Broker & Config
                 </button>
@@ -563,7 +569,10 @@
                     </div>
                 </div>
                 <div class="panel glass">
-                    <div class="panel-header"><h3>Book Equity Curve (5.4y, $10k start)</h3></div>
+                    <div class="panel-header">
+                        <h3>Book Equity Curve (5.4y, $10k start)</h3>
+                        <span class="chart-legend" id="t-bt-bench">vs Buy &amp; Hold BTC</span>
+                    </div>
                     <div style="position: relative; height: 320px;">
                         <canvas id="tsmom-equity-chart"></canvas>
                     </div>
@@ -588,6 +597,130 @@
                             </thead>
                             <tbody id="reopt-tbody">
                                 <tr><td colspan="7" class="empty-row">No runs yet — run <code>python3 run_monthly_reopt.py</code>.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION: LIVE SIGNALS (auto-refresh every 5 min) -->
+            <section id="sec-signals" class="content-section">
+                <div class="header-banner">
+                    <div>
+                        <h1>Live TSMOM Signals</h1>
+                        <p class="subtitle">Current signal strength for BTC/ETH/SOL off the latest cached bar. Auto-refreshes every 5 minutes. Advisory only — no orders placed.</p>
+                    </div>
+                    <div class="header-controls">
+                        <span class="metric-detail" id="sig-asof">As of: --</span>
+                        <button class="btn btn-success" onclick="loadSignals()">Refresh Now</button>
+                        <a class="btn" href="/signals" target="_blank" rel="noopener">Open /signals ↗</a>
+                    </div>
+                </div>
+
+                <div class="metrics-grid" id="sig-cards">
+                    <div class="metric-card glass"><span class="metric-title">BTC/USDT</span>
+                        <div class="metric-value" id="sig-BTC-side">--</div>
+                        <span class="metric-detail" id="sig-BTC-detail">strength --</span></div>
+                    <div class="metric-card glass"><span class="metric-title">ETH/USDT</span>
+                        <div class="metric-value" id="sig-ETH-side">--</div>
+                        <span class="metric-detail" id="sig-ETH-detail">strength --</span></div>
+                    <div class="metric-card glass"><span class="metric-title">SOL/USDT</span>
+                        <div class="metric-value" id="sig-SOL-side">--</div>
+                        <span class="metric-detail" id="sig-SOL-detail">strength --</span></div>
+                    <div class="metric-card glass"><span class="metric-title">Config</span>
+                        <div class="metric-value" id="sig-config" style="font-size:1rem">--</div>
+                        <span class="metric-detail">auto-refresh: 5 min</span></div>
+                </div>
+
+                <div class="panel glass table-panel">
+                    <div class="panel-header"><h3>Signal Detail</h3>
+                        <span class="metric-detail" id="sig-updated">--</span></div>
+                    <div class="table-wrapper">
+                        <table class="styled-table">
+                            <thead><tr>
+                                <th>Asset</th><th>Momentum (lb)</th><th>Direction</th>
+                                <th>Ann. Vol</th><th>Target</th><th>Signal Strength</th><th>Side</th>
+                            </tr></thead>
+                            <tbody id="sig-tbody">
+                                <tr><td colspan="7" class="empty-row">Loading live signals…</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION: ANALYTICS (attribution, drawdowns, benchmark, export) -->
+            <section id="sec-analytics" class="content-section">
+                <div class="header-banner">
+                    <div>
+                        <h1>Performance Analytics</h1>
+                        <p class="subtitle">Attribution, drawdown anatomy and a buy-and-hold BTC benchmark for the deployable TSMOM book.</p>
+                    </div>
+                    <div class="header-controls">
+                        <button class="btn btn-success" onclick="loadAnalytics()">Refresh</button>
+                        <a class="btn btn-primary" href="/api/trades/export?source=tsmom" download>⬇ Export Trades (CSV)</a>
+                    </div>
+                </div>
+
+                <!-- Benchmark comparison -->
+                <div class="metrics-grid">
+                    <div class="metric-card glass"><span class="metric-title">Alpha (ann.)</span>
+                        <div class="metric-value" id="an-alpha">--</div>
+                        <span class="metric-detail">excess over β·BTC</span></div>
+                    <div class="metric-card glass"><span class="metric-title">Beta vs BTC</span>
+                        <div class="metric-value" id="an-beta">--</div>
+                        <span class="metric-detail" id="an-corr">corr --</span></div>
+                    <div class="metric-card glass"><span class="metric-title">Information Ratio</span>
+                        <div class="metric-value" id="an-ir">--</div>
+                        <span class="metric-detail">ann. active return / TE</span></div>
+                    <div class="metric-card glass"><span class="metric-title">Up / Down Capture</span>
+                        <div class="metric-value" id="an-capture">--</div>
+                        <span class="metric-detail">vs BTC up/down bars</span></div>
+                </div>
+                <div class="panel glass">
+                    <div class="panel-header"><h3>Book vs Buy &amp; Hold BTC</h3>
+                        <span class="chart-legend">strategy (cyan) · benchmark (grey)</span></div>
+                    <div style="position: relative; height: 320px;">
+                        <canvas id="an-benchmark-chart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Attribution -->
+                <div class="panel glass">
+                    <div class="panel-header"><h3>Return Attribution</h3>
+                        <span class="metric-detail" id="an-attr-total">--</span></div>
+                    <div class="attr-grid">
+                        <div class="attr-block">
+                            <h4>By Signal Direction</h4>
+                            <table class="styled-table"><tbody id="attr-direction"></tbody></table>
+                        </div>
+                        <div class="attr-block">
+                            <h4>By Asset</h4>
+                            <table class="styled-table"><tbody id="attr-asset"></tbody></table>
+                        </div>
+                        <div class="attr-block">
+                            <h4>By Year</h4>
+                            <table class="styled-table"><tbody id="attr-year"></tbody></table>
+                        </div>
+                        <div class="attr-block">
+                            <h4>By Market Regime</h4>
+                            <table class="styled-table"><tbody id="attr-regime"></tbody></table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Drawdown detail -->
+                <div class="panel glass table-panel">
+                    <div class="panel-header"><h3>Drawdown Detail</h3>
+                        <span class="metric-detail">deepest underwater episodes</span></div>
+                    <div class="table-wrapper">
+                        <table class="styled-table">
+                            <thead><tr>
+                                <th>Start (peak)</th><th>Trough</th><th>Recovery</th>
+                                <th>Depth</th><th>To Trough</th><th>Recovery</th><th>Total</th>
+                            </tr></thead>
+                            <tbody id="dd-tbody">
+                                <tr><td colspan="7" class="empty-row">Click “Refresh” to load drawdown anatomy.</td></tr>
                             </tbody>
                         </table>
                     </div>
