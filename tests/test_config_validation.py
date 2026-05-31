@@ -91,6 +91,23 @@ class TestValidateConfig:
         issues = validate_config(p, RiskParams())
         assert any("lo_mult" in i.lower() for i in issues)
 
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"atr_sl_adaptive": True, "atr_sl_lo_pct": float("nan")},
+            {"atr_sl_adaptive": True, "atr_sl_hi_pct": 1.1},
+            {"atr_sl_adaptive": True, "atr_sl_hi_mult": float("inf")},
+            {"partial_tp_enable": True, "partial_tp1_r": float("nan")},
+            {"min_edge_filter": True, "est_round_trip_cost_bps": float("nan")},
+            {"trail_enable": True, "trail_be_r": float("nan")},
+            {"regime_filter": True, "regime_consensus": float("nan")},
+            {"regime_filter": True, "regime_lookback": 0},
+        ],
+    )
+    def test_rejects_invalid_enabled_feature_controls(self, overrides):
+        issues = validate_config(StrategyParams(**overrides), RiskParams())
+        assert any(issue.startswith("ERROR") for issue in issues)
+
     # ── Partial TP ─────────────────────────────────────────────────────
     def test_partial_tp1_ge_tp2_is_error(self):
         p = StrategyParams(partial_tp_enable=True, partial_tp1_r=3.0, partial_tp2_r=2.0)

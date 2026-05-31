@@ -110,6 +110,10 @@ def validate_config(
         value = getattr(p, name)
         if _is_finite_number(value) and not 0 <= value <= 100:
             err(f"{name} ({value!r}) must be in [0, 100]")
+    if _is_finite_number(p.adx_threshold) and p.adx_threshold < 0:
+        err(f"adx_threshold ({p.adx_threshold!r}) must be >= 0")
+    if _is_finite_number(p.adx_strong_mult) and p.adx_strong_mult <= 0:
+        err(f"adx_strong_mult ({p.adx_strong_mult!r}) must be > 0")
     vol_filter_pct = getattr(p, "vol_filter_pct", 0.80)
     if not _is_finite_number(vol_filter_pct) or not 0 < vol_filter_pct < 1:
         err(f"vol_filter_pct ({vol_filter_pct!r}) must be finite and in (0, 1)")
@@ -154,12 +158,16 @@ def validate_config(
         hi_pct  = getattr(p, "atr_sl_hi_pct",  0.67)
         lo_mult = getattr(p, "atr_sl_lo_mult",  1.5)
         hi_mult = getattr(p, "atr_sl_hi_mult",  2.5)
-        if lo_pct >= hi_pct:
+        if not all(_is_finite_number(value) for value in (lo_pct, hi_pct)):
+            err("atr_sl_lo_pct and atr_sl_hi_pct must be finite")
+        elif not (0 <= lo_pct < hi_pct <= 1):
             err(f"atr_sl_lo_pct ({lo_pct}) must be < atr_sl_hi_pct ({hi_pct})")
-        if lo_mult >= p.atr_sl_mult:
+        if not all(_is_finite_number(value) and value > 0 for value in (lo_mult, hi_mult)):
+            err("atr_sl_lo_mult and atr_sl_hi_mult must be finite and > 0")
+        elif lo_mult >= p.atr_sl_mult:
             warn(f"atr_sl_lo_mult ({lo_mult}) should be < atr_sl_mult ({p.atr_sl_mult}) "
                  "for low-vol tightening to have effect")
-        if hi_mult <= p.atr_sl_mult:
+        if _is_finite_number(hi_mult) and hi_mult <= p.atr_sl_mult:
             warn(f"atr_sl_hi_mult ({hi_mult}) should be > atr_sl_mult ({p.atr_sl_mult}) "
                  "for high-vol widening to have effect")
 
@@ -168,37 +176,41 @@ def validate_config(
         tp1_r  = getattr(p, "partial_tp1_r",  1.5)
         tp2_r  = getattr(p, "partial_tp2_r",  2.0)
         tp1_pc = getattr(p, "partial_tp1_pct", 0.5)
-        if tp1_r >= tp2_r:
+        if not all(_is_finite_number(value) and value > 0 for value in (tp1_r, tp2_r)):
+            err("partial TP reward multiples must be finite and > 0")
+        elif tp1_r >= tp2_r:
             err(f"partial_tp1_r ({tp1_r}) must be < partial_tp2_r ({tp2_r})")
-        if not (0 < tp1_pc < 1):
+        if not _is_finite_number(tp1_pc) or not 0 < tp1_pc < 1:
             err(f"partial_tp1_pct ({tp1_pc}) must be in the open interval (0, 1)")
 
     # ── Minimum net-edge filter ────────────────────────────────────────
     if getattr(p, "min_edge_filter", False):
         cm = getattr(p, "min_edge_cost_mult", 6.0)
         ec = getattr(p, "est_round_trip_cost_bps", 12.0)
-        if cm <= 0:
+        if not _is_finite_number(cm) or cm <= 0:
             err(f"min_edge_cost_mult ({cm}) must be > 0 when min_edge_filter is on")
-        if ec < 0:
+        if not _is_finite_number(ec) or ec < 0:
             err(f"est_round_trip_cost_bps ({ec}) must be >= 0")
-        if cm >= 25:
+        if _is_finite_number(cm) and cm >= 25:
             warn(f"min_edge_cost_mult ({cm}) is very high — it likely blocks most "
                  "real-data entries (only synthetic high-vol bars survive)")
 
     # ── Trailing stop ──────────────────────────────────────────────────
     if getattr(p, "trail_enable", False):
-        if getattr(p, "trail_be_r", 1.0) <= 0:
+        if not _is_finite_number(getattr(p, "trail_be_r", 1.0)) or p.trail_be_r <= 0:
             err("trail_be_r must be > 0")
-        if getattr(p, "trail_atr_mult", 1.0) <= 0:
+        if not _is_finite_number(getattr(p, "trail_atr_mult", 1.0)) or p.trail_atr_mult <= 0:
             err("trail_atr_mult must be > 0")
 
     # ── Regime filter ──────────────────────────────────────────────────
     if getattr(p, "regime_filter", False):
         cons = getattr(p, "regime_consensus", 0.75)
         lb   = getattr(p, "regime_lookback",  48)
-        if not (0 < cons <= 1.0):
+        if not _is_finite_number(cons) or not 0 < cons <= 1.0:
             err(f"regime_consensus ({cons}) must be in (0, 1]")
-        if lb < 10:
+        if not isinstance(lb, int) or isinstance(lb, bool) or lb <= 0:
+            err(f"regime_lookback ({lb!r}) must be a positive integer")
+        elif lb < 10:
             warn(f"regime_lookback ({lb}) is very short — may be noisy")
 
     # ── Risk params ────────────────────────────────────────────────────
