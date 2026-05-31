@@ -242,6 +242,77 @@ class Broker:
             log.error(f"place_market_order failed {symbol}: {e}")
             return None
 
+    def best_quote(self, symbol: str) -> tuple[float, float] | None:
+        """Top-of-book ``(bid, ask)`` for *symbol*, or ``None`` if unavailable.
+
+        Used by maker-first executors to price a passive (PostOnly) limit on the
+        near side of the book. Best-effort — any exchange error returns ``None``
+        so the caller can fall back to a market order rather than guess a price.
+        """
+        try:
+            t = self.ex.fetch_ticker(symbol)
+        except Exception as e:
+            log.warning(f"best_quote {symbol}: {e}")
+            return None
+        bid, ask = t.get("bid"), t.get("ask")
+        if not bid or not ask:
+            return None
+        return float(bid), float(ask)
+
+    def place_limit_order(
+        self,
+        symbol: str,
+        side: str,
+        size: float,
+        price: float,
+        post_only: bool = False,
+        reduce_only: bool = False,
+    ) -> dict | None:
+        """Place a bare limit order (no attached SL/TP) for target rebalancers.
+
+        Unlike :meth:`place_order` (which always attaches stop-loss/take-profit
+        for the entry/exit trader), this is the limit-order analogue of
+        :meth:`place_market_order`: a continuous rebalancer diffs to a target and
+        does not carry per-trade stops. Set ``post_only=True`` to rest as a maker
+        only — Bybit cancels rather than crossing the spread as a taker.
+        """
+        params = {"reduceOnly": reduce_only}
+        if post_only:
+            params["timeInForce"] = "PostOnly"
+        try:
+            order = self.ex.create_order(
+                symbol=symbol,
+                type="limit",
+                side=side,
+                amount=round(size, 4),
+                price=price,
+                params=params,
+            )
+            tif = params.get("timeInForce", "GoodTillCancel")
+            log.info(
+                f"[green]Limit order ({tif}): {side} {size:.4f} {symbol} "
+                f"@ {price} | id {order['id']}[/green]"
+            )
+            return order
+        except Exception as e:
+            log.error(f"place_limit_order failed {symbol}: {e}")
+            return None
+
+    def filled_amount(self, symbol: str, order: dict) -> float:
+        """Authoritative filled base amount for *order* (re-queries the exchange).
+
+        Returns 0.0 on a missing/unknown order. Used after cancelling a resting
+        maker order to learn how much of it filled before cancellation, so the
+        executor can re-quote only the unfilled remainder.
+        """
+        if not order or "id" not in order:
+            return 0.0
+        latest = self.get_order(symbol, order["id"]) or order
+        try:
+            return float(latest.get("filled") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
     def update_stop_loss(self, symbol: str, sl_price: float) -> bool:
         """
         Move the stop-loss on an open Bybit position (trading stop).

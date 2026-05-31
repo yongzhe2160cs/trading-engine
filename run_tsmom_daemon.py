@@ -97,6 +97,24 @@ def main() -> int:
         default=0.0,
         help="turnover penalty for the optimiser (0 = off)",
     )
+    ap.add_argument(
+        "--maker-first",
+        action="store_true",
+        help="rest rebalance legs as PostOnly maker limits, falling back to market "
+        "(captures the maker fee/spread saving)",
+    )
+    ap.add_argument(
+        "--maker-attempts",
+        type=int,
+        default=3,
+        help="passive PostOnly re-quote attempts before the market fallback",
+    )
+    ap.add_argument(
+        "--maker-wait",
+        type=float,
+        default=10.0,
+        help="seconds to rest each PostOnly limit before re-quoting",
+    )
     ap.add_argument("--once", action="store_true", help="run one rebalance then exit")
     ap.add_argument("--no-gate", action="store_true", help="skip the deploy-gate pre-trade check")
     ap.add_argument("--n-boot", type=int, default=1000)
@@ -118,6 +136,9 @@ def main() -> int:
         weight_window=args.weight_window,
         w_max=args.w_max,
         turnover_lambda=args.turnover_lambda,
+        maker_first=args.maker_first,
+        maker_attempts=args.maker_attempts,
+        maker_wait_seconds=args.maker_wait,
         rebalance_hour_utc=args.hour,
         pre_trade_check=None if args.no_gate else make_gate(args.n_boot),
     )
