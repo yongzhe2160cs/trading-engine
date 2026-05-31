@@ -6002,3 +6002,108 @@ If live spread history is unavailable, use Study S's OHLC-based spread proxy
 - Signal warm-up in systematic trading: practitioner reference (Winton Group / MAN AHL)
 - Forced liquidation costs in crypto / Kaiko data: <https://research.kaiko.com/insights/crypto-liquidations-during-market-stress>
 - Spread widening during market stress / practitioner: Bybit market data
+
+---
+
+## Study SSSS — Rolling IC instability coefficient
+
+### Why (research grounding)
+Study DD (IC decay profile) computes the *average* IC at each prediction horizon.
+Study HHHH (per-lookback Sharpe CoV) measures per-lookback Sharpe stability.
+Neither measures the **temporal instability of IC at the deployed lookback** —
+how much the IC at 24h varies from week to week.
+
+The IC instability coefficient `ICC = std(IC_rolling) / mean(IC_rolling)` measures
+whether the signal's predictive power is stable (low ICC) or episodic (high ICC).
+For a strategy generating consistent daily positions, the operator needs to know:
+- Is the 1.35 Sharpe driven by consistent 0.04 IC, or by occasional 0.30 IC weeks
+  interspersed with many near-zero IC weeks?
+- If the latter, the strategy is effectively "lottery-like" in its predictiveness —
+  it needs to be held for a very long time to realize the mean IC.
+
+This is the temporal complement to the P&L concentration studies (JJ, RRR) — those
+measure concentration by day and by asset; this measures concentration in IC quality.
+
+### Mechanism
+Using Study DD's per-bar IC series (signal[t] × forward_return_24h[t]):
+1. Compute 30-day rolling mean IC: `IC_30d[t] = mean(signal × return for t-29:t)`.
+2. Compute the overall ICC: `ICC = std(IC_30d) / mean(IC_30d)`.
+3. Plot the rolling 30-day IC series over time to visualise stability.
+4. Test: is ICC significantly different from what would be expected if IC were i.i.d.?
+   Under i.i.d. IC, `std(IC_30d) ≈ std(signal × return) / √30`; any excess variance
+   above this baseline indicates time-clustering of IC.
+
+### Files (research only)
+- **Depends on Study DD.** `analysis/research/research_ic_stability.py` — rolling
+  IC computation, ICC, clustering test; writeup `analysis/research_ic_stability.md`.
+
+### Falsification / acceptance bar
+- **Stable IC preferred:** ICC < 0.5 (low relative variability) indicates the signal
+  is consistently predictive — a positive finding. ICC > 1.0 indicates the IC is
+  highly episodic — report as a risk factor for live deployment.
+- **Cross-reference with regime studies:** if high-ICC periods cluster with high-vol
+  or high-corr regimes (Studies GG, BBB), the instability is regime-driven and the
+  composite health score partially handles it.
+- **Deliverable:** "The IC instability coefficient is X. High-IC periods account for
+  Y% of the total IC; low-IC periods account for Z%. The signal is [stable/episodic]."
+
+---
+
+## Study TTTT — Quantile-normalized signal (rank-based continuous signal)
+
+### Why (research grounding)
+The TSMOM signal is `sign(return_720h)` — a binary {-1, +1} that discards all
+magnitude information. Study R7 (conviction sizing, refuted) tried to use the raw
+return magnitude as a position scaler — it was refuted because the raw magnitude
+is correlated with vol, causing over-sizing in high-vol periods.
+
+The **quantile-normalized signal** avoids this problem: compute the current 720h
+trailing return's *rank* among all historical 720h returns, then normalise to
+[-1, +1] via the inverse normal CDF:
+`signal_q[t] = 2 × Φ(rank(return_720h[t]) / T) − 1`
+where `Φ` is the standard normal CDF. The result is:
+- A continuous signal in [-1, +1] that is automatically adjusted for the current vol level.
+- Near ±1 for extreme returns (strong trend signals).
+- Near 0 for near-zero returns (weak signals).
+- Not biased by vol level (high-vol periods don't get larger magnitude signals just because
+  the raw return is larger — the rank normalises this).
+
+This is categorically different from R7 (raw magnitude) because the rank normalisation
+explicitly removes the vol level effect. The conviction sizing study was refuted
+because it "re-introduced vol-scaled sizing through the back door" — the quantile
+normalization prevents this.
+
+### Hypothesis
+The quantile-normalized signal has higher IC than the binary sign signal in moderate-
+return environments (where the magnitude carries genuine trend information) while
+not degrading IC in extreme-return environments (where the saturation of the inverse
+CDF limits over-sizing). **Prior:** since the existing multi-scale sign blend already
+uses multiple lookbacks, the quantile normalization may add little for the aggregate
+signal. At the single-lookback level, the quantile signal should have IC ≥ sign-based
+IC. Refutation is plausible if the sign captures most of the predictive information.
+
+### Mechanism
+Compute `signal_q[t]` as the quantile-normalized 720h trailing return (using
+expanding window for the rank, not rolling — this avoids recomputation at each bar).
+Compare IC of `signal_q` vs. `sign(return_720h)` under purged OOS. Sweep `lb_q ∈
+{168, 336, 504, 720, 1008}` for the quantile signal. Also compare the net Sharpe
+in the full portfolio backtest using `signal_q` vs. the binary signal.
+
+### Files (research only)
+- `analysis/research/research_quantile_signal.py` — quantile normalization,
+  IC comparison, Sharpe comparison; writeup `analysis/research_quantile_signal.md`.
+
+### Falsification / acceptance bar
+- **R7 independence check:** explicitly compute the correlation between `signal_q`
+  and `signal_q / realized_vol` (which is R7's conviction sizing). If correlation
+  > 0.9, the quantile signal is effectively R7 in disguise — refute as redundant.
+- **IC improvement required:** `IC(signal_q) > IC(sign signal)` at p < 0.10 (Newey-West)
+  for at least one lookback. If not, the sign captures all predictive information
+  and the quantile normalization adds no value.
+- **Adopt** only if net Sharpe with `signal_q` exceeds the binary sign's net Sharpe
+  by ≥ 0.05 under purged OOS, confirmed across all three assets.
+
+## Sources (this round)
+- Information coefficient instability / Grinold (1989) and extensions: practitioner reference
+- Quantile-normalized momentum signals / López de Prado (AFML ch. 3): internal reference
+- Rank-based signal construction (practitioner): AHL / Man Group trend following
