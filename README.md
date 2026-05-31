@@ -373,6 +373,13 @@ See `LIVE_CHECKLIST.md §7` for the full parity list, and note that **the live
 trader still runs the EMA strategy — deploying TSMOM requires a daily-rebalance
 execution loop** (documented as the next step in [RUNBOOK.md](RUNBOOK.md)).
 
+Recent live-hardening behaviour to be aware of:
+
+- Accepted EMA limit entries remain pending until Bybit reports a filled
+  position; stale unfilled orders are cancelled after five minutes.
+- Exchange position-query failures preserve local state and block lifecycle
+  changes until the exchange is reachable again.
+
 ---
 
 ## Risk disclosure
