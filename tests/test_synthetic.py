@@ -65,3 +65,36 @@ class TestStylisedFacts:
         ret = (ret - ret.mean()) / ret.std()
         kurt = np.mean(ret ** 4)
         assert kurt > 3.5, f"kurtosis {kurt:.2f} not fat-tailed"
+
+
+@pytest.mark.parametrize("gen", [make_gbm_series, make_realistic_series])
+@pytest.mark.parametrize(
+    ("kwargs", "label"),
+    [
+        ({"days": 0}, "days"),
+        ({"days": 3651}, "days"),
+        ({"days": True}, "days"),
+        ({"start_price": float("nan")}, "start_price"),
+        ({"start_price": 0}, "start_price"),
+        ({"seed": -1}, "seed"),
+        ({"seed": True}, "seed"),
+    ],
+)
+def test_rejects_invalid_shared_generator_controls(gen, kwargs, label):
+    with pytest.raises(ValueError, match=label):
+        gen(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "label"),
+    [
+        ({"momentum": 1}, "momentum"),
+        ({"momentum": float("nan")}, "momentum"),
+        ({"reversion": -1}, "reversion"),
+        ({"df_t": 2}, "df_t"),
+        ({"df_t": float("inf")}, "df_t"),
+    ],
+)
+def test_rejects_invalid_realistic_generator_controls(kwargs, label):
+    with pytest.raises(ValueError, match=label):
+        make_realistic_series(**kwargs)

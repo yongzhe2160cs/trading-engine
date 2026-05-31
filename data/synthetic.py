@@ -22,6 +22,39 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
+MAX_SYNTHETIC_DAYS = 3650
+MAX_START_PRICE = 1_000_000_000_000.0
+
+
+def _days(value):
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise ValueError("days must be a positive integer")
+    normalized = int(value)
+    if not 1 <= normalized <= MAX_SYNTHETIC_DAYS:
+        raise ValueError(f"days must be between 1 and {MAX_SYNTHETIC_DAYS}")
+    return normalized
+
+
+def _seed(value):
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise ValueError("seed must be a non-negative integer")
+    normalized = int(value)
+    if normalized < 0:
+        raise ValueError("seed must be a non-negative integer")
+    return normalized
+
+
+def _finite_float(value, label):
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be finite")
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be finite") from exc
+    if not np.isfinite(normalized):
+        raise ValueError(f"{label} must be finite")
+    return normalized
+
 
 def _hourly_index(n: int) -> pd.DatetimeIndex:
     return pd.date_range(
@@ -44,6 +77,11 @@ def _ohlc_from_close(prices, sigma, rng, vol_scale=0.6):
 
 def make_gbm_series(days: int = 365, start_price: float = 95_000, seed: int = 7) -> pd.DataFrame:
     """Regime-switching GBM (i.i.d. within regime). Matches the original bench."""
+    days = _days(days)
+    start_price = _finite_float(start_price, "start_price")
+    if not 0 < start_price <= MAX_START_PRICE:
+        raise ValueError(f"start_price must be between 0 and {MAX_START_PRICE}")
+    seed = _seed(seed)
     n   = days * 24
     rng = np.random.default_rng(seed)
 
@@ -82,6 +120,20 @@ def make_realistic_series(days: int = 365, start_price: float = 95_000, seed: in
     reversion : AR(1) coefficient inside chop (<0 → whipsaw / mean-revert).
     df_t      : Student-t degrees of freedom for innovations (lower → fatter tails).
     """
+    days = _days(days)
+    start_price = _finite_float(start_price, "start_price")
+    if not 0 < start_price <= MAX_START_PRICE:
+        raise ValueError(f"start_price must be between 0 and {MAX_START_PRICE}")
+    seed = _seed(seed)
+    momentum = _finite_float(momentum, "momentum")
+    reversion = _finite_float(reversion, "reversion")
+    if not -1 < momentum < 1:
+        raise ValueError("momentum must be between -1 and 1")
+    if not -1 < reversion < 1:
+        raise ValueError("reversion must be between -1 and 1")
+    df_t = _finite_float(df_t, "df_t")
+    if df_t <= 2:
+        raise ValueError("df_t must be greater than 2")
     n   = days * 24
     rng = np.random.default_rng(seed)
 
