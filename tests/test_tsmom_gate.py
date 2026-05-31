@@ -6,12 +6,20 @@ COMBINING logic: PASS requires both the return-level book bar and the SOL fold
 bar; a clean trend should pass, pure noise should fail. The underlying
 statistical primitives are tested in test_significance.py / test_edge_gate.py.
 """
+import argparse
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from strategy.tsmom import TsmomParams
-from analysis.tsmom_gate import deploy_gate, book_return_level, sol_fold_verdict
+from analysis.tsmom_gate import (
+    _bootstrap_count_arg,
+    _fold_count_arg,
+    deploy_gate,
+    book_return_level,
+    sol_fold_verdict,
+)
 
 
 def _trend_df(n, start, end, noise, seed):
@@ -70,3 +78,14 @@ def test_gate_requires_both_bars():
 def test_gate_rejects_invalid_workloads(kwargs):
     with pytest.raises(ValueError):
         deploy_gate({}, **kwargs)
+
+
+def test_sol_fold_verdict_rejects_invalid_folds_before_using_data():
+    with pytest.raises(ValueError, match="folds"):
+        sol_fold_verdict(None, _params(), 0, 0, 0, folds=0)
+
+
+@pytest.mark.parametrize("parser", [_fold_count_arg, _bootstrap_count_arg])
+def test_gate_cli_parsers_reject_zero(parser):
+    with pytest.raises(argparse.ArgumentTypeError):
+        parser("0")

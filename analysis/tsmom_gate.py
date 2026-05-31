@@ -43,6 +43,29 @@ DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
 MIN_BARS_PER_FOLD = 200
 
 
+def _validate_folds(folds: int) -> int:
+    if not isinstance(folds, int) or not 2 <= folds <= 52:
+        raise ValueError("folds must be between 2 and 52")
+    return folds
+
+
+def _fold_count_arg(value: str) -> int:
+    try:
+        return _validate_folds(int(value))
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
+def _bootstrap_count_arg(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError("n_boot must be an integer") from e
+    if not 100 <= parsed <= 100_000:
+        raise argparse.ArgumentTypeError("n_boot must be between 100 and 100000")
+    return parsed
+
+
 def _daily(net: pd.Series) -> pd.Series:
     return net.resample("1D").apply(lambda r: (1.0 + r).prod() - 1.0)
 
@@ -79,6 +102,7 @@ def book_return_level(data, params, fee_bps, slippage_bps, funding_bps, n_boot,
 
 def sol_fold_verdict(df, params, fee_bps, slippage_bps, funding_bps, folds):
     """Conservative across-fold |t|>=2 verdict for SOL TSMOM."""
+    folds = _validate_folds(folds)
     n = len(df)
     bounds = [int(n * k / folds) for k in range(folds + 1)]
     sharpes = []
@@ -98,8 +122,7 @@ def deploy_gate(data, params=DEPLOY, fee_bps=TAKER_FEE_BPS,
     """Combined go/no-go. PASS iff the book is return-level significant AND SOL
     clears the fold bar. Returns both verdicts and the overall decision.
     ``iv_overlay`` optionally folds the DVOL signal into the BTC/ETH legs."""
-    if not isinstance(folds, int) or not 2 <= folds <= 52:
-        raise ValueError("folds must be between 2 and 52")
+    folds = _validate_folds(folds)
     if not isinstance(n_boot, int) or not 100 <= n_boot <= 100_000:
         raise ValueError("n_boot must be between 100 and 100000")
     if not math.isfinite(funding_bps) or not 0 <= funding_bps <= 100:
@@ -121,11 +144,11 @@ def main():
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=MAJORS)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--folds", type=int, default=12)
+    ap.add_argument("--folds", type=_fold_count_arg, default=12)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS))
-    ap.add_argument("--n-boot", type=int, default=5000)
+    ap.add_argument("--n-boot", type=_bootstrap_count_arg, default=5000)
     ap.add_argument("--iv-overlay", default="none", choices=["none", "derisk", "tilt"],
                     help="fold the DVOL implied-vol signal into the BTC/ETH legs")
     args = ap.parse_args()
