@@ -14,14 +14,15 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from config.settings import (
-    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC
+    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC,
+    POST_ONLY, POST_ONLY_FALLBACK_BARS,
 )
 from config.validate import print_validation_report, ConfigError
 from data.fetcher import fetch_ohlcv
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
-from execution.broker import Broker
+from execution.broker import Broker, PostOnlyExecutor
 from live.state import save_state, load_state, clear_state
 from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
 from utils.logger import get_logger
@@ -43,13 +44,21 @@ _signal.signal(_signal.SIGINT, _handle_sigterm)
 # ── Main loop ─────────────────────────────────────────────────────────────────
 
 class LiveTrader:
-    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None):
+    def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None,
+                 post_only=POST_ONLY, post_only_fallback_bars=POST_ONLY_FALLBACK_BARS):
         self.symbols   = symbols
         self.timeframe = timeframe
         # broker is injectable for testing (mock); defaults to the live Bybit broker
         self.broker    = broker if broker is not None else Broker(testnet=testnet)
         equity         = self.broker.get_equity() or 10_000.0
         self.risk      = RiskManager(equity=equity)
+
+        # Post-only entry execution: try passive maker limits, fall back to market
+        # after N unfilled bars. Disabled by default (post_only=False) → entries go
+        # straight to a market order, exactly as before.
+        self.post_only = post_only
+        self.executor  = PostOnlyExecutor(self.broker, post_only_fallback_bars) \
+            if post_only else None
 
         # Restore position state from previous run
         saved_positions = load_state()
@@ -243,14 +252,22 @@ class LiveTrader:
             return
 
         ccxt_side = "buy" if side == "long" else "sell"
-        order = self.broker.place_order(
-            symbol     = symbol,
-            side       = ccxt_side,
-            size       = size,
-            sl_price   = sl,
-            tp_price   = tp,
-            limit_price= entry_est,
-        )
+        if self.post_only:
+            # Passive maker entry: post-only limit, market fallback after N bars.
+            # Returns None while the order rests unfilled — we simply try again on
+            # the next tick (the signal is re-evaluated each bar anyway).
+            order = self.executor.execute(
+                symbol, ccxt_side, size, sl, tp, limit_price=entry_est,
+            )
+        else:
+            order = self.broker.place_order(
+                symbol     = symbol,
+                side       = ccxt_side,
+                size       = size,
+                sl_price   = sl,
+                tp_price   = tp,
+                limit_price= entry_est,
+            )
         if order:
             self.risk.register_position(Position(
                 symbol       = symbol,

@@ -140,6 +140,12 @@ RISK = RiskParams()
 # ---------------------------------------------------------------------------
 POLL_INTERVAL_SEC  = 60            # seconds between candle checks (live mode)
 ORDER_TYPE         = "limit"       # "market" or "limit"
+# Post-only (maker) entry execution. When enabled the live trader posts passive
+# limit orders that only ever fill as maker, retrying each bar and falling back
+# to a market (taker) order after POST_ONLY_FALLBACK_BARS unfilled attempts. Off
+# by default — opt in once you've validated fill rates on your venue.
+POST_ONLY              = os.getenv("POST_ONLY", "false").lower() == "true"
+POST_ONLY_FALLBACK_BARS = int(os.getenv("POST_ONLY_FALLBACK_BARS", "2"))
 SLIPPAGE_BPS       = 5            # assumed slippage in basis points for backtest
 # Trading fees (Bybit USDT-perp linear contracts, standard non-VIP tier).
 # Taker = 0.055%, maker = 0.02%. Backtest exits (SL/TP/signal/eod) execute at
