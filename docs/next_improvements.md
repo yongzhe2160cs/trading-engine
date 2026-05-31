@@ -5331,3 +5331,120 @@ lookback (30 daily bars = 720h), and the per-run compute time.
 - Universe selection and narrowing / Grinold & Kahn (Active Portfolio Management): practitioner reference
 - Temporal aggregation and volatility estimation / Barndorff-Nielsen & Shephard (2002): <https://www.jstor.org/stable/3088799>
 - Rogers-Satchell (1991) daily OHLC vol estimator: cited in Study ZZ
+
+---
+
+## Study GGGG — TSMOM correlation with traditional asset classes
+
+### Why (research grounding)
+All comparisons in this project are within crypto: TSMOM vs. passive crypto
+benchmarks (Study WW), TSMOM vs. individual sleeves. But for an operator who holds
+a diversified portfolio, the more important question is: **does TSMOM provide
+diversification benefit in a traditional portfolio of equities, bonds, and gold?**
+
+If TSMOM returns are uncorrelated with S&P 500 (SPY), US bonds (TLT), and gold (GLD),
+then TSMOM is a genuine diversifier for a traditional portfolio — it adds alpha
+without adding correlated drawdown risk. If TSMOM is highly correlated with equity
+markets (as crypto has been since 2021 due to institutional adoption), the
+diversification benefit is overstated in any crypto-only analysis.
+
+The Session-12 quant deep-dive showed TSMOM has ~0 BTC beta. But BTC itself has
+a correlation with equity markets of approximately 0.3–0.5 since 2020. The
+correlation of TSMOM returns with SPY/TLT/GLD has never been computed in this
+project.
+
+### Hypothesis
+TSMOM returns have low correlation (ρ < 0.2) with SPY, TLT, and GLD in the
+full sample, primarily because the strategy's short periods offset the long
+periods' positive equity correlation. However, during the 2022–2023 crypto bear
+market (when BTC correlated highly with equities), TSMOM may have had temporarily
+higher SPY correlation. **Prior:** long/short momentum strategies tend to have
+lower traditional-asset correlation than long-only crypto.
+
+### Mechanism
+Download daily returns for SPY, TLT, and GLD from a public data source (Yahoo
+Finance API or FRED). Align with the TSMOM daily portfolio return series.
+Compute: Pearson correlation, Spearman correlation, and conditional correlation
+(in bull vs. bear equity markets: SPY positive/negative trailing 30d return).
+Report as a 3×2 table (3 traditional assets × 2 equity regimes) with Newey-West
+HAC-adjusted standard errors.
+
+Bonus: compute the Sharpe-diversification ratio: if an equal-weight portfolio of
+50% TSMOM + 50% SPY improves the Sharpe ratio vs. 100% SPY, TSMOM provides
+genuine portfolio-level diversification.
+
+### Files (research only)
+- `analysis/research/research_traditional_corr.py` — SPY/TLT/GLD download and
+  alignment, correlation table, diversification ratio; writeup
+  `analysis/research_traditional_corr.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — reporting study. Acceptance bar: report all correlations
+  with standard errors; state whether the diversification ratio is > 1.0 (benefit
+  exists) or ≤ 1.0 (no diversification benefit vs. pure SPY).
+- **Public data source required:** use only public, freely available price data
+  (Yahoo Finance, FRED); do not require any new API keys or paid data services.
+- **Conditional correlation required:** the full-sample correlation is less
+  informative than the equity-bear-market conditional correlation (the period
+  when diversification is most needed) — both must be reported.
+
+---
+
+## Study HHHH — Per-lookback Sharpe stability (coefficient of variation analysis)
+
+### Why (research grounding)
+The BMA approach (Study U) weights lookbacks by their *mean sequential P&L
+likelihood* — essentially by their mean Sharpe. But two lookbacks with identical
+mean Sharpe can have very different *Sharpe stability*: one may consistently
+achieve Sharpe 0.8 every quarter, while the other alternates between +2.0 and
+-0.5. For risk management, the consistent one is preferable — it deserves higher
+BMA weight.
+
+The **coefficient of variation (CoV)** of the rolling Sharpe across sub-periods
+measures this instability: `CoV = std(Sharpe_sub) / mean(Sharpe_sub)`. A low CoV
+indicates consistent performance; a high CoV indicates erratic performance.
+Combining mean Sharpe and CoV into a weight criterion (e.g.,
+`weight ∝ mean_Sharpe / CoV`) would produce a BMA that prefers stable lookbacks.
+
+This extends Study U's BMA framework with a risk-adjusted weighting criterion
+that has not been specified in the original Study U spec.
+
+### Hypothesis
+The 720h lookback has the lowest CoV among the five lookback candidates
+({168, 336, 504, 720, 1008}), confirming it is not only the highest Sharpe but
+also the most stable. The 168h lookback has the highest CoV (most erratic due
+to very short-window momentum's sensitivity to noise). **Prior:** short-window
+momentum in crypto is known to be noisy; the 720h lookback's PBO=0.004 suggests
+it is stable.
+
+### Mechanism
+For each lookback `lb ∈ {168, 336, 504, 720, 1008}`:
+1. Run the standalone backtest (`run_backtest`, single-asset SOL for comparability).
+2. Compute rolling 90-day Sharpe: `SR_90d[t] = mean(returns_90d[t]) / std(returns_90d[t]) × √252`.
+3. Compute `CoV_lb = std(SR_90d) / mean(SR_90d)` over the full backtest period.
+4. Also compute Sharpe in each calendar year (2021–2025) as a cross-year CoV.
+
+Report a table: `{lb, mean_SR, std_SR, CoV, best_year_SR, worst_year_SR}`. Identify
+the optimal weight `w_lb ∝ mean_SR / CoV` and compare to Study U's likelihood-
+based BMA weight.
+
+### Files (research only)
+- `analysis/research/research_lb_stability.py` — per-lookback rolling Sharpe,
+  CoV, annual Sharpe, comparison to BMA weight; writeup
+  `analysis/research_lb_stability.md`.
+
+### Falsification / acceptance bar
+- **720h must have lowest CoV:** if any other lookback has lower CoV AND higher
+  mean Sharpe than 720h, it should be the primary lookback — escalate as a
+  lookback selection finding.
+- **CoV-weighted BMA comparison:** report the OOS performance of the CoV-weighted
+  BMA vs. the likelihood-weighted BMA (Study U). If CoV weighting doesn't improve
+  OOS performance, the mean-only BMA from Study U is sufficient.
+- **Adopt as Study U extension:** if CoV-weighted BMA outperforms likelihood-only
+  BMA by ≥ 0.03 Sharpe, recommend updating Study U's BMA weight formula to
+  include the CoV penalty.
+
+## Sources (this round)
+- Crypto correlation with equities / Corbet, Meegan & Larkin (2018): <https://www.sciencedirect.com/science/article/pii/S1544612317303549>
+- Sharpe ratio stability / Opdyke (2007): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=985264>
+- Coefficient of variation as a risk measure: practitioner reference (Sharpe stability)
