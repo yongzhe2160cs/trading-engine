@@ -336,3 +336,31 @@ call it directly.
 - **Deploying TSMOM live:** build a daily-rebalance execution loop that diffs
   `latest_target_positions()` against live positions (testnet first). This is the
   documented next step — see [RUNBOOK.md](RUNBOOK.md).
+
+---
+
+## 8. Operational integrity (data, CI, deploy)
+
+The research and execution stacks sit on top of three guard layers that exist to
+keep "garbage in" and "broken out" from ever reaching a money path.
+
+**Data integrity (`data/`).** The cache is not trusted blindly. Writes are
+**atomic** (write-temp-then-rename, so an interrupted download never leaves a
+half-written CSV), backfill is **incremental and gap-aware** (resumes from the
+last cached bar, fills only internal gaps), and a **quality gate** validates each
+series — monotonic, de-duplicated, NaT-free timestamps and a continuity check
+against the expected frequency — for both OHLCV and auxiliary (non-OHLCV) series.
+A versioned manifest + parquet store records what passed, and a single refresh
+runner chains backfill → manifest → quality.
+
+**CI gates (`.github/workflows/`).** Every PR must clear pytest + coverage,
+`ruff`, `black`, `mypy`, and `pip-audit`; the container path adds a build +
+smoke-test, hadolint, Trivy image scan, and ShellCheck. The same `tsmom_gate`
+that gates strategy deployment is exercised through the dashboard API in the
+`tests/e2e/` end-to-end suite, so the validation pipeline itself is covered.
+
+**Deploy & observability.** The image is OCI-labelled and published to GHCR on
+release tags; `deploy.sh`/`Makefile` drive a one-command rollout with a
+post-deploy smoke test, scheduled state backups, and `/health` + `/metrics`
+(Prometheus) + `/api/metrics/live` for monitoring — optionally wired to a
+Prometheus + Grafana overlay.
