@@ -6,6 +6,19 @@ on:
   pull_request:
     branches: ["**"]
 
+# Least privilege: this workflow only reads the repo (tests, lint, type-check,
+# audit). It never writes contents, comments, or packages, so narrow the token
+# from the repo-default scope to read-only.
+permissions:
+  contents: read
+
+# Cancel superseded runs on the same ref so a rapid push series doesn't pile up
+# redundant ~20-minute jobs. PR-head and branch pushes share a ref-scoped group;
+# the most recent commit wins.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test & Quality Gates
