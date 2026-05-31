@@ -6,7 +6,6 @@ network or the wall clock. SQLite + the log fallback write to pytest tmp paths.
 """
 import json
 
-import pytest
 
 from live.alerter import Alerter, DD_THRESHOLDS, HISTORY_LIMIT
 

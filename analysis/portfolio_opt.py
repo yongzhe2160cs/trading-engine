@@ -35,7 +35,6 @@ scheme is measured against the baseline on identical footing.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 

@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import threading
 from urllib.request import urlopen, Request
-from urllib.parse import urlencode
 from urllib.error import URLError
 import json
 

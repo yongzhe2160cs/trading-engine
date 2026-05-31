@@ -393,7 +393,6 @@ def _tail_figure(tail_df: pd.DataFrame, tail: dict):
 
 def save_html(results: list, tail: dict, tail_df: pd.DataFrame, ctx: dict,
               data: dict, funding_bps: float, path: str | Path) -> Path:
-    import plotly.graph_objects as go
     path = Path(path)
     p = DEPLOY
 

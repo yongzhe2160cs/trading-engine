@@ -1,7 +1,6 @@
 """
 Tests for analysis/montecarlo.py — bootstrap distribution of outcomes.
 """
-import numpy as np
 import pytest
 
 from dataclasses import dataclass

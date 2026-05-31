@@ -16,16 +16,15 @@ Usage:
 """
 import sys
 import argparse
-import time
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config.settings import STRATEGY, RISK, SYMBOLS
+from config.settings import STRATEGY
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
@@ -126,7 +125,7 @@ def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = "BT
     print(f"  Symbol   : {symbol}")
     print(f"  Period   : last {days} days (hourly candles)")
     print(f"  Equity   : ${initial_equity:,.0f} USDT (testnet)")
-    print(f"  Mode     : paper trade — no real orders sent")
+    print("  Mode     : paper trade — no real orders sent")
     print("=" * 65 + "\n")
 
     # 1. Build price data
@@ -267,12 +266,12 @@ def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = "BT
             print(f"            SL: ${sl:>10,.2f}  TP: ${tp:>10,.2f}  R:R={rr:.2f}")
 
             # Print what would be sent to Bybit API
-            print(f"            → POST /v5/order/create {{")
+            print("            → POST /v5/order/create {")
             print(f"                symbol={symbol!r}, side={'Buy' if side=='long' else 'Sell'!r},")
             print(f"                orderType='Limit', qty='{sz:.4f}',")
             print(f"                price='{entry:.2f}', stopLoss='{sl:.2f}',")
             print(f"                takeProfit='{tp:.2f}'")
-            print(f"              }}\n")
+            print("              }\n")
 
     # — Summary —
     final_equity = broker.equity
@@ -318,7 +317,7 @@ def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = "BT
     if broker.order_history:
         closed = [o for o in broker.order_history if o["status"] == "closed"]
         if closed:
-            print(f"\n  All closed orders:")
+            print("\n  All closed orders:")
             print(f"  {'ID':<12} {'Side':<6} {'Entry':>10} {'Exit':>10} {'Reason'}")
             for o in closed:
                 print(f"  {o['id']:<12} {o['side']:<6} ${o['entry']:>9,.0f} ${o['exit']:>9,.0f} {o.get('reason','')}")

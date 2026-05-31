@@ -8,7 +8,6 @@ battery correctly flags a planted predictive signal and clears pure noise.
 """
 import numpy as np
 import pandas as pd
-import pytest
 
 from analysis.signal_research import (
     expanding_z, make_features, quintile_spread, research_signal, daily_close,

@@ -10,7 +10,6 @@ value at an earlier bar and the test would fail.
 """
 import numpy as np
 import pandas as pd
-import pytest
 
 from strategy.ml_features import (build_features, FEATURE_COLUMNS, CATEGORICAL,
                                    TSMOM_LOOKBACKS, stack_panel)

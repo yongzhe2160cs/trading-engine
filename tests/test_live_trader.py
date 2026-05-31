@@ -5,12 +5,9 @@ Verifies the live entry path matches the backtest engine on the things that
 affect real-money sizing — notably ADX-strength position scaling, which the
 live trader previously failed to apply.
 """
-import numpy as np
-import pandas as pd
 import pytest
 
-from dataclasses import replace
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from data.synthetic import make_gbm_series

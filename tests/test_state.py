@@ -2,15 +2,12 @@
 Tests for live/state.py — position persistence round-trips.
 """
 import json
-import tempfile
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
 from live.state import save_state, load_state, load_snapshot, clear_state
 from risk.manager import RiskManager, Position
-from config.settings import RiskParams
 
 
 def _make_rm_with_positions():

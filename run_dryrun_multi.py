@@ -14,14 +14,14 @@ Usage:
 import sys
 import argparse
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config.settings import STRATEGY, RISK, RiskParams
+from config.settings import STRATEGY, RISK
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
@@ -125,7 +125,7 @@ def run_multi(days: int = 60, initial_equity: float = 10_000):
     print("\n" + "=" * 70)
     print("  MULTI-SYMBOL DRY-RUN  —  BTC + ETH")
     print("=" * 70)
-    print(f"  Symbols  : BTC/USDT:USDT, ETH/USDT:USDT")
+    print("  Symbols  : BTC/USDT:USDT, ETH/USDT:USDT")
     print(f"  Period   : last {days} days (1h candles)")
     print(f"  Equity   : ${initial_equity:,.0f} USDT")
     print(f"  Controls : max_open={RISK.max_open_trades}  "
@@ -291,7 +291,7 @@ def run_multi(days: int = 60, initial_equity: float = 10_000):
 
     if trade_log:
         tdf = pd.DataFrame(trade_log)
-        print(f"\n  Per-symbol breakdown:")
+        print("\n  Per-symbol breakdown:")
         for sym, grp in tdf.groupby("sym"):
             wins   = (grp["pnl"] > 0).sum()
             n      = len(grp)

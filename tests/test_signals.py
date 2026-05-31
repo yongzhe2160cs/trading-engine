@@ -1,10 +1,7 @@
 """
 Tests for strategy/signals.py
 """
-import numpy as np
-import pandas as pd
 import pytest
-from tests.conftest import _make_ohlcv
 
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals

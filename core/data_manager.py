@@ -34,68 +34,68 @@ class DataManager:
         # Parse inputs
         start_dt = datetime.strptime(start_date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
         end_dt = datetime.strptime(end_date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        
+
         start_ms = int(start_dt.timestamp() * 1000)
         end_ms = int(end_dt.timestamp() * 1000)
-        
+
         filename = self.get_clean_filename(symbol, timeframe, start_date_str, end_date_str)
         filepath = os.path.join(self.cache_dir, filename)
-        
+
         if os.path.exists(filepath):
             print(f"Loading {symbol} {timeframe} data from local cache: {filepath}")
             df = pd.read_csv(filepath, parse_dates=['timestamp'], index_col='timestamp')
             # Ensure index is datetime
             df.index = pd.to_datetime(df.index)
             return df
-        
+
         print(f"Downloading historical data for {symbol} ({timeframe}) from CCXT...")
         all_candles = []
         current_ms = start_ms
-        
+
         # Determine appropriate timeframe duration in ms
         tf_ms = self.exchange.parse_timeframe(timeframe) * 1000
-        
+
         while current_ms < end_ms:
             try:
                 # CCXT fetch_ohlcv parameters: (symbol, timeframe, since, limit)
                 candles = self.exchange.fetch_ohlcv(symbol, timeframe, since=current_ms, limit=1000)
                 if not candles:
                     break
-                
+
                 # Check the last candle timestamp
                 last_ms = candles[-1][0]
-                
+
                 # Add candles that are within our target end date
                 for c in candles:
                     if c[0] <= end_ms:
                         all_candles.append(c)
-                
+
                 # If we're not moving forward, break to avoid infinite loop
                 if last_ms <= current_ms:
                     break
-                    
+
                 current_ms = last_ms + tf_ms
-                
+
                 # Sleep briefly to respect rate limit
                 time.sleep(self.exchange.rateLimit / 1000.0)
-                
+
             except Exception as e:
                 print(f"Error fetching OHLCV from CCXT: {e}")
                 time.sleep(2)
-                
+
         if not all_candles:
             raise ValueError(f"No historical data could be retrieved for {symbol} in the given range.")
-            
+
         # Create DataFrame
         # CCXT returns: [timestamp, open, high, low, close, volume]
         df = pd.DataFrame(all_candles, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
         df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
         df.set_index('timestamp', inplace=True)
-        
+
         # Drop duplicates
         df = df[~df.index.duplicated(keep='first')]
         df.sort_index(inplace=True)
-        
+
         # Save to cache
         df.to_csv(filepath)
         print(f"Saved {len(df)} candles to cache: {filepath}")

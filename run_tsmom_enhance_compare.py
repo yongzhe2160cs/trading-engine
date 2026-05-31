@@ -43,7 +43,7 @@ import pandas as pd
 
 from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
 from data.csv_loader import load_multiple_csv
-from strategy.tsmom import TsmomParams, tsmom_net_returns
+from strategy.tsmom import TsmomParams
 from analysis.significance import significance_report, annualised_sharpe
 from analysis.tsmom_gate import sol_fold_verdict, _daily, _net, SOL, MAJORS
 

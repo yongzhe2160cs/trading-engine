@@ -3,24 +3,21 @@ import io
 import csv
 import asyncio
 import importlib
-from fastapi import FastAPI, BackgroundTasks, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse, Response
 from pydantic import BaseModel
-from typing import Optional, List, Dict
+from typing import Optional, List
 import pandas as pd
-import numpy as np
 from datetime import datetime, timezone
-import time
 import threading
 
 # Load central configuration & dependencies from the cloned Bybit engine
 from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
 import config.settings as settings
 from data.fetcher import fetch_ohlcv
-from backtest.engine import run_backtest, BacktestResult, Trade
-from backtest.optimizer import grid_search
-from risk.manager import RiskManager, Position
+from backtest.engine import run_backtest
+from risk.manager import RiskManager
 from execution.broker import Broker
 from live.trader import LiveTrader
 # TSMOM — the validated survivor (see results/TSMOM_*_FINDINGS.md)
@@ -97,31 +94,31 @@ class LegacyLiveWebTrader:
         self.symbol = format_symbol(symbol)
         self.timeframe = timeframe
         self.initial_capital = initial_capital
-        
+
         # Load API keys from environment
         self.api_key = os.getenv("BYBIT_API_KEY", "")
         self.api_secret = os.getenv("BYBIT_API_SECRET", "")
         self.is_live_api = len(self.api_key) > 5 and len(self.api_secret) > 5
-        
+
         self.status = "IDLE"
         self.cash = initial_capital
         self.position = None
         self.trades = []
         self.logs = []
         self.equity_history = []
-        
+
         self.last_candle_timestamp = None
         self._run_task = None
-        
+
         # Initialize strategy & risk parameters
         self.params = StrategyParams()
         self.risk = RiskManager(equity=initial_capital)
-        
+
         if self.is_live_api:
-            self.log(f"🔑 Detected Bybit API credentials. Starting in Bybit Testnet Mode.")
+            self.log("🔑 Detected Bybit API credentials. Starting in Bybit Testnet Mode.")
             self.broker = Broker(testnet=True)
         else:
-            self.log(f"🔒 No API keys detected. Starting in local Mock Paper Trading Mode.")
+            self.log("🔒 No API keys detected. Starting in local Mock Paper Trading Mode.")
             self.broker = None
 
     def log(self, message):
@@ -137,7 +134,7 @@ class LegacyLiveWebTrader:
             # Fetch balance directly from the exchange
             eq = self.broker.get_equity()
             return eq if eq > 0 else self.risk.equity
-            
+
         if self.position is None:
             return self.cash
         p = self.position
@@ -180,19 +177,19 @@ class LegacyLiveWebTrader:
                 df.set_index("timestamp", inplace=True)
             else:
                 df = fetch_ohlcv(self.symbol, self.timeframe, since_days=5)
-                
+
             if df is None or len(df) < 100:
                 self.log("Failed to fetch warmup candles. Retrying in 10s...")
                 await asyncio.sleep(10)
                 self._run_task = asyncio.create_task(self._main_loop())
                 return
-                
+
             self.log(f"Successfully loaded {len(df)} candles. Calculating technical indicators...")
             from strategy.indicators import add_indicators
             df = add_indicators(df, self.params)
             self.last_candle_timestamp = df.index[-1]
             self.log(f"Indicators warmed up. Last closed candle: {self.last_candle_timestamp}")
-            
+
             # Initial equity record
             current_price = df['close'].iloc[-1]
             initial_eq = self.get_equity(current_price)
@@ -202,7 +199,7 @@ class LegacyLiveWebTrader:
                 'equity': initial_eq,
                 'price': current_price
             })
-            
+
             while self.status == "RUNNING":
                 # A. Poll live ticker price
                 from core.data_manager import DataManager
@@ -211,17 +208,17 @@ class LegacyLiveWebTrader:
                 if ticker is None or ticker['last'] is None:
                     await asyncio.sleep(3)
                     continue
-                    
+
                 price = ticker['last']
                 now_dt = ticker['timestamp']
-                
+
                 # B. Manage active position checks
                 if self.position is not None:
                     p = self.position
                     closed = False
                     exit_reason = ""
                     exit_price = price
-                    
+
                     if self.broker:
                         # Fetch position state directly from Bybit exchange
                         live_pos = self.broker.get_position(self.symbol)
@@ -250,7 +247,7 @@ class LegacyLiveWebTrader:
                                 closed = True
                                 exit_price = p['tp']
                                 exit_reason = "Take Profit (Tick)"
-                                
+
                     if closed:
                         # Close position
                         fee_rate = 0.00055 # Bybit taker fee
@@ -264,7 +261,7 @@ class LegacyLiveWebTrader:
                             fee = exit_price * p['size'] * fee_rate
                             net_pnl = pnl - fee
                             self.cash = p['pre_cash'] + net_pnl
-                            
+
                         self.trades.append({
                             'type': p['side'],
                             'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
@@ -278,7 +275,7 @@ class LegacyLiveWebTrader:
                         })
                         self.log(f"🔴 CLOSED {p['side'].upper()} position at ${exit_price:,.2f} via {exit_reason}. Net PnL: ${net_pnl:+.2f} ({(net_pnl/p['cost'])*100:+.2f}%)")
                         self.position = None
-                        
+
                 # C. Check if a new candle has closed to run strategy signals
                 if self.broker:
                     ohlcv = self.broker.fetch_ohlcv(self.symbol, self.timeframe, limit=200)
@@ -287,7 +284,7 @@ class LegacyLiveWebTrader:
                     new_df.set_index("timestamp", inplace=True)
                 else:
                     new_df = fetch_ohlcv(self.symbol, self.timeframe, since_days=5)
-                    
+
                 if new_df is not None and len(new_df) >= 50:
                     new_ts = new_df.index[-1]
                     if new_ts > self.last_candle_timestamp:
@@ -298,19 +295,19 @@ class LegacyLiveWebTrader:
                         sig = generate_signals(df, self.params)
                         df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
                         self.last_candle_timestamp = new_ts
-                        
+
                         last_row = df.iloc[-2] # Last completed closed candle
                         sig_val = last_row['signal']
-                        
+
                         # Evaluate manual trend flip closes if position is active
                         if self.position is not None:
                             p = self.position
                             if (p['side'] == 'long' and sig_val == -1) or (p['side'] == 'short' and sig_val == 1):
-                                self.log(f"⚠️ Strategy signal flipped! Triggering manual reversal exit...")
+                                self.log("⚠️ Strategy signal flipped! Triggering manual reversal exit...")
                                 if self.broker:
                                     self.broker.close_position(self.symbol, p['side'], p['size'])
                                     self.broker.cancel_all(self.symbol)
-                                
+
                                 fee_rate = 0.00055
                                 if p['side'] == 'long':
                                     net_pnl = (price - p['entry']) * p['size'] - (price * p['size'] * fee_rate)
@@ -318,7 +315,7 @@ class LegacyLiveWebTrader:
                                 else:
                                     net_pnl = (p['entry'] - price) * p['size'] - (price * p['size'] * fee_rate)
                                     self.cash = p['pre_cash'] + net_pnl
-                                    
+
                                 self.trades.append({
                                     'type': p['side'],
                                     'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
@@ -332,7 +329,7 @@ class LegacyLiveWebTrader:
                                 })
                                 self.log(f"🔴 CLOSED {p['side'].upper()} position on Trend Reversal signal at ${price:,.2f}.")
                                 self.position = None
-                        
+
                         # Process new entries if flat
                         if self.position is None and sig_val != 0:
                             side = "long" if sig_val == 1 else "short"
@@ -340,19 +337,19 @@ class LegacyLiveWebTrader:
                             sl = last_row['sl_price']
                             tp = last_row['tp_price']
                             atr_val = last_row['atr']
-                            
+
                             if not pd.isna(sl) and not pd.isna(tp):
                                 # Determine position size based on risk parameters
                                 eq = self.get_equity(entry_price)
                                 self.risk.update_equity(eq)
-                                
+
                                 if self.risk.can_trade()[0]:
                                     size = self.risk.size_position(entry_price, sl)
                                     if size > 0:
                                         fee_rate = 0.00055
                                         cost = size * entry_price
                                         fee = cost * fee_rate
-                                        
+
                                         if self.broker:
                                             # Submit limits directly to Bybit Testnet with attached SL/TP!
                                             ccxt_side = "buy" if side == "long" else "sell"
@@ -364,7 +361,7 @@ class LegacyLiveWebTrader:
                                                 tp_price=tp,
                                                 limit_price=entry_price
                                             )
-                                            
+
                                         # Capital bookkeeping
                                         if side == "long":
                                             self.cash -= (cost + fee)
@@ -391,9 +388,9 @@ class LegacyLiveWebTrader:
                                                 'pre_cash': self.cash
                                             }
                                             self.cash -= fee
-                                            
+
                                         self.log(f"🟢 ENTERED {side.upper()} perpetual position. Price: ${entry_price:,.2f}, Size: {size:.4f} units, SL: ${sl:,.2f}, TP: ${tp:,.2f}")
-                                        
+
                 # D. Append active equity history
                 current_eq = self.get_equity(price)
                 self.risk.update_equity(current_eq)
@@ -404,9 +401,9 @@ class LegacyLiveWebTrader:
                 })
                 if len(self.equity_history) > 1000:
                     self.equity_history.pop(0)
-                    
+
                 await asyncio.sleep(4) # poll price ticks every 4 seconds
-                
+
         except asyncio.CancelledError:
             self.log("Asynchronous Forward Testing thread cancelled.")
         except Exception as e:
@@ -422,16 +419,16 @@ class LegacyLiveWebTrader:
             ticker_val = ticker['last'] if ticker else 0.0
         except:
             pass
-            
+
         current_eq = self.get_equity(ticker_val) if ticker_val > 0 else self.cash
         net_profit = current_eq - self.initial_capital
         net_profit_pc = (net_profit / self.initial_capital) * 100
-        
+
         # Calculate win rate
         total_trades = len(self.trades)
         wins = sum(1 for t in self.trades if t['net_pnl'] > 0)
         win_rate = (wins / total_trades * 100) if total_trades > 0 else 0.0
-        
+
         position_data = None
         if self.position:
             p = self.position
@@ -442,7 +439,7 @@ class LegacyLiveWebTrader:
                 else:
                     unrealized = (p['entry'] - ticker_val) * p['size']
             unrealized_pc = (unrealized / p['cost']) * 100 if p['cost'] > 0 else 0.0
-            
+
             position_data = {
                 'type': p['side'],
                 'entry_price': p['entry'],
@@ -453,10 +450,10 @@ class LegacyLiveWebTrader:
                 'unrealized_pnl_usd': unrealized,
                 'unrealized_pnl_pc': unrealized_pc
             }
-            
+
         equity_chart = [{'time': int(h['timestamp'].timestamp()), 'value': float(h['equity'])} for h in self.equity_history]
         price_chart = [{'time': int(h['timestamp'].timestamp()), 'value': float(h['price'])} for h in self.equity_history]
-        
+
         return {
             'symbol': self.symbol,
             'timeframe': self.timeframe,
@@ -558,18 +555,18 @@ def get_symbols():
 def run_api_backtest(req: BacktestRequest):
     try:
         symbol = format_symbol(req.symbol)
-        
+
         # Load historical candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
-        
+
         # Split by custom date bounds if requested
         start_ts = pd.to_datetime(req.start_date, utc=True)
         end_ts = pd.to_datetime(req.end_date, utc=True)
         df = df.loc[start_ts:end_ts]
-        
+
         if df.empty or len(df) < 50:
             raise HTTPException(status_code=400, detail=f"Insufficient candle count for symbol {symbol} in the requested date range.")
-            
+
         # Instantiate strategy parameters
         params = StrategyParams(
             ema_fast=req.ema_fast,
@@ -579,13 +576,13 @@ def run_api_backtest(req: BacktestRequest):
             rsi_os=req.rsi_oversold,
             rsi_ob=req.rsi_overbought
         )
-        
+
         # Configure Risk limits
         risk_params = RiskParams(
             risk_per_trade=req.risk_pc,
             min_rrr=1.5
         )
-        
+
         # Execute historical backtester from copied modules
         result = run_backtest(
             df_raw=df,
@@ -594,7 +591,7 @@ def run_api_backtest(req: BacktestRequest):
             risk_params=risk_params,
             initial_equity=req.initial_capital
         )
-        
+
         # Map trades
         trades_list = []
         for t in result.trades:
@@ -609,13 +606,13 @@ def run_api_backtest(req: BacktestRequest):
                 "pnl_pc": float(t.pnl_pct * 100),
                 "exit_reason": t.exit_reason
             })
-            
+
         # Map equity curves
         equity_chart = []
         for t, v in result.equity_curve.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             equity_chart.append({"time": ts, "value": float(v)})
-            
+
         # Map drawdown curves
         peak = result.equity_curve.cummax()
         drawdowns = (peak - result.equity_curve) / peak * 100
@@ -623,15 +620,15 @@ def run_api_backtest(req: BacktestRequest):
         for t, v in drawdowns.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             drawdown_chart.append({"time": ts, "value": float(v)})
-            
+
         price_chart = []
         for t, v in df["close"].items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             price_chart.append({"time": ts, "value": float(v)})
-            
+
         # Parse result metrics
         m = result.metrics()
-        
+
         return {
             'metrics': {
                 'initial_capital': float(req.initial_capital),
@@ -664,28 +661,28 @@ def run_api_backtest(req: BacktestRequest):
 def run_api_optimize(req: OptimizationRequest):
     try:
         symbol = format_symbol(req.symbol)
-        
+
         # Load candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
         start_ts = pd.to_datetime(req.start_date, utc=True)
         end_ts = pd.to_datetime(req.end_date, utc=True)
         df = df.loc[start_ts:end_ts]
-        
+
         if df.empty or len(df) < 100:
             raise HTTPException(status_code=400, detail="Insufficient candles for optimizer split. Require > 100 bars.")
-            
+
         # Split: 70% In-sample train, 30% Out-of-sample validation
         split_idx = int(len(df) * 0.7)
         train_df = df.iloc[:split_idx]
         test_df = df.iloc[split_idx:]
-        
+
         # Grid Search on In-Sample
         from backtest.optimizer import grid_search
         best_params, best_score, results_df = grid_search(train_df, symbol)
-        
+
         if best_params is None:
             raise HTTPException(status_code=500, detail="Optimizer failed to find a profitable parameters combo.")
-            
+
         # Test optimal parameters on unseen Out-of-Sample test set
         oos_result = run_backtest(
             df_raw=test_df,
@@ -694,7 +691,7 @@ def run_api_optimize(req: OptimizationRequest):
             initial_equity=req.initial_capital
         )
         oos_metrics = oos_result.metrics()
-        
+
         # Parse permutation rankings
         rankings = []
         for _, row in results_df.head(20).iterrows():
@@ -713,12 +710,12 @@ def run_api_optimize(req: OptimizationRequest):
                     "total_trades": int(row["n_trades"])
                 }
             })
-            
+
         equity_chart = []
         for t, v in oos_result.equity_curve.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             equity_chart.append({"time": ts, "value": float(v)})
-            
+
         return {
             'best_parameters': {
                 'ema_fast_period': int(best_params.ema_fast),
@@ -753,7 +750,7 @@ def api_start_forward(req: ForwardStartRequest):
     global live_engine
     if live_engine is not None and live_engine.status == "RUNNING":
         raise HTTPException(status_code=400, detail="Forward trader is already active.")
-        
+
     try:
         live_engine = SharedLiveWebTrader(
             symbol=req.symbol,
@@ -810,18 +807,18 @@ def api_save_settings(req: SettingsSaveRequest):
         # Save to environment variables
         os.environ["BYBIT_API_KEY"] = req.api_key
         os.environ["BYBIT_API_SECRET"] = req.api_secret
-        
+
         # Write to .env file for persistence (repo-relative)
         env_path = os.path.join(PROJECT_ROOT, ".env")
         with open(env_path, "w") as f:
             f.write(f"BYBIT_API_KEY={req.api_key}\n")
             f.write(f"BYBIT_API_SECRET={req.api_secret}\n")
-            f.write(f"TESTNET=true\n")
+            f.write("TESTNET=true\n")
             f.write(f"EXCHANGE_ID={req.exchange}\n")
-            
+
         # Hot-reload central settings
         importlib.reload(settings)
-        
+
         return {"status": "SUCCESS", "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

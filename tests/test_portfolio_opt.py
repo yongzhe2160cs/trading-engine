@@ -13,7 +13,7 @@ import pytest
 from analysis.portfolio_opt import (
     sleeve_returns, build_weights, backtest_weighted,
     kelly_fraction, kelly_leverage_series, book_metrics,
-    _inverse_vol, _min_variance,
+    _inverse_vol,
 )
 from strategy.tsmom import TsmomParams
 

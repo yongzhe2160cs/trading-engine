@@ -116,7 +116,7 @@ def run(args) -> int:
     opt = reopt.optimize_is(is_book, base, grid=reopt.DEFAULT_GRID,
                             fee_bps=fee, slippage_bps=slip, funding_bps=fund)
     new = opt.best_params
-    print(f"\n  IS leaderboard (top 5 by in-sample Sharpe):")
+    print("\n  IS leaderboard (top 5 by in-sample Sharpe):")
     for params, sh in opt.leaderboard[:5]:
         print(f"    lb={params['lookback']:>4} vol_tgt={params['target_vol']:.2f}"
               f"  Sharpe={sh:+.2f}")

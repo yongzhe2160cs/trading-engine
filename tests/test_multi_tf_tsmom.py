@@ -20,7 +20,6 @@ from strategy.multi_tf_tsmom import (
     agreement_filter,
     SizingParams,
     size_position,
-    net_returns,
     build_config_returns,
 )
 

@@ -12,7 +12,6 @@ import argparse
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -80,7 +79,6 @@ def walk_forward_trail(
 
 def full_grid_heatmap(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
     """Run every (trail_be_r, trail_atr_mult) combo on the full dataset."""
-    import itertools
     rows = []
     for be_r in TRAIL_GRID["trail_be_r"]:
         for atr_m in TRAIL_GRID["trail_atr_mult"]:
@@ -154,7 +152,7 @@ def main():
             .size()
             .sort_values(ascending=False)
         )
-        print(f"\n  Most-selected trail params across folds:")
+        print("\n  Most-selected trail params across folds:")
         print(freq.head(5).to_string())
 
     print("\n  CSV files saved to results/")

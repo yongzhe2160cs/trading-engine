@@ -3,7 +3,6 @@ Tests for backtest/optimizer.py — objectives, grid search, walk-forward.
 """
 import numpy as np
 import pytest
-from dataclasses import replace
 
 from data.synthetic import make_gbm_series
 from config.settings import StrategyParams

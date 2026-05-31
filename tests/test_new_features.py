@@ -4,13 +4,11 @@ Tests for recently added features:
   - RSI regime adaptation (to be implemented)
   - Volatility percentile filter (to be implemented)
 """
-import numpy as np
-import pandas as pd
 import pytest
 from tests.conftest import _make_ohlcv
 
 from backtest.engine import run_backtest
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 
 
 # ── Entry cooldown ─────────────────────────────────────────────────────────────

@@ -87,14 +87,6 @@ class Broker:
             log.warning(f"fetch_order {order_id} {symbol}: {e}")
             return None
 
-    def cancel_order(self, order_id: str, symbol: str) -> bool:
-        try:
-            self.ex.cancel_order(order_id, symbol)
-            return True
-        except Exception as e:
-            log.warning(f"cancel_order {order_id} {symbol}: {e}")
-            return False
-
     def place_order(
         self,
         symbol: str,

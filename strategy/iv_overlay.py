@@ -31,8 +31,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from strategy.tsmom import (TsmomParams, tsmom_signals, funding_drag,
-                            realised_vol)
+from strategy.tsmom import (TsmomParams, tsmom_signals, funding_drag)
 
 
 def dvol_zscore(dvol_close: pd.Series, min_periods: int = 24 * 30) -> pd.Series:

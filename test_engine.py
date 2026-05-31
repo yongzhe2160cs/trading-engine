@@ -1,12 +1,10 @@
 import sys
 import os
-import pandas as pd
-from datetime import datetime
 
 # Add parent directory to system path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams
 from data.fetcher import fetch_ohlcv
 from strategy.indicators import add_indicators
 from backtest.engine import run_backtest
@@ -16,12 +14,12 @@ def run_unified_tests():
     print("==================================================")
     print("🔍 INTEGRATION TEST SUITE: UNIFIED BYBIT FUTURES ENGINE")
     print("==================================================")
-    
+
     symbol = "BTC/USDT"
     # Bybit perpetual format
     bybit_symbol = f"{symbol}:{symbol.split('/')[-1]}"
     timeframe = "1h"
-    
+
     # 1. Test Fetching Data via CCXT and parquet cache
     print("\n[STEP 1] Testing Data Fetcher (Bybit / CCXT)...")
     try:
@@ -32,7 +30,7 @@ def run_unified_tests():
     except Exception as e:
         print(f"❌ Failed to fetch candles: {e}")
         return False
-        
+
     # 2. Test Indicators Enrichment
     print("\n[STEP 2] Testing Technical Indicators Enrichment...")
     params = StrategyParams()
@@ -48,7 +46,7 @@ def run_unified_tests():
     except Exception as e:
         print(f"❌ Indicator calculations failed: {e}")
         return False
-        
+
     # 3. Test Backtester Engine
     print("\n[STEP 3] Testing Event-Driven Perpetual Futures Backtester...")
     try:
@@ -61,7 +59,7 @@ def run_unified_tests():
     except Exception as e:
         print(f"❌ Backtest execution failed: {e}")
         return False
-        
+
     # 4. Test Grid Search Optimizer
     print("\n[STEP 4] Testing Parameter Optimizer Grid Search...")
     try:

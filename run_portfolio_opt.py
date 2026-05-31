@@ -103,8 +103,8 @@ def main():
     print(_row("equal-weight (base)", base, base_sh))
     print(_row("risk parity (1/vol)", rp, base_sh))
     print(_row("min-variance (MVO)", mv, base_sh))
-    print(_row(f"MVO + turnover pen.", to, base_sh))
-    print(f"\n  avg capital weights:  " + "  ".join(
+    print(_row("MVO + turnover pen.", to, base_sh))
+    print("\n  avg capital weights:  " + "  ".join(
         f"{s[:3]}: eq={w_eq[s].mean():.2f} rp={w_iv[s].mean():.2f} "
         f"mvo={w_mv[s].mean():.2f}" for s in syms))
     chg = (to["avg_weight_turnover"] / mv["avg_weight_turnover"] - 1) * 100 \
@@ -129,7 +129,7 @@ def main():
     L = kelly_leverage_series(base_net, args.window, args.rebalance, fraction=0.5)
     kelly_net = (L * base_net).fillna(0.0)
     km = book_metrics(kelly_net)
-    print(f"\n  fixed vol-target (base): " + _row("", base, base_sh).strip())
+    print("\n  fixed vol-target (base): " + _row("", base, base_sh).strip())
     print(f"  half-Kelly scaled      : Sharpe={km['sharpe']:+.2f} "
           f"({km['sharpe']-base_sh:+.2f})  maxDD={km['max_drawdown']*100:5.1f}%  "
           f"ret={km['total_return']*100:+7.1f}%  avg-lev={L.mean():.2f}")

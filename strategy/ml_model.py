@@ -35,7 +35,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import numpy as np
 import pandas as pd
 
 from strategy.ml_features import FEATURE_COLUMNS, CATEGORICAL

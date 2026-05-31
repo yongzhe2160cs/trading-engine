@@ -1,6 +1,5 @@
 """Structured logger using Rich for console + rotating file output."""
 import logging
-import sys
 from pathlib import Path
 from logging.handlers import RotatingFileHandler
 from rich.logging import RichHandler
