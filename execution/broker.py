@@ -336,6 +336,20 @@ class Broker:
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 300) -> list:
         return self.ex.fetch_ohlcv(symbol, timeframe, limit=limit)
 
+    def server_time_ms(self) -> int | None:
+        """Exchange server time in epoch milliseconds, or ``None`` on failure.
+
+        Used by the health checker to detect local clock drift (Bybit rejects
+        requests whose timestamp drifts past its recv_window). Best-effort: any
+        exchange/transport error returns ``None`` so the caller treats it as an
+        unavailable signal rather than a crash."""
+        try:
+            ms = self.ex.fetch_time()
+            return int(ms) if ms is not None else None
+        except Exception as e:
+            log.warning(f"server_time_ms failed: {e}")
+            return None
+
 
 class PostOnlyExecutor:
     """Stateful 'post-only first, fall back to market' entry executor.
