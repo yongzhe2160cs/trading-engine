@@ -2424,3 +2424,136 @@ mean-reversion capability and argues against the de-risk overlay.
 - Volatility-managed portfolios / Moreira & Muir (2017, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12513>
 - Momentum crashes / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
 - Trend following and leverage / Hurst, Ooi & Pedersen (2017): <https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing>
+
+---
+
+## Study JJ — P&L concentration analysis (top-N return days)
+
+### Why (research grounding)
+A strategy whose Sharpe ratio is driven by a small number of large-return days is
+**fragile in live deployment**: missing or mistiming those days — due to a circuit
+breaker trigger, a data outage, or a broker API error — would devastate the
+realised P&L. Conversely, a strategy whose P&L is uniformly distributed across
+all trading days is more operationally robust.
+
+The kurtosis-25 finding from Session 12 implies the top 1–5% of return days
+likely contribute disproportionately to the total Sharpe. Quantifying *how
+disproportionate* this is — the "top-N day contribution" curve — is the standard
+practitioner tool for assessing operational robustness. No such analysis exists
+for this project.
+
+Lorenz (1905) concentration analysis applied to P&L: if the P&L Lorenz curve
+is far from the diagonal, the strategy has high concentration. The Gini coefficient
+of the absolute daily returns measures this in a single number. For context:
+a Gini of 0.0 = perfectly uniform daily returns; a Gini of 1.0 = all P&L from
+one day.
+
+### Hypothesis
+The top 5% of days (≈ 36 days in a 2-year backtest) account for ≥ 50% of the
+total P&L, consistent with the kurtosis-25 fat-tailed distribution. This means
+a live system that is unavailable for even 5 days per year faces significant
+P&L shortfall risk. **Prior:** crypto trend-following strategies are well-known
+for having concentrated P&L — the study is expected to confirm this and produce
+a concrete missing-days impact estimate.
+
+### Mechanism
+Using the backtest daily return series: (1) sort returns by absolute magnitude;
+(2) compute the cumulative contribution of the top N returns (N = 1, 5, 10, 20,
+50, 100) to the total P&L; (3) compute the Gini coefficient; (4) separately
+compute the contribution to Sharpe (i.e., if the top-N days are removed, what
+is the Sharpe of the remaining days?). Repeat for the live P&L data if available.
+
+Secondary analysis: are the top-N days systematically associated with high-VaR
+regimes (when the vol-regime overlay would have reduced exposure)? If so, the
+overlay is actively reducing exposure on the best days — a finding that would
+argue against the overlay.
+
+### Files (research only)
+- `analysis/research/research_pnl_concentration.py` — Lorenz curve, Gini, top-N
+  contribution table, overlay-interaction check; writeup
+  `analysis/research_pnl_concentration.md`.
+
+### Falsification / acceptance bar
+- **Not a strategy test — no falsification condition.** This is a risk-reporting
+  study; the output is a factual characterisation of P&L concentration. The study
+  cannot be "refuted" but can be **inconclusive** if the backtest period is too
+  short (< 500 trading days) to estimate the Gini coefficient reliably — flag if so.
+- **Overlay interaction check required:** the report must explicitly state whether
+  the top-N days would have had vol-regime or drawdown-de-risk overlay active,
+  and estimate the P&L impact if the overlay had fired on those days.
+- **Operational implication:** the report must state the expected annual P&L
+  shortfall if the system is unavailable for the median top-N-day frequency (e.g.,
+  "missing 5 random days per year has an expected P&L cost of $X at $100k AUM").
+
+---
+
+## Study KK — CUSUM online change-point detection for live regime shifts
+
+### Why (research grounding)
+Study P (live alpha-decay monitor) uses a rolling-window comparison of live vs.
+historical Sharpe. This is a *batch* test: it waits for a full window of data
+before issuing an alarm. The **CUSUM (Cumulative Sum) test** (Page 1954) is the
+*sequential* alternative — it accumulates evidence of a distributional change
+bar-by-bar and issues an alarm as soon as the cumulative deviation from the
+in-control distribution exceeds a threshold. For live monitoring, CUSUM has:
+(a) lower average detection delay than fixed-window tests at the same false-alarm
+rate; (b) a clear stopping rule (reset the cumulative sum after an alarm is
+issued and a regime change is confirmed).
+
+The Page-Hinkley test (a one-sided CUSUM variant) is particularly suited for
+monitoring whether the live signal's mean return has shifted downward (i.e., the
+strategy is in a drawdown regime). It has been applied to algorithmic trading
+monitoring in the market microstructure literature (Spokoiny 2009) and is standard
+in statistical process control.
+
+Combined with Study P's batch-window monitor, CUSUM provides an *early warning*
+signal before the batch window accumulates enough data for significance, allowing
+the operator to investigate sooner.
+
+### Hypothesis
+A one-sided Page-Hinkley CUSUM applied to the daily log-return of the TSMOM
+book would have issued an alarm during the 2026-YTD drawdown period earlier than
+the batch-window monitor in Study P, with fewer false alarms than a simple
+rolling-mean-crossing rule. **Prior:** CUSUM has lower detection delay at the
+cost of slightly more false alarms; the calibration of the detection threshold
+is the key parameter.
+
+### Mechanism
+Define the in-control distribution as the historical mean daily log-return `μ₀`
+(from the full backtest). At each live bar `t`, update:
+`M_t = max(0, M_{t-1} + (r_t − μ₀ − δ/2))` where `δ` is the minimum drift
+to detect (e.g., `δ = −0.003` for a daily mean shift of −0.3%). Alarm when
+`M_t > h` (threshold). Calibrate `h` to achieve the desired average run length
+(ARL) of false alarms, e.g. ARL = 500 days (less than one false alarm per 2 years).
+
+Back-test the CUSUM alarm on the historical return series: compare
+(a) alarm date for the 2026-YTD drawdown, (b) alarm date under Study P's
+rolling-window test, (c) false alarms in the non-drawdown period.
+
+Also compare two-sided CUSUM (detects both upward and downward mean shifts) for
+a more general regime-change detector.
+
+### Files (research only)
+- `analysis/research/research_cusum.py` — CUSUM/Page-Hinkley implementation
+  (pure numpy), ARL calibration via simulation, historical alarm backtest,
+  comparison vs. Study P rolling-window; writeup `analysis/research_cusum.md`.
+
+### Falsification / acceptance bar
+- **ARL validation:** simulate the CUSUM on 10,000 i.i.d. return paths with the
+  in-control distribution; verify the empirical ARL matches the target ARL within
+  ±20%. If not, the threshold calibration is wrong — fix before historical backtest.
+- **Earlier detection required:** the CUSUM alarm in the 2026-YTD drawdown period
+  must fire ≥ 5 days before the Study P rolling-window alarm, OR fire with fewer
+  cumulative false alarms in the prior in-control period. If neither condition
+  holds, CUSUM adds no value over Study P's approach — refute as redundant.
+- **Production path:** the Page-Hinkley update is O(1) per bar; it can run as a
+  single Python line in the live daemon's monitoring loop with no state beyond
+  `M_t`. If the implementation requires more, flag over-engineering.
+- **Adopt** as a companion to Study P: if CUSUM provides earlier detection, add
+  it to `live/health.py` as a secondary alarm (informational, not circuit-breaker)
+  alongside the rolling-window monitor.
+
+## Sources (this round)
+- CUSUM / Page-Hinkley original paper (Page 1954): <https://www.jstor.org/stable/2333009>
+- P&L Lorenz / Gini concentration (practitioner): <https://en.wikipedia.org/wiki/Gini_coefficient>
+- Sequential change detection for trading / Spokoiny (2009): <https://www.jstor.org/stable/20441473>
