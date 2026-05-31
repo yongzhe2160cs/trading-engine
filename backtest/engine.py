@@ -29,14 +29,6 @@ log = get_logger("backtest")
 
 @dataclass
 class Trade:
-    """A single closed trade leg with its costs and realism annotations.
-
-    One opened position can produce multiple ``Trade`` records when partial
-    take-profit splits it (e.g. a ``tp1`` leg and a ``tp2``/``sl`` leg). ``pnl``
-    is gross price-based PnL; fees and funding are tracked separately and netted
-    by the :pyattr:`net_pnl` property. The realism fields default to inert and
-    are only populated when a RealismParams model is in effect.
-    """
     symbol:      str
     side:        str       # "long" | "short"
     entry_time:  object
@@ -53,12 +45,6 @@ class Trade:
     funding:     float = 0.0   # total funding cost attributed to this leg
     pnl:         float = 0.0   # GROSS price-based PnL (excludes fees & funding)
     pnl_pct:     float = 0.0
-    # ── Realism annotations (default-inert; populated only by RealismParams) ──
-    gap_risk:       bool  = False   # exit filled through an overnight gap (> threshold)
-    liquidated:     bool  = False   # closed at the maintenance-margin liquidation price
-    impact_cost:    float = 0.0     # $ lost to volume-proportional market impact (entry+exit)
-    requested_size: float = 0.0     # size requested at entry (> size if only partially filled)
-    fill_bars:      int   = 1       # number of bars the entry was spread across
 
     def __post_init__(self):
         direction = 1 if self.side == "long" else -1
@@ -69,8 +55,6 @@ class Trade:
             self.initial_sl = self.sl
         if self.initial_tp == 0.0:
             self.initial_tp = self.tp
-        if self.requested_size == 0.0:
-            self.requested_size = self.size
 
     @property
     def net_pnl(self) -> float:
@@ -82,9 +66,6 @@ class Trade:
 
 @dataclass
 class BacktestResult:
-    """Result of a single backtest pass: the trade list, equity curve, and the
-    params/symbol that produced them. Metrics are computed on demand by
-    :pymeth:`metrics`."""
     trades:        list[Trade]
     equity_curve:  pd.Series
     params:        object
@@ -95,18 +76,6 @@ class BacktestResult:
 
     # Computed on demand
     def metrics(self) -> dict:
-        """Compute the full performance metrics dict for this result.
-
-        Returns a dict of formatted strings/numbers covering return, trade
-        count, win rate, profit factor, per-trade and calendar-daily Sharpe /
-        Sortino, Calmar, max drawdown, expectancy, average R-multiple, exposure,
-        fees, funding, and cost ratios. All win/loss and profit-factor figures
-        are net of fees and funding. Prefer ``sharpe_daily`` over ``sharpe`` (see
-        the project README on why per-trade Sharpe overstates at low exposure).
-
-        Returns:
-            dict: Metrics, or ``{"error": "no trades"}`` if no trades were taken.
-        """
         if not self.trades:
             return {"error": "no trades"}
 
@@ -204,7 +173,6 @@ class BacktestResult:
         }
 
     def print_metrics(self):
-        """Pretty-print the :pymeth:`metrics` dict to the logger as a banner."""
         m = self.metrics()
         log.info(f"\n{'='*50}")
         log.info(f"  BACKTEST RESULTS — {self.symbol}")
@@ -212,80 +180,6 @@ class BacktestResult:
         for k, v in m.items():
             log.info(f"  {k:<18}: {v}")
         log.info(f"{'='*50}\n")
-
-
-# ── Execution-realism parameters ────────────────────────────────────────────
-
-@dataclass
-class RealismParams:
-    """
-    Toggles and coefficients for the execution-realism layer. Every feature is
-    OFF by default, so a backtest run without a RealismParams (or with the
-    default one) reproduces the legacy idealised fills exactly.
-
-    Market impact
-        impact_frac = impact_coef * participation**impact_exponent, where
-        participation = order_size / bar_volume (both in base units, capped at
-        1.0). A square-root law (exponent 0.5) is the standard microstructure
-        model. With impact_coef=0.1 a trade equal to the entire bar volume
-        (100% participation) pays 10% — extreme by construction; realistic
-        sub-1%-participation trades pay well under 1%. Applied as an adverse
-        shift to MARKET (taker) fills only — entries and SL/signal/eod/liq
-        exits. Resting-limit TP exits fill as maker and pay no impact.
-
-    Partial fills
-        A single bar can absorb at most max_vol_fraction * bar_volume of the
-        target size. The unfilled remainder is carried to the next bar (VWAP
-        entry) for up to max_fill_bars bars, after which it is cancelled.
-
-    Gap risk
-        A close→open move larger than gap_threshold is a gap. When a stop or
-        liquidation level is gapped through, the fill happens at the (worse)
-        open price rather than at the level, and the trade is flagged gap_risk.
-
-    Liquidation
-        A leveraged position is force-closed at its maintenance-margin
-        liquidation price if the bar trades through it before the stop. At
-        leverage 1.0 the liquidation price is effectively unreachable.
-    """
-    # Market impact
-    market_impact:     bool  = False
-    impact_coef:       float = 0.1
-    impact_exponent:   float = 0.5
-    # Partial fills
-    partial_fills:     bool  = False
-    max_vol_fraction:  float = 0.10
-    max_fill_bars:     int   = 5
-    # Overnight gap risk
-    gap_detection:     bool  = False
-    gap_threshold:     float = 0.02
-    # Liquidation
-    liquidation:       bool  = False
-    leverage:          float = 1.0
-    maint_margin_rate: float = 0.005
-
-
-def _impact_fraction(size: float, volume: float, rp: RealismParams) -> float:
-    """Fractional adverse price move from market impact for an order of `size`
-    base units on a bar of `volume` base units. Returns 0.0 when impact is
-    disabled. A zero-volume bar is treated as 100% participation (worst case)."""
-    if not rp.market_impact or size <= 0:
-        return 0.0
-    participation = 1.0 if volume <= 0 else min(size / volume, 1.0)
-    return rp.impact_coef * (participation ** rp.impact_exponent)
-
-
-def _liquidation_price(side: str, entry: float, leverage: float,
-                       maint_margin_rate: float) -> float:
-    """Isolated-margin liquidation price for a linear perp (fees ignored).
-
-    long : entry * (1 - 1/leverage + mmr)   short : entry * (1 + 1/leverage - mmr)
-    """
-    if leverage <= 0:
-        return 0.0 if side == "long" else float("inf")
-    if side == "long":
-        return entry * (1.0 - 1.0 / leverage + maint_margin_rate)
-    return entry * (1.0 + 1.0 / leverage - maint_margin_rate)
 
 
 # Re-export from indicators so existing callers work unchanged
@@ -322,7 +216,8 @@ def run_backtest(
     fee_bps: float = TAKER_FEE_BPS,
     maker_bps: float = MAKER_FEE_BPS,
     funding_bps: float = FUNDING_BPS,
-    realism: "RealismParams | None" = None,
+    post_only_entry: bool = False,
+    maker_fill_prob: float = 0.70,
 ) -> BacktestResult:
     """
     Run a single backtest pass on *df_raw* (raw OHLCV DataFrame).
@@ -335,10 +230,18 @@ def run_backtest(
     funding_bps : per-interval funding cost (bps of notional) charged at each
               funding timestamp (FUNDING_HOURS, UTC) the position is held.
               Modeled as a conservative cost on both sides. Pass 0 to disable.
+    post_only_entry : if True, model entries as passive limit (post-only) orders
+              resting at the bar open (mid) rather than crossing the spread. The
+              entry fills at the open with NO slippage, and the entry cost becomes
+              the *expected* cost of passive execution (see CostModel.
+              expected_limit_bps): a maker fill with probability ``maker_fill_prob``
+              blended with a taker chase on a miss. Exits are unchanged. Default
+              False preserves the original taker-entry behaviour exactly.
+    maker_fill_prob : probability a post-only entry rests and fills as maker within
+              the bar (only used when ``post_only_entry`` is True).
     """
-    p   = params      or STRATEGY
-    rp  = risk_params or RISK
-    rlm = realism     or RealismParams()
+    p  = params      or STRATEGY
+    rp = risk_params or RISK
 
     # 1. Enrich with indicators + signals
     df = add_indicators(df_raw, p)
@@ -360,6 +263,23 @@ def run_backtest(
     maker_rate   = maker_bps / 10_000    # maker: resting TP limit exits
     funding_rate = funding_bps / 10_000
     funding_hours = set(FUNDING_HOURS)
+
+    # Post-only entry: model the entry as a passive limit at the bar open (mid)
+    # rather than a taker that crosses the spread. The effective entry-cost rate
+    # is the *expected* cost of passive execution (maker fill w.p. maker_fill_prob,
+    # taker chase on a miss) and the fill price is the clean open (no slippage).
+    # Built once from the same fee assumptions so the engine and the standalone
+    # studies agree. See backtest/execution.CostModel.expected_limit_bps.
+    if post_only_entry:
+        from backtest.execution import CostModel
+        _entry_cm = CostModel(taker_bps=fee_bps, maker_bps=maker_bps,
+                              slippage_bps=slippage_bps,
+                              maker_fill_prob=maker_fill_prob)
+        entry_cost_rate = _entry_cm.expected_limit_bps() / 10_000
+        entry_slippage = 0.0   # passive: rest at mid, no spread crossed
+    else:
+        entry_cost_rate = fee_rate
+        entry_slippage = slippage
 
     equity      = initial_equity   # realized (cash) equity — drives sizing & circuit breakers
     peak_equity = initial_equity
@@ -396,37 +316,6 @@ def run_backtest(
             hi, lo  = row["high"], row["low"]
             side    = position["side"]
             atr_now = row["atr"]
-            sl_before_bar = position["sl"]
-            original_sl_hit = (side == "long" and lo <= sl_before_bar) or \
-                              (side == "short" and hi >= sl_before_bar)
-
-            # ── Partial-fill continuation: absorb more of a carried order ──
-            # A bar can fill at most max_vol_fraction * bar_volume of the target.
-            # The remainder is carried (VWAP entry) until filled or max_fill_bars
-            # bars elapse, after which the unfilled balance is cancelled.
-            if (rlm.partial_fills and position["pending_size"] > 0
-                    and position["fill_bars_remaining"] > 0):
-                cap   = rlm.max_vol_fraction * row["volume"]
-                chunk = min(position["pending_size"], cap) if cap > 0 else 0.0
-                if chunk > 0:
-                    base = row["open"] * (1 + slippage if side == "long" else 1 - slippage)
-                    imp  = _impact_fraction(chunk, row["volume"], rlm)
-                    fill = base * (1 + imp if side == "long" else 1 - imp)
-                    new_size = position["size"] + chunk
-                    position["entry"]      = (position["entry"] * position["size"]
-                                              + fill * chunk) / new_size
-                    position["size"]       = new_size
-                    position["entry_size"] = new_size
-                    chunk_fee = fill * chunk * fee_rate
-                    equity -= chunk_fee
-                    position["entry_fee"]             += chunk_fee
-                    position["entry_fee_unallocated"] += chunk_fee
-                    position["impact_unallocated"]    += base * imp * chunk
-                    position["pending_size"]          -= chunk
-                    position["fill_bars"]             += 1
-                position["fill_bars_remaining"] -= 1
-                if position["fill_bars_remaining"] <= 0:
-                    position["pending_size"] = 0.0   # cancel unfilled remainder
 
             # Funding settlement: charged on notional at each funding timestamp held.
             if funding_rate > 0 and _is_funding_bar(ts, funding_hours):
@@ -435,8 +324,7 @@ def run_backtest(
                 position["funding_unallocated"] += f
 
             # Update trailing stop before checking exits
-            if (not original_sl_hit and p.trail_enable
-                    and not pd.isna(atr_now) and atr_now > 0):
+            if p.trail_enable and not pd.isna(atr_now) and atr_now > 0:
                 sl_dist = position["sl_dist"]
                 if side == "long":
                     position["best_price"] = max(position["best_price"], hi)
@@ -459,13 +347,8 @@ def run_backtest(
                         if trail_sl < position["sl"]:
                             position["sl"] = trail_sl
 
-            # OHLC bars do not reveal intrabar path. If both a stop and a target
-            # are touched, assume the adverse stop happened first.
-            sl_hit = (side == "long" and lo <= position["sl"]) or \
-                     (side == "short" and hi >= position["sl"])
-
             # ── Partial TP1 (first half exit) ─────────────────────────
-            if (not sl_hit and not position["tp1_hit"] and position["tp1"] is not None):
+            if (not position["tp1_hit"] and position["tp1"] is not None):
                 tp1_p    = position["tp1"]
                 tp1_size = position["size"] * getattr(p, "partial_tp1_pct", 0.5)
                 tp1_hit  = (side == "long" and hi >= tp1_p) or \
@@ -482,10 +365,6 @@ def run_backtest(
                     # Funding share for the closed fraction (funding already charged to equity)
                     leg_funding = position["funding_unallocated"] * (tp1_size / position["size"])
                     position["funding_unallocated"] -= leg_funding
-                    # Entry-side impact share for the closed fraction (TP1 is a
-                    # resting-limit maker fill → no exit impact of its own).
-                    leg_impact = position["impact_unallocated"] * (tp1_size / position["size"])
-                    position["impact_unallocated"] -= leg_impact
                     equity += pnl1 - exit_fee1
                     peak_equity = max(peak_equity, equity)
 
@@ -504,9 +383,6 @@ def run_backtest(
                         initial_tp  = position["initial_tp"],
                         fee         = leg_fee,
                         funding     = leg_funding,
-                        impact_cost = leg_impact,
-                        requested_size = position["requested_size"],
-                        fill_bars   = position["fill_bars"],
                     ))
                     # Reduce size; trail the remainder from TP1 level
                     position["size"]        -= tp1_size
@@ -519,46 +395,21 @@ def run_backtest(
                     position["best_price"]   = fill  # best_price = TP1 fill price
 
             # ── Full exit: SL / TP / signal flip ──────────────────────
-            # After TP1 is already closed (tp1_hit), the remainder has a fixed
-            # TP2 target and a trailing SL. OHLC bars do not reveal path, so a
-            # same-bar SL/TP2 collision is resolved conservatively as an SL.
+            # After TP1 is already closed (tp1_hit), the remainder has a
+            # fixed TP2 target and a trailing SL. Check TP2 first — it
+            # represents a resting limit order that fills on the way up,
+            # before any subsequent intrabar pullback to the trailing SL.
             exit_price  = None
             exit_reason = None
-            gap_fill    = False   # this exit filled through a gapped open
-            liq_fill    = False   # this exit was a forced liquidation
-
-            # Overnight gap: prior close → this bar's open
-            prev_close = prev["close"]
-            gap_open   = row["open"]
-            gap_pct    = (gap_open - prev_close) / prev_close if prev_close else 0.0
-            is_gap     = rlm.gap_detection and abs(gap_pct) > rlm.gap_threshold
-
-            # Maintenance-margin liquidation price for the (averaged/trailed) entry
-            liq_price = (_liquidation_price(side, position["entry"], rlm.leverage,
-                                            rlm.maint_margin_rate)
-                         if rlm.liquidation else None)
 
             if side == "long":
                 tp_val = position["tp"]
-                # Liquidation preempts the stop only when it sits closer to entry
-                # (high leverage); otherwise the stop is reached first. Downside
-                # levels (liquidation, SL) are resolved before upside TP2/TP on the
-                # same bar — OHLC bars do not reveal path, so exits stay conservative.
-                if liq_price is not None and lo <= liq_price and liq_price >= position["sl"]:
-                    base = liq_price
-                    if rlm.gap_detection and gap_open < liq_price:
-                        base = gap_open; gap_fill = True
-                    exit_price  = base * (1 - slippage)
-                    exit_reason = "liquidation"; liq_fill = True
-                elif lo <= position["sl"]:
-                    base = position["sl"]
-                    if rlm.gap_detection and gap_open < position["sl"]:
-                        base = gap_open; gap_fill = True   # gapped through the stop
-                    exit_price  = base * (1 - slippage)
-                    exit_reason = "sl"
-                elif position["tp1_hit"] and hi >= tp_val:
+                if position["tp1_hit"] and hi >= tp_val:
                     exit_price  = tp_val * (1 - slippage)
                     exit_reason = "tp2"
+                elif lo <= position["sl"]:
+                    exit_price  = position["sl"] * (1 - slippage)
+                    exit_reason = "sl"
                 elif not position["tp1_hit"] and hi >= tp_val:
                     exit_price  = tp_val * (1 - slippage)
                     exit_reason = "tp"
@@ -567,21 +418,12 @@ def run_backtest(
                     exit_reason = "signal_exit"
             else:  # short
                 tp_val = position["tp"]
-                if liq_price is not None and hi >= liq_price and liq_price <= position["sl"]:
-                    base = liq_price
-                    if rlm.gap_detection and gap_open > liq_price:
-                        base = gap_open; gap_fill = True
-                    exit_price  = base * (1 + slippage)
-                    exit_reason = "liquidation"; liq_fill = True
-                elif hi >= position["sl"]:
-                    base = position["sl"]
-                    if rlm.gap_detection and gap_open > position["sl"]:
-                        base = gap_open; gap_fill = True
-                    exit_price  = base * (1 + slippage)
-                    exit_reason = "sl"
-                elif position["tp1_hit"] and lo <= tp_val:
+                if position["tp1_hit"] and lo <= tp_val:
                     exit_price  = tp_val * (1 + slippage)
                     exit_reason = "tp2"
+                elif hi >= position["sl"]:
+                    exit_price  = position["sl"] * (1 + slippage)
+                    exit_reason = "sl"
                 elif not position["tp1_hit"] and lo <= tp_val:
                     exit_price  = tp_val * (1 + slippage)
                     exit_reason = "tp"
@@ -596,31 +438,17 @@ def run_backtest(
                 exit_reason = "time_exit"
 
             if exit_price is not None:
-                size_exit = position["size"]
-                # Market (taker) exits — SL / signal flip / liquidation / time —
-                # pay volume-proportional impact. TP legs rest as maker → none.
-                is_market_exit = exit_reason not in ("tp", "tp1", "tp2")
-                imp = _impact_fraction(size_exit, row["volume"], rlm) if is_market_exit else 0.0
-                exit_impact_cost = 0.0
-                if imp > 0:
-                    pre_impact = exit_price
-                    exit_price = exit_price * (1 - imp if side == "long" else 1 + imp)
-                    exit_impact_cost = abs(pre_impact - exit_price) * size_exit
-
                 direction = 1 if side == "long" else -1
-                pnl = direction * (exit_price - position["entry"]) * size_exit
+                pnl = direction * (exit_price - position["entry"]) * position["size"]
                 # Fee: exit fee on remaining size + any unallocated entry-fee share
+                # TP exits fill as maker (resting limit); SL / signal flip are market (taker)
                 exit_rate = maker_rate if exit_reason in ("tp", "tp1", "tp2") else fee_rate
-                exit_fee  = exit_price * size_exit * exit_rate
+                exit_fee  = exit_price * position["size"] * exit_rate
                 entry_fee_share = position["entry_fee_unallocated"]
                 leg_fee = exit_fee + entry_fee_share
                 leg_funding = position["funding_unallocated"]   # remainder
-                leg_impact  = position["impact_unallocated"] + exit_impact_cost
                 equity += pnl - exit_fee
                 peak_equity = max(peak_equity, equity)
-                # Flag gap risk when this market exit filled through a gapped open.
-                gap_flag = gap_fill or (is_gap and exit_reason in
-                                        ("sl", "liquidation", "signal_exit"))
 
                 trades.append(Trade(
                     symbol      = symbol,
@@ -629,7 +457,7 @@ def run_backtest(
                     entry_price = position["entry"],
                     exit_time   = ts,
                     exit_price  = exit_price,
-                    size        = size_exit,
+                    size        = position["size"],
                     sl          = position["sl"],
                     tp          = position["tp"],
                     exit_reason = exit_reason,
@@ -637,11 +465,6 @@ def run_backtest(
                     initial_tp  = position["initial_tp"],
                     fee         = leg_fee,
                     funding     = leg_funding,
-                    gap_risk    = gap_flag,
-                    liquidated  = liq_fill,
-                    impact_cost = leg_impact,
-                    requested_size = position["requested_size"],
-                    fill_bars   = position["fill_bars"],
                 ))
                 position = None
                 cooldown_remaining = cooldown_bars
@@ -660,8 +483,10 @@ def run_backtest(
             if sig_val != 0:
                 side = "long" if sig_val == 1 else "short"
 
-                # Fill on current open + slippage
-                entry = row["open"] * (1 + slippage if side == "long" else 1 - slippage)
+                # Fill on current open. A taker entry crosses the spread
+                # (entry_slippage = slippage); a post-only entry rests at mid
+                # (entry_slippage = 0). Either way SL/TP re-anchor to the fill.
+                entry = row["open"] * (1 + entry_slippage if side == "long" else 1 - entry_slippage)
                 # Re-anchor SL/TP to actual fill price so distances are exact
                 atr_val = prev["atr"]
                 if pd.isna(atr_val) or atr_val == 0:
@@ -706,31 +531,16 @@ def run_backtest(
                 else:
                     tp1, tp2 = None, None
 
-                # ── First fill ───────────────────────────────────────────
-                # With partial fills, a single bar absorbs at most
-                # max_vol_fraction * bar_volume of the target; the remainder is
-                # carried to subsequent bars. Market (taker) entry pays impact.
-                target_size = size
-                if rlm.partial_fills:
-                    cap = rlm.max_vol_fraction * row["volume"]
-                    first_chunk = min(target_size, cap) if cap > 0 else 0.0
-                    if first_chunk <= 0:
-                        continue   # no liquidity this bar — retry on the next
-                else:
-                    first_chunk = target_size
-
-                imp        = _impact_fraction(first_chunk, row["volume"], rlm)
-                fill_entry = entry * (1 + imp if side == "long" else 1 - imp)
-                entry_impact = entry * imp * first_chunk   # $ impact on the first chunk
-
-                # Entry fee on the filled notional, charged immediately.
-                entry_fee = fill_entry * first_chunk * fee_rate
+                # Entry fee on full notional, charged immediately. With post-only
+                # entry this is the *expected* passive-execution cost (maker fill
+                # blended with a taker chase on a miss); otherwise the taker fee.
+                entry_fee = entry * size * entry_cost_rate
                 equity -= entry_fee
                 n_positions += 1
 
                 position = {
                     "side":         side,
-                    "entry":        fill_entry,
+                    "entry":        entry,
                     "sl":           sl,
                     "tp":           tp,
                     "initial_sl":   sl,    # entry-time SL — never changes
@@ -738,20 +548,15 @@ def run_backtest(
                     "tp1":          tp1,
                     "tp2":          tp2,
                     "tp1_hit":      False,
-                    "size":         first_chunk,
-                    "entry_size":   first_chunk,  # filled size (for entry-fee allocation)
-                    "requested_size": target_size,
-                    "pending_size":   target_size - first_chunk,
-                    "fill_bars":      1,
-                    "fill_bars_remaining": (rlm.max_fill_bars - 1) if rlm.partial_fills else 0,
+                    "size":         size,
+                    "entry_size":   size,         # original size (for entry-fee allocation)
                     "entry_fee":    entry_fee,    # total entry fee (allocated across exit legs)
                     "entry_fee_unallocated": entry_fee,  # remaining to attribute
                     "funding_unallocated": 0.0,  # funding paid but not yet attributed to a leg
-                    "impact_unallocated":  entry_impact,  # entry-side impact $ to attribute
                     "entry_time":   ts,
                     "entry_bar":    i,
                     "sl_dist":      stop_dist,
-                    "best_price":   fill_entry,
+                    "best_price":   entry,
                     "be_triggered": False,
                 }
 
@@ -768,28 +573,21 @@ def run_backtest(
     if position is not None:
         last_row   = df.iloc[-1]
         last_ts    = df.index[-1]
-        side       = position["side"]
-        size_exit  = position["size"]
-        # Force-close is a market (taker) fill → pays impact.
-        imp        = _impact_fraction(size_exit, last_row["volume"], rlm)
-        base_exit  = last_row["close"]
-        exit_price = base_exit * (1 - imp if side == "long" else 1 + imp)
-        exit_impact_cost = abs(base_exit - exit_price) * size_exit
-        direction  = 1 if side == "long" else -1
-        pnl = direction * (exit_price - position["entry"]) * size_exit
-        exit_fee = exit_price * size_exit * fee_rate
+        exit_price = last_row["close"]
+        direction  = 1 if position["side"] == "long" else -1
+        pnl = direction * (exit_price - position["entry"]) * position["size"]
+        exit_fee = exit_price * position["size"] * fee_rate
         leg_fee  = exit_fee + position.get("entry_fee_unallocated", 0.0)
         leg_funding = position.get("funding_unallocated", 0.0)
-        leg_impact  = position.get("impact_unallocated", 0.0) + exit_impact_cost
         equity += pnl - exit_fee
         trades.append(Trade(
             symbol      = symbol,
-            side        = side,
+            side        = position["side"],
             entry_time  = position["entry_time"],
             entry_price = position["entry"],
             exit_time   = last_ts,
             exit_price  = exit_price,
-            size        = size_exit,
+            size        = position["size"],
             sl          = position["sl"],
             tp          = position["tp"],
             exit_reason = "eod",
@@ -797,9 +595,6 @@ def run_backtest(
             initial_tp  = position.get("initial_tp", position["tp"]),
             fee         = leg_fee,
             funding     = leg_funding,
-            impact_cost = leg_impact,
-            requested_size = position.get("requested_size", size_exit),
-            fill_bars   = position.get("fill_bars", 1),
         ))
         equity_curve.append((last_ts, equity))
 
