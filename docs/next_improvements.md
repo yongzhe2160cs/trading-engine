@@ -3562,3 +3562,140 @@ the interquartile range (IQR) of the surrounding bars as an imputed vol estimate
 - Rogers-Satchell (1991) OHLC vol estimator: <https://www.risk.net/journal-of-derivatives/1506285/estimating-variance-from-high-low-and-closing-prices>
 - Yang-Zhang (2000) drift-independent vol estimation: <https://www.tandfonline.com/doi/abs/10.3905/jod.2000.319096>
 - Exchange maintenance and price discovery gaps: practitioner / Bybit support docs
+
+---
+
+## Study BBB — Composite regime health score (ensemble of regime indicators)
+
+### Why (research grounding)
+The project has developed multiple regime-detection overlays — each studied
+individually and most kept off-by-default because individual overlays are noisy:
+vol-regime (risk/manager.py), correlation overlay (refuted in isolation), skewness
+gate (Study T), drawdown de-risk (risk/manager.py), and the proposed CUSUM alarm
+(Study KK). Each individual signal fires false alarms — the vol-regime overlay
+alone activates in benign high-vol periods that don't precede drawdowns.
+
+**Ensemble methods** reduce noise: combining N independent (or weakly correlated)
+binary signals into a composite score improves signal quality. The **composite
+regime health score** = count of regime indicators simultaneously flashing warning,
+on a scale of 0 (no warning) to K (all K indicators warning). A threshold of ≥ 2
+simultaneous warnings provides a much lower false-alarm rate than any single
+indicator at the same sensitivity.
+
+This is the risk management equivalent of meta-labeling (Study G) for alpha:
+just as meta-labeling adds a secondary binary classifier to approve trades, the
+composite health score is a secondary classifier over regime indicators. The key
+empirical question is whether the composite score has meaningfully lower false-alarm
+rate than any individual component.
+
+### Hypothesis
+A composite score using vol-regime, skewness, and drawdown-speed signals (rate
+of current drawdown vs. historical distribution) achieves: (a) ≥ 80% of the
+true-alarm rate of each individual indicator, (b) ≤ 40% of the false-alarm rate.
+The net result is a lower-noise regime warning that can be enabled by default
+with acceptable cost. **Prior:** composite binary classifiers consistently
+outperform individual components (Random Forest intuition applies here);
+the question is whether the cost of delayed detection (waiting for ≥ 2 indicators)
+is acceptable.
+
+### Mechanism
+Define K = 4 binary regime flags, computable from existing data at each daily bar:
+1. `vol_flag[t]` = (trailing 24h vol > 80th-percentile trailing 720h vol).
+2. `skew_flag[t]` = (trailing 24h skewness < −1.5) from Study T.
+3. `dd_speed_flag[t]` = (current drawdown speed > 80th-percentile drawdown speed)
+   where drawdown speed = `max_dd / days_since_peak`.
+4. `ic_flag[t]` = (rolling 7d IC < 25th-percentile IC) — requires Study DD.
+
+`health_score[t] = sum(flag_1, ..., flag_4)`. Gate: reduce gross exposure to 50%
+if `health_score ≥ 2`. Compare: individual flags (Studies A, T, existing overlays)
+vs. the composite at threshold = 2 and threshold = 3.
+
+### Files (research only)
+- `analysis/research/research_regime_ensemble.py` — composite score computation,
+  false-alarm / true-alarm confusion matrix for each flag individually and the
+  ensemble, backtest comparison; writeup `analysis/research_regime_ensemble.md`.
+
+### Falsification / acceptance bar
+- **Define "true alarm":** a true alarm is a flag fire that is followed by a
+  drawdown of ≥ 5% within the next 5 bars; a false alarm is any other fire.
+  Compute precision and recall for each component and the composite.
+- **Composite must dominate all individual components:** if the composite
+  (threshold ≥ 2) does not have both higher precision AND higher recall than at
+  least 2 of the 4 individual flags, the ensemble is not adding value.
+- **Net Sharpe ≥ baseline with composite enabled:** if enabling the composite
+  gate reduces net Sharpe vs. the no-gate baseline by > 0.05, refute as
+  **too costly** even if the alarm quality improves.
+- **Adopt** only if the composite can replace all individual overlays (currently
+  all off-by-default) with a single, lower-noise gate that has documented
+  precision/recall and is safe to enable by default.
+
+---
+
+## Study CCC — Signal-triggered adaptive rebalance (direction change + calendar backup)
+
+### Why (research grounding)
+The live daemon rebalances daily (calendar-triggered). But the momentum signal
+changes direction rarely — the 720h lookback means a direction flip requires
+~30 days of sustained return in the opposite direction. On days where the signal
+direction is stable, the daily rebalance is *only* needed to maintain the vol-
+targeted weight (rebalancing due to price drift vs. target weight), not to act
+on a new signal. The cost of this "maintenance rebalance" is real (round-trip
+cost) but the expected alpha from it is near zero.
+
+An **adaptive rebalance trigger** would fire when: (a) the signal direction
+*changes* (a genuine direction flip — the high-value trade), OR (b) the weight
+deviation from target exceeds a threshold (maintenance rebalance when drift is
+large), OR (c) a calendar backup fires if neither (a) nor (b) have triggered
+for >N days (ensuring the vol-targeting remains accurate). This combines the
+direction-change signal from the signal EMA (Study LL) with the cadence study
+(Study OO) into a single adaptive policy.
+
+Compared to:
+- Study OO (cadence): uses a fixed frequency (every 2 days); CCC uses an
+  event-driven trigger.
+- Study LL (signal EMA): smooths the signal to reduce false flips; CCC uses
+  the EMA-smoothed signal *as the trigger* condition.
+- Study SS (activation threshold): uses the expected edge vs. cost; CCC uses
+  the signal direction change as the trigger.
+
+### Hypothesis
+The adaptive trigger fires ≈ 50–60% as often as the daily calendar trigger
+(reducing turnover by 40–50%), captures ≥ 95% of the gross alpha of the daily
+schedule (since direction changes contain most of the alpha), and achieves higher
+net Sharpe (by 0.05–0.15). **Prior:** the cadence study (OO) showed 2-day cadence
+may be optimal; the adaptive trigger is an OO that dynamically determines the
+2-day cadence based on signal stability rather than calendar.
+
+### Mechanism
+Define the trigger policy: rebalance if (`|signal_ema[t] − position_direction[t-1]| > 0.5`)
+OR (`|weight[t] − target_weight[t]| > weight_deviation_threshold`) OR
+(`days_since_last_rebalance > max_days`). Sweep `weight_deviation_threshold ∈ {0.05, 0.10, 0.15}`
+and `max_days ∈ {3, 5, 7}`. Compare to the daily baseline and to Study OO's
+every-2-days cadence.
+
+Report: rebalance frequency (fires per year), gross Sharpe, net Sharpe, max-DD,
+and turnover for each policy variant.
+
+### Files (research only)
+- `analysis/research/research_adaptive_rebalance.py` — trigger policy
+  implementation, policy grid sweep, Sharpe/turnover comparison; writeup
+  `analysis/research_adaptive_rebalance.md`.
+
+### Falsification / acceptance bar
+- **Direction change must be the primary alpha event:** if ≥ 80% of the gross
+  alpha is concentrated in bars where the trigger fires (i.e., rebalance bars
+  have significantly higher |return| than non-rebalance bars in the adaptive
+  policy), the trigger is correctly identifying the high-value moments. If the
+  distribution of returns across rebalance and non-rebalance bars is similar,
+  the adaptive trigger is not meaningfully selective — refute as **no advantage
+  over fixed cadence**.
+- **Net Sharpe improvement ≥ 0.05 over daily:** must beat the daily baseline
+  net Sharpe by ≥ 0.05 under purged OOS, confirmed across all three assets.
+- **Max calendar backup ≤ 7 days:** the `max_days` backup ensures the vol target
+  does not drift; constraining this to ≤ 7 days is a hard safety requirement
+  (not a sweep choice); any result with `max_days > 7` is excluded from adoption.
+
+## Sources (this round)
+- Ensemble methods for regime detection / Breiman (2001, ML): <https://link.springer.com/article/10.1023/A:1010933404324>
+- Signal-triggered vs. calendar execution (practitioner): AHL / Man Group trend-following frameworks
+- Threshold rebalancing and costs / Busse, Chordia & Goyal (2010): <https://www.jstor.org/stable/20869247>
