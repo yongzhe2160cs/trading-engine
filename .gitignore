@@ -15,6 +15,10 @@ ENV/
 .env.*
 *.private
 
+# Local Docker Compose overrides (may contain going-live / mainnet config).
+# Use docker-compose.override.yml.example as the template.
+docker-compose.override.yml
+
 # Trading Cache and Large Datasets
 data/cache/
 results/
