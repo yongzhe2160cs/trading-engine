@@ -1313,6 +1313,37 @@ def api_metrics_live(days: int = 30):
     }
 
 
+@app.get("/api/metrics/executions")
+def api_metrics_executions(lookback: int = 200):
+    """Maker-first execution quality over the most recent `lookback` legs:
+    rolling maker-fill-rate, mean slippage-vs-arrival (bps), and taker-cross
+    rate. The maker-fill-rate is the read on whether live execution clears the
+    ~10.5% breakeven from EXECUTION_FINDINGS.md. Empty cleanly before any leg is
+    recorded."""
+    from live.metrics import get_recorder
+
+    lookback = max(1, min(int(lookback), 5000))
+    summary = get_recorder().execution_summary(lookback=lookback)
+    mfr = summary["maker_fill_rate"]
+    return {
+        "lookback": lookback,
+        "n_legs": summary["n_legs"],
+        "maker_fill_rate": round(mfr, 4) if mfr is not None else None,
+        "mean_slippage_vs_arrival_bps": (
+            round(summary["mean_slippage_vs_arrival_bps"], 3)
+            if summary["mean_slippage_vs_arrival_bps"] is not None
+            else None
+        ),
+        "taker_cross_rate": (
+            round(summary["taker_cross_rate"], 4)
+            if summary["taker_cross_rate"] is not None
+            else None
+        ),
+        "breakeven_maker_fill_rate": 0.105,
+        "clears_breakeven": (mfr is not None and mfr >= 0.105),
+    }
+
+
 @app.get("/metrics")
 def prometheus_metrics():
     """Prometheus-compatible exposition of the latest live snapshot (plain text,
@@ -1322,6 +1353,7 @@ def prometheus_metrics():
     rec = get_recorder()
     last = rec.latest() or {}
     status = rec.funding_status()
+    execs = rec.execution_summary()
     metrics = {
         "trader_equity_usd": last.get("equity", 0.0),
         "trader_open_pnl_usd": last.get("open_pnl", 0.0),
@@ -1333,6 +1365,10 @@ def prometheus_metrics():
         "trader_funding_over_breakeven": 1 if status["over_breakeven"] else 0,
         "trader_open_positions": last.get("open_positions", 0),
         "trader_last_snapshot_epoch": last.get("epoch", 0.0),
+        "trader_exec_maker_fill_rate": execs["maker_fill_rate"] or 0.0,
+        "trader_exec_mean_slippage_vs_arrival_bps": (execs["mean_slippage_vs_arrival_bps"] or 0.0),
+        "trader_exec_taker_cross_rate": execs["taker_cross_rate"] or 0.0,
+        "trader_exec_n_legs": execs["n_legs"],
     }
     helps = {
         "trader_equity_usd": "Account equity (wallet + unrealised PnL) in USDT",
@@ -1345,6 +1381,10 @@ def prometheus_metrics():
         "trader_funding_over_breakeven": "1 if cumulative funding exceeds break-even, else 0",
         "trader_open_positions": "Number of open positions at the last snapshot",
         "trader_last_snapshot_epoch": "Unix time of the last recorded snapshot",
+        "trader_exec_maker_fill_rate": "Rolling maker-fill-rate over recent legs (>=0.105 clears breakeven)",
+        "trader_exec_mean_slippage_vs_arrival_bps": "Mean slippage vs arrival mid over recent legs (bps)",
+        "trader_exec_taker_cross_rate": "Fraction of recent legs that crossed any taker remainder",
+        "trader_exec_n_legs": "Number of execution legs in the rolling window",
     }
     lines = []
     for name, value in metrics.items():

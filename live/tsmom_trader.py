@@ -62,6 +62,25 @@ _SCHEME = {"mvo": "mvo", "risk-parity": "risk_parity"}
 _SIZE_TOL = 1e-4
 
 
+def _order_fill_price(order: dict | None) -> float | None:
+    """Average fill price from a CCXT order dict (``average`` then ``price``),
+    or ``None`` when neither is populated. Used to attribute taker slippage from
+    the market order's own response without an extra quote round-trip."""
+    if not order:
+        return None
+    for key in ("average", "price"):
+        try:
+            val = order.get(key)
+        except AttributeError:
+            return None
+        if val:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
 def default_risk_params() -> RiskParams:
     """RiskParams with the three live overlays the task wires on (vol-regime,
     drawdown, correlation). VaR stays off — it needs a tuned ``var_limit``."""
@@ -100,6 +119,8 @@ class TsmomTrader:
         maker_first: bool = False,
         maker_attempts: int = 3,
         maker_wait_seconds: float = 10.0,
+        maker_max_chase_bps: float | None = None,
+        maker_adverse_drift_bps: float | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         max_gross_leverage: float | None = None,
     ):
@@ -117,6 +138,19 @@ class TsmomTrader:
         self.maker_first = maker_first
         self.maker_attempts = max(int(maker_attempts), 0)
         self.maker_wait_seconds = max(float(maker_wait_seconds), 0.0)
+        # Adverse-selection guards on the maker-first re-quote loop (both default
+        # to off/no-op, so the PR #120 maker-first behaviour is unchanged):
+        #   * maker_max_chase_bps — never rest the passive leg more than this many
+        #     bps from the arrival mid (clamp; stop chasing a fast tape).
+        #   * maker_adverse_drift_bps — if the mid drifts this far *against* the
+        #     order, cross the remainder as a taker now instead of waiting out the
+        #     full attempt budget.
+        self.maker_max_chase_bps = (
+            float(maker_max_chase_bps) if maker_max_chase_bps is not None else None
+        )
+        self.maker_adverse_drift_bps = (
+            float(maker_adverse_drift_bps) if maker_adverse_drift_bps is not None else None
+        )
         self._sleep = sleep_fn
         # Hard ceiling on total |notional| / equity. Defaults to the params'
         # max_leverage, which equal/optimiser weights already respect by
@@ -133,8 +167,11 @@ class TsmomTrader:
         self.last_risk_scale: float = 1.0
         # Book-level vol-target scalar applied to the last desired book (1.0 = off).
         self.last_book_leverage: float = 1.0
-        # Per-rebalance fill attribution: contracts filled as maker vs taker.
-        self.last_fills: dict[str, float] = {"maker": 0.0, "taker": 0.0}
+        # Per-rebalance fill attribution: aggregate maker/taker contracts plus a
+        # per-leg breakdown (``legs``) carrying arrival mid, average fill price,
+        # slippage-vs-arrival, attempts and the cross reason — the observability
+        # the execution metrics table persists.
+        self.last_fills: dict = {"maker": 0.0, "taker": 0.0, "legs": []}
         # Gross leverage of the most recent desired book (|notional| / equity).
         self.last_gross_leverage: float = 0.0
 
@@ -427,7 +464,7 @@ class TsmomTrader:
 
     def rebalance(self, data: dict, equity: float) -> list[RebalanceOrder]:
         orders = self.plan(data, equity)
-        self.last_fills = {"maker": 0.0, "taker": 0.0}
+        self.last_fills = {"maker": 0.0, "taker": 0.0, "legs": []}
         if self.execute:
             for order in orders:
                 self._execute_order(order)
@@ -442,8 +479,47 @@ class TsmomTrader:
             if not self.broker.place_market_order(order.symbol, order.side, order.size):
                 raise RuntimeError(f"{order.symbol}: rebalance order failed")
             self.last_fills["taker"] += order.size
+            # Record the leg for the executions table. The market path takes no
+            # quote (unchanged behaviour), so arrival mid / slippage are unknown.
+            self._record_leg(
+                order,
+                arrival_mid=None,
+                avg_fill_price=None,
+                slippage_vs_arrival_bps=None,
+                maker_filled=0.0,
+                taker_filled=float(order.size),
+                attempts=0,
+                crossed_reason="market",
+            )
             return
         self._execute_maker_first(order)
+
+    def _record_leg(
+        self,
+        order: RebalanceOrder,
+        arrival_mid: float | None,
+        avg_fill_price: float | None,
+        slippage_vs_arrival_bps: float | None,
+        maker_filled: float,
+        taker_filled: float,
+        attempts: int,
+        crossed_reason: str,
+    ) -> None:
+        """Append one per-leg execution record to ``last_fills['legs']``."""
+        self.last_fills["legs"].append(
+            {
+                "symbol": order.symbol,
+                "side": order.side,
+                "target_contracts": float(order.size),
+                "arrival_mid": arrival_mid,
+                "avg_fill_price": avg_fill_price,
+                "slippage_vs_arrival_bps": slippage_vs_arrival_bps,
+                "maker_filled": float(maker_filled),
+                "taker_filled": float(taker_filled),
+                "attempts": int(attempts),
+                "crossed_reason": crossed_reason,
+            }
+        )
 
     def _execute_maker_first(self, order: RebalanceOrder) -> None:
         """Rest a passive PostOnly limit, re-quoting the remainder, then market.
@@ -451,20 +527,65 @@ class TsmomTrader:
         Crosses the spread (market fallback) only for whatever is still unfilled
         after ``maker_attempts`` passive tries, so a leg never silently drifts
         from target if the limit never fills.
+
+        Two opt-in adverse-selection guards bound the re-quote chase (both no-ops
+        when their bps threshold is ``None``, so the PR #120 path is unchanged):
+          * **chase cap** (``maker_max_chase_bps``) — clamp the passive price so
+            it is never more than ``max_chase_bps`` from the *arrival* mid; in a
+            fast tape the leg rests at the cap instead of chasing price away.
+          * **early adverse-drift cross** (``maker_adverse_drift_bps``) — if the
+            mid drifts that far *against* the order, stop re-quoting and cross the
+            remainder as a taker immediately rather than waiting out the budget.
+
+        Per-leg arrival mid, average fill price, slippage-vs-arrival, attempts and
+        the cross reason are recorded to ``last_fills['legs']`` for the metrics.
         """
         symbol, side = order.symbol, order.side
+        # +1 = a rising mid is adverse for a buy; -1 = a falling mid is adverse
+        # for a sell. Used for both the drift trigger and the slippage sign.
+        adverse_sign = 1.0 if side == "buy" else -1.0
         remaining = float(order.size)
+        arrival_mid: float | None = None
+        maker_notional = 0.0  # Σ price·qty over maker fills
+        maker_qty = 0.0
+        taker_notional = 0.0  # Σ price·qty over the taker remainder
+        taker_qty = 0.0
+        attempts_used = 0
+        crossed_reason = "none"
+
         for attempt in range(self.maker_attempts):
             if remaining <= _SIZE_TOL:
-                return
+                break
             quote = self.broker.best_quote(symbol)
             if not quote:
                 break  # no price → straight to the market fallback
             bid, ask = quote
+            mid_now = 0.5 * (bid + ask)
+            if arrival_mid is None and mid_now > 0:
+                arrival_mid = mid_now
+
+            # Early adverse-drift cross: bail to the taker fallback now.
+            if self.maker_adverse_drift_bps is not None and arrival_mid and arrival_mid > 0:
+                drift_bps = 1e4 * adverse_sign * (mid_now - arrival_mid) / arrival_mid
+                if drift_bps >= self.maker_adverse_drift_bps:
+                    crossed_reason = "adverse_drift"
+                    break
+
             # Rest as a maker on the near side: buy at the bid, sell at the ask.
             price = bid if side == "buy" else ask
             if not price or price <= 0:
                 break
+            # Chase cap: clamp the passive price within max_chase_bps of arrival.
+            if self.maker_max_chase_bps is not None and arrival_mid and arrival_mid > 0:
+                cap = self.maker_max_chase_bps / 1e4 * arrival_mid
+                if side == "buy":
+                    price = min(price, arrival_mid + cap)
+                else:
+                    price = max(price, arrival_mid - cap)
+                if price <= 0:
+                    break
+
+            attempts_used = attempt + 1
             resting = self.broker.place_limit_order(symbol, side, remaining, price, post_only=True)
             if resting is None:
                 # Rejected (would have crossed) or errored — wait and re-quote.
@@ -475,8 +596,11 @@ class TsmomTrader:
             # between the check and the cancel is still counted (no double-trade).
             self.broker.cancel_order(symbol, resting.get("id"))
             filled = self.broker.filled_amount(symbol, resting)
-            if filled > 0:
-                self.last_fills["maker"] += min(filled, remaining)
+            delta = min(filled, remaining) if filled > 0 else 0.0
+            if delta > 0:
+                self.last_fills["maker"] += delta
+                maker_notional += delta * price  # passive fills land at our quote
+                maker_qty += delta
             remaining = max(0.0, remaining - filled)
             log.info(
                 "maker-first %s %s: attempt %d/%d filled %.4f, %.4f remaining",
@@ -487,7 +611,38 @@ class TsmomTrader:
                 filled,
                 remaining,
             )
+
         if remaining > _SIZE_TOL:
-            if self.broker.place_market_order(symbol, side, round(remaining, 4)) is None:
+            # Cross the spread for the remainder. Derive the taker fill price from
+            # the market order's own response (CCXT populates ``average``/``price``)
+            # rather than an extra quote fetch, so the broker interaction is
+            # byte-for-byte the PR #120 path when the guards are off.
+            mkt = self.broker.place_market_order(symbol, side, round(remaining, 4))
+            if mkt is None:
                 raise RuntimeError(f"{symbol}: maker-first market fallback failed")
             self.last_fills["taker"] += remaining
+            taker_qty = remaining
+            taker_price = _order_fill_price(mkt)
+            if taker_price and taker_price > 0:
+                taker_notional = remaining * taker_price
+            if crossed_reason == "none":
+                crossed_reason = "budget_exhausted"
+
+        total_qty = maker_qty + taker_qty
+        total_notional = maker_notional + taker_notional
+        avg_fill_price = (
+            (total_notional / total_qty) if (total_qty > 0 and total_notional > 0) else None
+        )
+        slippage_bps: float | None = None
+        if avg_fill_price is not None and arrival_mid and arrival_mid > 0:
+            slippage_bps = 1e4 * adverse_sign * (avg_fill_price - arrival_mid) / arrival_mid
+        self._record_leg(
+            order,
+            arrival_mid=arrival_mid,
+            avg_fill_price=avg_fill_price,
+            slippage_vs_arrival_bps=slippage_bps,
+            maker_filled=maker_qty,
+            taker_filled=taker_qty,
+            attempts=attempts_used,
+            crossed_reason=crossed_reason,
+        )
