@@ -5118,3 +5118,106 @@ from Study BBB:
 - Neyman-Pearson lemma / hypothesis testing: <https://en.wikipedia.org/wiki/Neyman%E2%80%93Pearson_lemma>
 - Walk-forward reoptimisation (this project) / `analysis/reopt.py`: internal reference
 - Precision-recall tradeoff for regime detection: practitioner reference
+
+---
+
+## Study CCCC — Circuit breaker false-alarm rate calibration
+
+### Why (research grounding)
+The live daemon has hardcoded circuit breakers: a daily-loss threshold that halts
+trading (`live/tsmom_daemon.py`). Every time the circuit breaker fires when the
+strategy is still viable (a bad day, not a structural failure), it requires manual
+operator restart — a false alarm with operational cost. Too tight a threshold
+(e.g., -2% daily loss) means many false alarms; too loose (e.g., -20%) means
+the breaker fails to protect against genuine edge loss.
+
+Using the daily return distribution from Study FF's fitted Student-t, the **expected
+number of false alarms per year** for a given threshold is:
+`false_alarm_rate = P(daily_loss > threshold) × 365`
+
+For a well-calibrated circuit breaker, the false alarm rate should be < 1 per year
+(i.e., the threshold fires only in genuine emergency conditions, not ordinary bad
+days). The current threshold is set without reference to the return distribution.
+
+### Mechanism
+Using the fitted Student-t daily return distribution (Study FF) and the empirical
+backtest daily return distribution:
+1. For each threshold `d ∈ {1%, 2%, 3%, 4%, 5%, 7%, 10%}` (daily loss triggers):
+   - False alarm rate = `P(daily_loss > d) × 365` under the distribution.
+   - Also compute `P(max daily drawdown in 5 days > d)` to account for multi-day
+     clustering (circuit breaker hits on day 1 but would have hit on day 2 anyway).
+2. Recommend the threshold where `false_alarm_rate < 1/year` AND the circuit
+   breaker still catches all four flash-crash events from Study AA within 2 days.
+
+### Files (research only)
+- `analysis/research/research_circuit_breaker.py` — false-alarm rate table,
+  flash-crash catch test, recommended threshold; writeup
+  `analysis/research_circuit_breaker.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — calibration study. Acceptance bar: produce a false-alarm
+  rate table and a specific threshold recommendation that achieves < 1 false alarm
+  per year while catching ≥ 3 of the 4 flash-crash events.
+- **Deliverable:** "The current threshold of X% daily loss implies Y false alarms/year.
+  Recommended threshold: Z% to achieve < 1 false alarm/year while maintaining catch
+  rate of ≥ 75% of historical crisis events."
+
+---
+
+## Study DDDD — Perpetual-spot basis convergence rate as an alpha-decay indicator
+
+### Why (research grounding)
+Perpetual futures prices periodically deviate from spot prices — the "basis" or
+"perp premium". Funding payments are designed to drive the perp back toward spot
+every 8h. But during strong trends, the basis can remain elevated for extended
+periods (positive basis in bull markets, negative in bear), reflecting persistent
+directional crowding.
+
+The **rate of basis convergence** (how quickly the perp-spot basis reverts to zero
+after a spike) is a real-time indicator of market-structure health:
+- **Fast convergence (basis reverts in < 24h):** the funding mechanism works;
+  the market is well-arbitraged; momentum signals operate in a clean environment.
+- **Slow convergence (basis persists for > 72h):** the market is crowded in one
+  direction; arbitrageurs are capacity-constrained; the trend is close to exhaustion.
+
+This is the *microstructure-level* complement to Study V (cross-exchange funding
+divergence) and Study F (funding extreme gate). It adds the temporal dynamics of
+the basis to the picture, not just its level.
+
+### Hypothesis
+Slow basis convergence (half-life > 48h) predicts worse strategy performance over
+the next 24–72h, because persistent crowding is associated with the momentum crash
+pattern (Daniel & Moskowitz 2016). **Prior:** basis convergence in crypto is fast
+on average (< 8h half-life, driven by funding payments) but can be slow during
+sustained trends. Slow convergence may be a genuine leading indicator.
+
+### Mechanism
+Require spot price data (BTC/ETH/SOL) from Binance Vision (1h resolution; already
+available via the existing Binance downloader). For each bar `t`:
+- `basis[t] = log(perp_close[t] / spot_close[t])` (in bps for display).
+- Fit an AR(1) model per rolling 30-day window: `basis[t+1] = ρ × basis[t] + ε`.
+- `convergence_rate[t] = 1 − ρ` (higher = faster convergence; 0 = random walk,
+  1 = instant convergence).
+- Half-life = `log(0.5) / log(ρ)` in hours.
+
+Regress `next_24h_return` on `convergence_rate` and on `|basis|`. Report the
+HAC slope significance. Check whether slow convergence correlates with the
+crowding proxy from Study MMM (they may be measuring the same phenomenon).
+
+### Files (research only)
+- `analysis/research/research_basis_conv.py` — perp-spot basis, AR(1) half-life,
+  predictive regression; writeup `analysis/research_basis_conv.md`.
+
+### Falsification / acceptance bar
+- **Data requirement:** if Binance spot 1h OHLCV is unavailable for SOL, run
+  BTC/ETH only and flag.
+- **Independence from Study V:** partial correlation of `convergence_rate` with
+  the Study V funding divergence signal must be < 0.6.
+- **Predictive regression significance:** HAC p < 0.10 for the slope of
+  `convergence_rate` on `next_24h_return`. If not significant, the convergence
+  rate adds no incremental information beyond what the funding level already captures.
+
+## Sources (this round)
+- Circuit breaker calibration (practitioner): Basel Committee stress testing guidelines
+- Perpetual futures basis mechanics / Deribit / FTX Academy: practitioner reference
+- Basis persistence and momentum crowding / Makarov & Schoar (2020, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X20301064>
