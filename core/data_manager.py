@@ -4,6 +4,8 @@ import ccxt
 from datetime import datetime, timezone
 import time
 
+from data.atomic_io import atomic_write
+
 # Repo root, so the default cache is repo-relative rather than a hardcoded path.
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -105,8 +107,9 @@ class DataManager:
         df = df[~df.index.duplicated(keep="first")]
         df.sort_index(inplace=True)
 
-        # Save to cache
-        df.to_csv(filepath)
+        # Save to cache (atomic: a crash mid-write must not truncate the CSV)
+        with atomic_write(filepath, mode="w") as fh:
+            df.to_csv(fh)
         print(f"Saved {len(df)} candles to cache: {filepath}")
         return df
 
