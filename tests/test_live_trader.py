@@ -315,6 +315,24 @@ class TestPendingEntries:
         assert symbol not in trader.risk.open_positions
         assert len(alerts) == 1
 
+    def test_stale_entry_cancel_request_preserves_pending_until_confirmed(self, trader, monkeypatch):
+        symbol = "BTC/USDT:USDT"
+        cancel_attempts = []
+        monkeypatch.setattr(lt, "ENTRY_ORDER_TTL_SEC", 1)
+        trader.broker.fetch_order = lambda order_id, sym: {"status": "open"}
+        trader.broker.cancel_order = lambda order_id, sym: cancel_attempts.append(
+            (order_id, sym)) or True
+        trader.pending_entries[symbol] = {
+            "order_id": "STALE", "side": "long", "entry": 100.0,
+            "sl": 90.0, "tp": 120.0, "size": 1.0,
+            "submitted_at": (datetime.now(timezone.utc) - timedelta(seconds=2)).isoformat(),
+        }
+        trader._sync_pending_entries()
+        trader._sync_pending_entries()
+        assert cancel_attempts == [("STALE", symbol)]
+        assert symbol in trader.pending_entries
+        assert trader.pending_entries[symbol]["cancel_requested_at"]
+
 
 class TestLiveBlocksOnRisk:
     def test_no_order_when_flat_and_no_signal(self, trader, monkeypatch):

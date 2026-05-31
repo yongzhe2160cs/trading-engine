@@ -252,10 +252,12 @@ class LiveTrader:
             age = self._pending_age_seconds(symbol, pending, "entry")
             if age is None:
                 continue
-            if age >= ENTRY_ORDER_TTL_SEC and hasattr(self.broker, "cancel_order"):
+            if age >= ENTRY_ORDER_TTL_SEC and not pending.get("cancel_requested_at") \
+                    and hasattr(self.broker, "cancel_order"):
                 if self.broker.cancel_order(pending["order_id"], symbol):
-                    log.warning(f"{symbol}: cancelled stale unfilled entry {pending['order_id']}")
-                    self.pending_entries.pop(symbol, None)
+                    pending["cancel_requested_at"] = datetime.now(timezone.utc).isoformat()
+                    log.warning(f"{symbol}: requested cancellation for stale entry "
+                                f"{pending['order_id']}; awaiting exchange confirmation")
                     self._save_state()
 
     def run(self):
