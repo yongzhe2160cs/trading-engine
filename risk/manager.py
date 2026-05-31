@@ -251,24 +251,26 @@ class RiskManager:
         if not snapshot:
             return True
         try:
-            equity = float(snapshot.get("equity", self.equity))
-            peak_equity = float(snapshot.get("peak_equity", self._peak_equity))
-            daily_start = float(snapshot.get("daily_start", self._daily_start))
-            if not all(math.isfinite(value) and value > 0
-                       for value in (equity, peak_equity, daily_start)):
+            equity_values = (
+                snapshot.get("equity", self.equity),
+                snapshot.get("peak_equity", self._peak_equity),
+                snapshot.get("daily_start", self._daily_start),
+            )
+            if not all(_is_finite_number(value) and value > 0 for value in equity_values):
                 raise ValueError("equity values must be finite and positive")
+            equity, peak_equity, daily_start = map(float, equity_values)
             peak_equity = max(peak_equity, equity)
             saved_day = snapshot.get("day")
             restored_day = date.fromisoformat(saved_day) if saved_day else self._day
             halted = snapshot.get("halted", self._halted)
             if not isinstance(halted, bool):
                 raise ValueError("halted must be a boolean")
-            symbol_daily_pnl = {
-                str(symbol): float(pnl)
-                for symbol, pnl in dict(snapshot.get("symbol_daily_pnl", {})).items()
-            }
-            if not all(math.isfinite(pnl) for pnl in symbol_daily_pnl.values()):
+            symbol_daily_pnl_raw = dict(snapshot.get("symbol_daily_pnl", {}))
+            if not all(_is_finite_number(pnl) for pnl in symbol_daily_pnl_raw.values()):
                 raise ValueError("symbol PnL values must be finite")
+            symbol_daily_pnl = {
+                str(symbol): float(pnl) for symbol, pnl in symbol_daily_pnl_raw.items()
+            }
             consec_losses = snapshot.get("consec_losses", 0)
             if not isinstance(consec_losses, int) or isinstance(consec_losses, bool) \
                     or consec_losses < 0:

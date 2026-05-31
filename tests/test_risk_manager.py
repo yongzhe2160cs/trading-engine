@@ -251,6 +251,18 @@ class TestSnapshotRestore:
         assert rm.equity == 10_000
         assert rm._peak_equity == 10_000
 
+    @pytest.mark.parametrize("equity", [True, "10000"])
+    def test_rejects_coerced_equity_snapshot_values(self, equity):
+        rm = RiskManager(equity=10_000)
+        assert rm.restore_snapshot({"equity": equity}) is False
+        assert rm.equity == 10_000
+
+    @pytest.mark.parametrize("pnl", [True, "-10"])
+    def test_rejects_coerced_symbol_pnl_snapshot_values(self, pnl):
+        rm = RiskManager(equity=10_000)
+        assert rm.restore_snapshot({"symbol_daily_pnl": {"BTC": pnl}}) is False
+        assert rm._symbol_daily_pnl == {}
+
     def test_peak_cannot_restore_below_equity(self):
         rm = RiskManager(equity=10_000)
         assert rm.restore_snapshot({
