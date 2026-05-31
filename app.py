@@ -565,6 +565,18 @@ TSMOM_LABEL = {"BTC_USDT_USDT": "BTC/USDT", "ETH_USDT_USDT": "ETH/USDT",
                "SOL_USDT_USDT": "SOL/USDT"}
 
 
+def _load_tsmom_majors() -> dict[str, pd.DataFrame]:
+    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
+    missing = [symbol for symbol in TSMOM_MAJORS if symbol not in data]
+    if missing:
+        raise HTTPException(status_code=404, detail=(
+            f"Need cached OHLCV for all 3 majors in {TSMOM_CACHE}; "
+            f"missing: {', '.join(missing)}. Run "
+            "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
+            "--start 2021-01-01` first."))
+    return data
+
+
 @app.get("/api/tsmom/signal")
 def tsmom_signal(
     equity: float = Query(10000.0, gt=0, le=1_000_000_000),
@@ -573,12 +585,7 @@ def tsmom_signal(
 ):
     """Today's TSMOM target positions for the deployable 3-major book (target
     only — does not place orders). Equal-capital split across the majors."""
-    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
-    if not data:
-        raise HTTPException(status_code=404, detail=(
-            f"No cached OHLCV in {TSMOM_CACHE}. Run "
-            "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
-            "--start 2021-01-01` first."))
+    data = _load_tsmom_majors()
     params = TsmomParams(lookback=lookback, vol_window=336, target_vol=0.20,
                          max_leverage=1.0, rebalance=rebalance)
     targets = latest_target_positions(data, params)
@@ -614,10 +621,7 @@ def tsmom_backtest(
     deployable config — headline metrics plus a downsampled equity curve for
     plotting. This is the track record behind the deploy-gate verdict."""
     from strategy.tsmom import backtest_tsmom_portfolio
-    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
-    if not data:
-        raise HTTPException(status_code=404,
-                            detail=f"No cached OHLCV in {TSMOM_CACHE}.")
+    data = _load_tsmom_majors()
     params = TsmomParams(lookback=lookback, vol_window=336, target_vol=0.20,
                          max_leverage=1.0, rebalance=rebalance)
     m = backtest_tsmom_portfolio(data, params, fee_bps=settings.TAKER_FEE_BPS,
@@ -656,10 +660,7 @@ def tsmom_deploy_gate(
     """Programmatic deploy go/no-go for the TSMOM book: PASS iff the 3-major book
     is return-level significant AND SOL clears the fold |t|>=2 bar, net of
     conservative funding. (n_boot kept modest so the request stays responsive.)"""
-    data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
-    if "SOL_USDT_USDT" not in data or len(data) < 2:
-        raise HTTPException(status_code=404,
-                            detail="Need the 3 majors (incl. SOL) in data/cache.")
+    data = _load_tsmom_majors()
     r = tsmom_gate.deploy_gate(data, tsmom_gate.DEPLOY, funding_bps=funding_bps,
                                folds=folds, n_boot=n_boot)
     b, s = r["book_return_level"], r["sol_fold"]

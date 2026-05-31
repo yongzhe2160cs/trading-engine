@@ -111,6 +111,22 @@ def test_tsmom_signal_404_when_cache_missing(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    ("path", "headers"),
+    [
+        ("/api/tsmom/signal", {}),
+        ("/api/tsmom/backtest", ADMIN_HEADERS),
+        ("/api/tsmom/gate", ADMIN_HEADERS),
+    ],
+)
+def test_tsmom_endpoints_reject_partial_major_cache(path, headers, monkeypatch):
+    monkeypatch.setattr(appmod, "load_multiple_csv", lambda *args: {"BTC_USDT_USDT": object()})
+    r = client.get(path, headers=headers)
+    assert r.status_code == 404
+    assert "ETH_USDT_USDT" in r.json()["detail"]
+    assert "SOL_USDT_USDT" in r.json()["detail"]
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "/api/tsmom/signal?equity=-1",
