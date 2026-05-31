@@ -3699,3 +3699,126 @@ and turnover for each policy variant.
 - Ensemble methods for regime detection / Breiman (2001, ML): <https://link.springer.com/article/10.1023/A:1010933404324>
 - Signal-triggered vs. calendar execution (practitioner): AHL / Man Group trend-following frameworks
 - Threshold rebalancing and costs / Busse, Chordia & Goyal (2010): <https://www.jstor.org/stable/20869247>
+
+---
+
+## Study DDD — Full P&L attribution (signal × vol-targeting × allocation)
+
+### Why (research grounding)
+The strategy's P&L arises from three distinct decisions made at each rebalance:
+1. **Signal decision** — direction of each position (long/short per asset), driven
+   by the 720h momentum signal.
+2. **Vol-targeting** — magnitude of each position, driven by `target_vol / realized_vol`.
+3. **Allocation** — how the total budget is split across the three assets
+   (currently equal-weight).
+
+These three contributions can be isolated via a Brinson-Hood-Beebower (BHB, 1986)
+attribution decomposition adapted to a long-short framework. The decomposition
+answers: "If the vol-targeting were perfect but the signal were random, what would
+the Sharpe be?" (answer: ~0); "If the signal were perfect but the vol-targeting
+were uniform, how much Sharpe would be lost?" (the vol-targeting contribution).
+
+Study MM decomposed P&L into momentum vs. carry. Study WW benchmarks against
+passive. This study decomposes the *strategy's own* P&L into its three mechanical
+components — the most granular attribution level possible within the existing
+strategy architecture. No similar analysis exists in this project.
+
+### Mechanism
+Define three counterfactual portfolios:
+- **Counterfactual 1 (signal-only):** direction = TSMOM signal, magnitude = 1/3
+  of AUM per asset (equal-notional, no vol-targeting). Measures pure directional
+  alpha of the signal.
+- **Counterfactual 2 (vol-target-only):** direction = 1 (always long, no signal),
+  magnitude = `target_vol / realized_vol`. Measures pure vol-targeting benefit
+  over buy-and-hold.
+- **Counterfactual 3 (allocation-only):** equal-weight equal-notional passive.
+  The baseline.
+
+Actual strategy P&L = Counterfactual 1 + (interaction between signal and
+vol-targeting) + allocation residual. Compute each component's annualised Sharpe
+contribution and plot the Sharpe attribution bar chart.
+
+Also compute the **conditional attribution**: what fraction of the signal
+contribution comes from long positions vs. short positions (tests asymmetry),
+and what fraction from each asset.
+
+### Files (research only)
+- `analysis/research/research_pnl_attribution.py` — three counterfactuals,
+  BHB decomposition, Sharpe contribution chart; writeup
+  `analysis/research_pnl_attribution.md`.
+
+### Falsification / acceptance bar
+- **Accounting identity:** the sum of the three components must equal the actual
+  strategy P&L within floating-point precision. Assert this.
+- **Signal must dominate:** the signal contribution must account for ≥ 50% of
+  the total net Sharpe; if not, the strategy's alpha is primarily from
+  vol-targeting or allocation — a significant finding that would reframe the
+  strategy as a "vol-managed index" rather than a momentum strategy.
+- **Deliverable:** a Sharpe attribution table and bar chart for inclusion in the
+  live deployment risk report.
+
+---
+
+## Study EEE — Maker fill rate sensitivity analysis
+
+### Why (research grounding)
+The maker-first execution path (PRs #120/#168) assumes the limit order fills at
+the maker price for a significant fraction of orders, generating the spread-saving
+benefit (≈ 5 bps per fill vs. taking the spread). The net Sharpe improvement
+from adopting maker-first was estimated at +0.20–0.36 (memory `execution_optimization`).
+But this improvement *critically depends on the fill rate* — if only 30% of orders
+fill at the maker price, the actual saving is 30% × 5 bps = 1.5 bps, far less than
+assumed.
+
+Before live deployment, understanding **at what fill rate the maker-first path
+becomes worse than a taker-only path** (the break-even fill rate) is essential.
+If the break-even fill rate is 20% (i.e., maker-first beats taker-only as long as
+≥ 20% of orders fill passively), the strategy has a large margin of safety. If
+the break-even is 60%, a mild liquidity crunch could flip the sign of the
+execution advantage.
+
+This is the maker-first equivalent of Study TT (break-even cost sensitivity):
+a deployment safety check on a key assumption.
+
+### Hypothesis
+The break-even fill rate for maker-first vs. taker-only is approximately 30%
+(i.e., as long as > 30% of orders fill at the maker price, maker-first is
+preferred). This is computed as: `maker_saving = fill_rate × spread_bps`;
+break-even at `maker_saving = taker_premium = taker_fee − maker_fee ≈ 0.5 bps`.
+At spread = 5 bps and 0.5 bps fee premium: break-even = 0.5/5 = 10% fill rate
+— a surprisingly low bar that suggests maker-first is robust. But the actual
+fill rate may interact with adverse selection (Study X / VPIN) and the backtest
+IS assumption.
+
+### Mechanism
+Parameterize the fill rate as `p_fill ∈ {0.10, 0.20, 0.30, 0.50, 0.70, 0.90, 1.00}`.
+For each fill rate: the effective cost = `p_fill × maker_fee + (1 - p_fill) × taker_fee + p_fill × (-spread/2) + (1 - p_fill) × spread/2`.
+Run the backtest with the effective cost per fill-rate scenario. Report:
+- Net Sharpe for each fill rate
+- Break-even fill rate (where net Sharpe = taker-only net Sharpe)
+- 90% CI on the break-even fill rate from the Sharpe bootstrap
+
+Also test the fill rate conditioned on vol-regime: if fill rate drops to 0.30
+in high-vol regimes (limit orders not filled when the book is one-sided), the
+maker-first path should switch to taker in those regimes automatically.
+
+### Files (research only)
+- `analysis/research/research_fill_rate_sensitivity.py` — fill-rate sweep,
+  break-even calculation, vol-conditioned fill rate estimate; writeup
+  `analysis/research_fill_rate_sensitivity.md`.
+
+### Falsification / acceptance bar
+- **Break-even must be stated clearly:** report `p_fill*` (break-even fill rate)
+  with a 90% CI. If `p_fill* < 0.20`, maker-first is robust; if `p_fill* > 0.50`,
+  the strategy is sensitive to execution conditions and should auto-switch to
+  taker in low-liquidity regimes.
+- **Vol-conditional break-even:** if the break-even fill rate is higher in
+  high-vol regimes (> 0.40), recommend that the vol-regime overlay automatically
+  switches to taker-only when activated — an actionable recommendation regardless
+  of the overall break-even.
+- **Adopt** the vol-conditioned taker-switch recommendation if confirmed.
+
+## Sources (this round)
+- Brinson-Hood-Beebower attribution (1986): <https://www.cfainstitute.org/en/research/financial-analysts-journal/1986/determinants-of-portfolio-performance>
+- Maker vs. taker fill rate in crypto / Bybit execution docs: practitioner reference
+- Limit order fill rates and adverse selection / Glosten & Milgrom (1985): <https://www.sciencedirect.com/science/article/pii/0304405X85900443>
