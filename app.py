@@ -554,7 +554,7 @@ class LegacyLiveWebTrader:
             live_mgr = DataManager()
             ticker = live_mgr.fetch_ticker(self.raw_symbol)
             ticker_val = ticker["last"] if ticker else 0.0
-        except:
+        except Exception:
             pass
 
         current_eq = self.get_equity(ticker_val) if ticker_val > 0 else self.cash

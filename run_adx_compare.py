@@ -37,7 +37,7 @@ def compare_one(df: pd.DataFrame, symbol: str) -> dict:
         v = m.get(k, "0%").replace("%", "")
         try:
             return float(v)
-        except:
+        except (ValueError, TypeError):
             return 0.0
 
     m_on = r_on.metrics()
