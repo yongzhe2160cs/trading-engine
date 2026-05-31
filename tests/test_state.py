@@ -161,6 +161,42 @@ class TestSaveLoadRoundTrip:
         result = load_state(path)
         assert result == {}
 
+    def test_save_failure_is_swallowed(self, tmp_path):
+        """Persistence must never crash the trading loop: an unwritable target
+        is logged and swallowed, not raised."""
+        import live.state as state_mod
+
+        blocker = tmp_path / "blocker"
+        blocker.write_text("i am a file, not a directory")
+        orig = state_mod.STATE_FILE
+        # Parent path component is a file → mkdir(parents=True) fails.
+        state_mod.STATE_FILE = blocker / "nested" / "state.json"
+        try:
+            save_state(_make_rm_with_positions())  # must not raise
+        finally:
+            state_mod.STATE_FILE = orig
+        assert not (blocker / "nested").exists()
+
+    def test_malformed_entry_time_loads_as_none(self, tmp_path):
+        """A corrupt entry_time string must degrade to None, not abort the load
+        of an otherwise-valid position."""
+        import live.state as state_mod
+
+        path = tmp_path / "state.json"
+        orig = state_mod.STATE_FILE
+        state_mod.STATE_FILE = path
+        try:
+            save_state(_make_rm_with_positions())
+        finally:
+            state_mod.STATE_FILE = orig
+        # Corrupt the persisted entry_time to a non-ISO string.
+        data = json.loads(path.read_text())
+        data["positions"]["BTC/USDT:USDT"]["entry_time"] = "not-a-timestamp"
+        path.write_text(json.dumps(data))
+
+        snap = load_snapshot(path)
+        assert snap["positions"]["BTC/USDT:USDT"].entry_time is None
+
     def test_risk_controls_round_trip(self, tmp_path):
         rm = _make_rm_with_positions()
         rm._peak_equity = 15_000
