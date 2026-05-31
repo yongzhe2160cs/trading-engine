@@ -41,13 +41,13 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # github/codeql-action is GitHub's own first-party action; GitHub ships
       # security fixes to the v3 major and recommends tracking it (rather than an
       # exact patch pin) so analysis stays current. Dependabot still watches it.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: python
           # The default + security-extended suite catches more real issues at the
@@ -55,6 +55,6 @@ jobs:
           queries: security-extended
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:python"
