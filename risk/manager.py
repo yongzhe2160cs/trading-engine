@@ -19,8 +19,17 @@ import numpy as np
 from config.settings import RISK as R, CORR_GROUP
 from config.settings import RiskParams
 from utils.logger import get_logger
+from utils.obs_log import log_event
 
 log = get_logger("risk")
+
+# Component tag for the structured circuit-breaker events this manager emits
+# (see utils.obs_log + GET /api/logs?component=risk). Only the *latching*
+# breaker trips and resume are logged — they fire once and are irreversible
+# without an operator resume, so they carry the audit weight; the soft
+# per-call gates (heat/open-trades/consec-loss) are intentionally not logged
+# to avoid flooding the trail on every can_trade() call.
+_OBS = "risk"
 
 
 def historical_var(returns, confidence: float = 0.95) -> float:
@@ -233,6 +242,16 @@ class RiskManager:
                 log.warning(
                     f"[red]CIRCUIT BREAKER: daily loss {daily_loss:.1%} > limit {self.params.max_daily_loss:.1%}[/red]"
                 )
+                log_event(
+                    _OBS,
+                    "breaker_tripped",
+                    level="critical",
+                    reason="daily loss limit",
+                    daily_loss=round(daily_loss, 4),
+                    limit=round(self.params.max_daily_loss, 4),
+                    equity=round(self.equity, 2),
+                    day_start=round(self._daily_start, 2),
+                )
                 return False, "daily loss limit"
 
         # Max drawdown circuit-breaker (same denominator guard as above).
@@ -241,6 +260,16 @@ class RiskManager:
             self._halted = True
             log.warning(
                 f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]"
+            )
+            log_event(
+                _OBS,
+                "breaker_tripped",
+                level="critical",
+                reason="max drawdown",
+                drawdown=round(dd, 4),
+                limit=round(self.params.max_total_dd, 4),
+                equity=round(self.equity, 2),
+                peak_equity=round(self._peak_equity, 2),
             )
             return False, "max drawdown"
 
@@ -356,8 +385,13 @@ class RiskManager:
 
     def resume(self) -> None:
         """Manually re-enable trading after halt (e.g., next day)."""
+        was_halted = self._halted
         self._halted = False
         log.info("Risk manager: trading resumed")
+        # Pair the resume with the breaker_tripped trail so an operator can see
+        # the halt→resume span. Only log when it actually cleared a halt.
+        if was_halted:
+            log_event(_OBS, "breaker_resumed", level="warning", equity=round(self.equity, 2))
 
     def snapshot(self) -> dict:
         """Return durable circuit-breaker state for crash-safe persistence."""
