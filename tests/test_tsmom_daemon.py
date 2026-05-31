@@ -309,5 +309,69 @@ def test_stop_before_any_fire(tmp_path):
     assert daemon.book.last_rebalance is None
 
 
+# ── sizing-mode / dynamic-risk wiring (PR: connect #116 to the live path) ────
+
+
+def test_default_sizing_is_equal_and_backward_compatible(tmp_path):
+    # An unconfigured daemon must keep the historical equal-weight, no-overlay
+    # behaviour so existing deployments are unaffected.
+    daemon = _daemon(tmp_path, FakeBroker())
+    assert daemon.sizing_mode == "equal"
+    assert daemon.dynamic_risk is False
+    assert daemon.trader.sizing_mode == "equal"
+    assert daemon.trader.dynamic_risk is False
+
+
+def test_daemon_forwards_sizing_knobs_to_trader(tmp_path):
+    daemon = _daemon(
+        tmp_path,
+        FakeBroker(),
+        sizing_mode="risk-parity",
+        dynamic_risk=True,
+        weight_window=480,
+        w_max=0.4,
+        turnover_lambda=0.25,
+    )
+    t = daemon.trader
+    assert t.sizing_mode == "risk-parity"
+    assert t.dynamic_risk is True
+    assert t.weight_window == 480
+    assert t.w_max == 0.4
+    assert t.turnover_lambda == 0.25
+
+
+def test_invalid_sizing_mode_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        _daemon(tmp_path, FakeBroker(), sizing_mode="bogus")
+
+
+def test_dynamic_risk_rebalance_records_risk_scale(tmp_path):
+    # With the overlays on, a rebalance must still produce a consistent book and
+    # surface the gross-exposure multiplier for observability.
+    from live.heartbeat import read_heartbeat
+
+    broker = FakeBroker()
+    daemon = _daemon(
+        tmp_path,
+        broker,
+        dynamic_risk=True,
+        now_fn=lambda: datetime(2026, 5, 30, tzinfo=timezone.utc),
+    )
+    result = daemon.rebalance_once()
+
+    assert result["reason"] == ""
+    # last_risk_scale is a finite, positive multiplier set by the sizing pipeline.
+    scale = daemon.trader.last_risk_scale
+    assert np.isfinite(scale) and scale > 0
+    # The persisted book equals the trader's full target book (no drift).
+    expected = daemon.trader.target_book(_data_provider(), daemon.risk.equity)
+    assert daemon.book.positions == pytest.approx(expected)
+    # Heartbeat carries the sizing context.
+    hb = read_heartbeat(tmp_path / "hb.json")
+    assert hb["sizing_mode"] == "equal"
+    assert hb["dynamic_risk"] is True
+    assert hb["risk_scale"] == pytest.approx(scale, rel=1e-3)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

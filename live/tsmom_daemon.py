@@ -84,6 +84,12 @@ class TsmomDaemon:
         params: TsmomParams = DEPLOY,
         risk: RiskManager | None = None,
         execute: bool = False,
+        sizing_mode: str = "equal",
+        dynamic_risk: bool = False,
+        risk_params=None,
+        weight_window: int = 720,
+        w_max: float = 0.6,
+        turnover_lambda: float = 0.0,
         rebalance_hour_utc: int = 0,
         kill_switch_path: str | Path | None = None,
         state_path: str | Path | None = None,
@@ -107,6 +113,17 @@ class TsmomDaemon:
             params: TSMOM parameters (defaults to the validated DEPLOY config).
             risk: a RiskManager (defaults to one seeded from current equity).
             execute: if False, plan only — never submit live orders (dry run).
+            sizing_mode: portfolio weighting across the TSMOM sleeves —
+                ``"equal"`` (default, 1/N), ``"mvo"`` (min-variance) or
+                ``"risk-parity"`` (inverse-vol). Forwarded to ``TsmomTrader``.
+            dynamic_risk: opt-in continuous gross-exposure scaler (vol-regime /
+                drawdown / correlation overlays) applied to the *sizing*. This is
+                distinct from — and composes with — the daemon's hard RiskManager
+                breakers, which latch a full halt + flatten.
+            risk_params: optional ``RiskParams`` for the ``dynamic_risk`` overlays
+                (defaults to the three-overlay live config inside ``TsmomTrader``).
+            weight_window / w_max / turnover_lambda: optimiser knobs forwarded to
+                ``TsmomTrader`` for the non-equal sizing modes.
             rebalance_hour_utc: hour of day (UTC) to rebalance, 0-23.
             kill_switch_path: presence of this file halts + flattens the book.
             state_path / heartbeat_path: override persistence locations (tests).
@@ -123,6 +140,8 @@ class TsmomDaemon:
         self.symbols = list(symbols)
         self.params = params
         self.execute = execute
+        self.sizing_mode = sizing_mode
+        self.dynamic_risk = dynamic_risk
         self.rebalance_hour_utc = int(rebalance_hour_utc)
         self.kill_switch_path = Path(kill_switch_path) if kill_switch_path else DEFAULT_KILL_SWITCH
         self.state_path = Path(state_path) if state_path else None
@@ -136,7 +155,17 @@ class TsmomDaemon:
 
         equity = self._read_equity() or 10_000.0
         self.risk = risk if risk is not None else RiskManager(equity=equity)
-        self.trader = TsmomTrader(broker, execute=execute, params=params)
+        self.trader = TsmomTrader(
+            broker,
+            execute=execute,
+            sizing_mode=sizing_mode,
+            dynamic_risk=dynamic_risk,
+            params=params,
+            risk_params=risk_params,
+            weight_window=weight_window,
+            w_max=w_max,
+            turnover_lambda=turnover_lambda,
+        )
 
         # ── Cross-restart state: reload persisted book + breaker snapshot ──────
         self.book = load_book(self.state_path)
@@ -189,6 +218,9 @@ class TsmomDaemon:
         status = {
             "strategy": "tsmom",
             "execute": self.execute,
+            "sizing_mode": self.sizing_mode,
+            "dynamic_risk": self.dynamic_risk,
+            "risk_scale": round(float(self.trader.last_risk_scale), 4),
             "equity": round(self.risk.equity, 2),
             "drawdown": round(self.risk.drawdown, 4),
             "halted": self.risk._halted,
