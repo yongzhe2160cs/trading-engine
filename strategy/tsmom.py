@@ -275,6 +275,8 @@ def latest_target_position(df: pd.DataFrame, params: TsmomParams | None = None) 
         vol       : annualised realised vol used for the vol-target
         asof      : timestamp of the decision bar
     """
+    if df.empty:
+        raise ValueError("OHLCV data must not be empty")
     p = params or TsmomParams()
     sig = tsmom_signals(df, p)
     last = sig.iloc[-1]

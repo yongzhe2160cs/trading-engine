@@ -260,6 +260,11 @@ def test_latest_target_positions_covers_all_assets():
     assert out["UP"]["position"] > 0 and out["DOWN"]["position"] < 0
 
 
+def test_latest_target_rejects_empty_frame():
+    with pytest.raises(ValueError, match="must not be empty"):
+        latest_target_position(_series_df(np.array([])))
+
+
 # ── funding cost ─────────────────────────────────────────────────────────────
 
 def test_funding_zero_is_noop():
