@@ -104,10 +104,18 @@ class Broker:
         tp_price: float,
         order_type: str = ORDER_TYPE,
         limit_price: float = None,
+        post_only: bool = False,
     ) -> dict | None:
         """
         Place an entry order with attached SL and TP.
         Bybit supports SL/TP in the same order via params.
+
+        post_only : if True, submit a maker-only (PostOnly) limit order. Bybit
+        will reject — not fill as taker — an order that would cross the spread,
+        so a post-only order either rests as a maker or is cancelled by the
+        exchange. Requires order_type="limit" and a limit_price. Use this to
+        capture the maker fee/rebate; pair it with PostOnlyExecutor to fall back
+        to a market order when the passive order doesn't fill in time.
         """
         params = {
             "stopLoss":   str(round(sl_price, 4)),
@@ -115,6 +123,12 @@ class Broker:
             "timeInForce": "GoodTillCancel",
             "reduceOnly": False,
         }
+        if post_only:
+            if order_type != "limit" or limit_price is None:
+                log.error(f"post_only requires a limit order + price ({symbol}) — skipping")
+                return None
+            # PostOnly = maker-only: exchange cancels rather than crossing as taker.
+            params["timeInForce"] = "PostOnly"
         price = limit_price if order_type == "limit" else None
 
         try:
@@ -126,12 +140,44 @@ class Broker:
                 price     = price,
                 params    = params,
             )
-            log.info(f"[green]Order placed: {side} {size:.4f} {symbol} "
+            tif = params["timeInForce"]
+            log.info(f"[green]Order placed ({tif}): {side} {size:.4f} {symbol} "
                      f"| SL {sl_price:.4f} | TP {tp_price:.4f} | id {order['id']}[/green]")
             return order
         except Exception as e:
             log.error(f"place_order failed {symbol}: {e}")
             return None
+
+    def get_order(self, symbol: str, order_id: str) -> dict | None:
+        """Fetch a single order by id (status/filled amount). None on failure."""
+        try:
+            return self.ex.fetch_order(order_id, symbol)
+        except Exception as e:
+            log.warning(f"get_order {symbol} {order_id}: {e}")
+            return None
+
+    def order_filled(self, symbol: str, order: dict) -> bool:
+        """True if *order* has fully filled. Re-queries the exchange for the
+        authoritative status; falls back to the order's own 'status'/'filled'."""
+        if not order or "id" not in order:
+            return False
+        latest = self.get_order(symbol, order["id"]) or order
+        status = (latest.get("status") or "").lower()
+        if status == "closed":
+            return True
+        filled = latest.get("filled") or 0
+        amount = latest.get("amount") or 0
+        return bool(amount) and filled >= amount - 1e-12
+
+    def cancel_order(self, symbol: str, order_id: str) -> bool:
+        """Cancel a resting order by id. True on success."""
+        try:
+            self.ex.cancel_order(order_id, symbol)
+            log.info(f"Cancelled order {order_id} for {symbol}")
+            return True
+        except Exception as e:
+            log.warning(f"cancel_order {symbol} {order_id}: {e}")
+            return False
 
     def cancel_all(self, symbol: str):
         try:
@@ -189,3 +235,96 @@ class Broker:
 
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 300) -> list:
         return self.ex.fetch_ohlcv(symbol, timeframe, limit=limit)
+
+
+class PostOnlyExecutor:
+    """Stateful 'post-only first, fall back to market' entry executor.
+
+    Wraps any broker exposing ``place_order``, ``order_filled`` and
+    ``cancel_order`` (the live :class:`Broker` or a test mock). For each symbol it
+    keeps trying a passive maker (PostOnly) limit order; if the order is still
+    unfilled after ``fallback_bars`` attempts (one per bar/tick) it crosses the
+    spread with a market order so the position doesn't drift indefinitely from
+    target.
+
+    Call :meth:`execute` once per bar/tick per symbol while the entry is still
+    wanted. It returns the *filled* order (maker fill or the market fallback), or
+    ``None`` when the order is resting passively and has not yet filled. The
+    caller registers the position only on a non-``None`` return.
+
+    Rationale: market entries pay the taker fee + cross the spread every time;
+    posting passively captures the maker fee/rebate and avoids the spread on the
+    fills that rest, while the bounded fallback caps the adverse-selection cost of
+    the fills that don't (a limit that never fills while price runs away). The
+    backtest study (analysis/execution_study) quantifies the expected saving.
+    """
+
+    def __init__(self, broker, fallback_bars: int = 2):
+        self.broker = broker
+        self.fallback_bars = max(int(fallback_bars), 0)
+        # symbol -> {"order": dict|None, "attempts": int}
+        self._pending: dict = {}
+
+    def pending_attempts(self, symbol: str) -> int:
+        """How many passive attempts have been made for *symbol* so far."""
+        st = self._pending.get(symbol)
+        return st["attempts"] if st else 0
+
+    def execute(self, symbol: str, side: str, size: float,
+                sl_price: float, tp_price: float,
+                limit_price: float) -> dict | None:
+        """Advance the post-only state machine for *symbol* by one bar.
+
+        Returns the filled order (maker or market fallback) or None if the
+        passive order is still resting unfilled.
+        """
+        state = self._pending.get(symbol)
+
+        # 1. A passive order from a previous bar may have filled meanwhile.
+        if state is not None and state.get("order") is not None:
+            resting = state["order"]
+            if self.broker.order_filled(symbol, resting):
+                self._pending.pop(symbol, None)
+                log.info(f"[green]{symbol}: post-only order filled as maker[/green]")
+                return resting
+            # Still unfilled — cancel the stale resting order before re-deciding.
+            self.broker.cancel_order(symbol, resting["id"])
+
+        attempts = state["attempts"] if state else 0
+
+        # 2. Decide this bar: another passive attempt, or the market fallback.
+        if attempts < self.fallback_bars:
+            order = self.broker.place_order(
+                symbol, side, size, sl_price, tp_price,
+                order_type="limit", limit_price=limit_price, post_only=True,
+            )
+            attempts += 1
+            if order is None:
+                # Exchange rejected the post-only order (it would have crossed).
+                # Count it as a miss and retry / fall back on the next bar.
+                self._pending[symbol] = {"order": None, "attempts": attempts}
+                return None
+            if self.broker.order_filled(symbol, order):
+                self._pending.pop(symbol, None)
+                return order
+            # Resting passively; remember it and wait for the next bar.
+            self._pending[symbol] = {"order": order, "attempts": attempts}
+            log.info(f"[yellow]{symbol}: post-only resting "
+                     f"(attempt {attempts}/{self.fallback_bars})[/yellow]")
+            return None
+
+        # 3. Fallback: cross the spread as a taker to guarantee the fill.
+        log.info(f"[cyan]{symbol}: post-only exhausted after {attempts} bars "
+                 f"— market fallback[/cyan]")
+        order = self.broker.place_order(
+            symbol, side, size, sl_price, tp_price, order_type="market",
+        )
+        self._pending.pop(symbol, None)
+        return order
+
+    def reset(self, symbol: str | None = None) -> None:
+        """Forget pending state (call when an entry is no longer wanted)."""
+        if symbol is None:
+            self._pending.clear()
+        else:
+            self._pending.pop(symbol, None)

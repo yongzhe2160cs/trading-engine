@@ -14,14 +14,15 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from config.settings import (
-    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC, ENTRY_ORDER_TTL_SEC
+    SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC, ENTRY_ORDER_TTL_SEC,
+    POST_ONLY, POST_ONLY_FALLBACK_BARS,
 )
 from config.validate import print_validation_report, ConfigError
 from data.fetcher import fetch_ohlcv
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
-from execution.broker import Broker, PositionQuery, PositionStatus
+from execution.broker import Broker, PositionQuery, PositionStatus, PostOnlyExecutor
 from live.state import save_state, load_snapshot, clear_state
 from live.heartbeat import write_heartbeat, clear_heartbeat
 from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
@@ -46,7 +47,8 @@ _signal.signal(_signal.SIGINT, _handle_sigterm)
 
 class LiveTrader:
     def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None,
-                 mode="live"):
+                 mode="live", post_only=POST_ONLY,
+                 post_only_fallback_bars=POST_ONLY_FALLBACK_BARS):
         self.symbols   = symbols
         self.timeframe = timeframe
         self.mode      = mode      # "live" | "paper" — surfaced in the heartbeat
@@ -55,6 +57,14 @@ class LiveTrader:
         equity         = self.broker.get_equity() or 10_000.0
         self.risk      = RiskManager(equity=equity)
         self.alerter   = get_alerter()
+        # Post-only (maker) execution state machine — one per symbol. Disabled by
+        # default; enable via POST_ONLY env var once fill rates are validated.
+        self.post_only = post_only
+        self._po_executors: dict[str, PostOnlyExecutor] = (
+            {sym: PostOnlyExecutor(self.broker, post_only_fallback_bars)
+             for sym in symbols}
+            if post_only else {}
+        )
         self.pending_entries: dict[str, dict] = {}
         self.pending_closes: dict[str, dict] = {}
 
@@ -385,14 +395,21 @@ class LiveTrader:
             return
 
         ccxt_side = "buy" if side == "long" else "sell"
-        order = self.broker.place_order(
-            symbol     = symbol,
-            side       = ccxt_side,
-            size       = size,
-            sl_price   = sl,
-            tp_price   = tp,
-            limit_price= entry_est,
-        )
+        if self.post_only and symbol in self._po_executors:
+            # Post-only path: advance the per-symbol state machine; returns the
+            # filled order (maker or market fallback) or None while still resting.
+            order = self._po_executors[symbol].execute(
+                symbol, ccxt_side, size, sl, tp, limit_price=entry_est,
+            )
+        else:
+            order = self.broker.place_order(
+                symbol     = symbol,
+                side       = ccxt_side,
+                size       = size,
+                sl_price   = sl,
+                tp_price   = tp,
+                limit_price= entry_est,
+            )
         if order:
             self.pending_entries[symbol] = {
                 "order_id": str(order["id"]), "side": side, "entry": float(entry_est),
