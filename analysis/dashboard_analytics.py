@@ -61,7 +61,7 @@ def signal_strengths(data: dict, params: TsmomParams | None = None) -> list[dict
             "weight": float(last["weight"]),
             "position": pos,
             "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
-            "strength": strength,
+            "strength": round(strength, 1),
         })
     return out
 
