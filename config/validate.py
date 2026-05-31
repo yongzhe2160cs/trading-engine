@@ -84,6 +84,42 @@ def validate_config(
     def warn(msg: str) -> None:
         issues.append(f"WARNING: {msg}")
 
+    # ── Foundational strategy shape ───────────────────────────────────
+    # Validate fields used by comparisons below first so malformed values fail
+    # closed with a useful report instead of raising incidental TypeErrors.
+    shape_errors_before = len(issues)
+    for name in (
+        "ema_fast", "ema_slow", "ema_trend", "rsi_period", "atr_period",
+        "volume_ma", "adx_period", "vol_filter_lookback",
+    ):
+        value = getattr(p, name)
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            err(f"{name} ({value!r}) must be a positive integer")
+    for name in ("max_hold_bars", "cooldown_bars"):
+        value = getattr(p, name)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            err(f"{name} ({value!r}) must be a non-negative integer")
+    for name in (
+        "rsi_os", "rsi_ob", "rsi_os_trending", "rsi_ob_trending",
+        "atr_sl_mult", "atr_tp_mult", "adx_threshold", "adx_strong_mult",
+    ):
+        value = getattr(p, name)
+        if not _is_finite_number(value):
+            err(f"{name} ({value!r}) must be finite")
+    for name in ("rsi_os", "rsi_ob", "rsi_os_trending", "rsi_ob_trending"):
+        value = getattr(p, name)
+        if _is_finite_number(value) and not 0 <= value <= 100:
+            err(f"{name} ({value!r}) must be in [0, 100]")
+    vol_filter_pct = getattr(p, "vol_filter_pct", 0.80)
+    if not _is_finite_number(vol_filter_pct) or not 0 < vol_filter_pct < 1:
+        err(f"vol_filter_pct ({vol_filter_pct!r}) must be finite and in (0, 1)")
+    if getattr(p, "entry_mode", "cross") not in {"cross", "state"}:
+        err(f"entry_mode ({p.entry_mode!r}) must be 'cross' or 'state'")
+    if getattr(p, "long_only", False) and getattr(p, "short_only", False):
+        err("long_only and short_only cannot both be enabled")
+    if len(issues) > shape_errors_before:
+        return issues
+
     # ── EMA consistency ───────────────────────────────────────────────
     if p.ema_fast >= p.ema_slow:
         err(f"ema_fast ({p.ema_fast}) must be < ema_slow ({p.ema_slow})")

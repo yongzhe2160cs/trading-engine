@@ -24,6 +24,24 @@ class TestValidateConfig:
         issues = validate_config(p, RiskParams())
         assert any("ema_fast" in i and "ERROR" in i for i in issues)
 
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"ema_fast": 1.5},
+            {"rsi_period": 0},
+            {"rsi_ob": float("nan")},
+            {"rsi_os": -1},
+            {"rsi_ob_trending": 101},
+            {"vol_filter_pct": 1.0},
+            {"max_hold_bars": -1},
+            {"entry_mode": "sometimes"},
+            {"long_only": True, "short_only": True},
+        ],
+    )
+    def test_rejects_invalid_foundational_strategy_values(self, overrides):
+        issues = validate_config(StrategyParams(**overrides), RiskParams())
+        assert any(issue.startswith("ERROR") for issue in issues)
+
     # ── Minimum net-edge filter ────────────────────────────────────────
     def test_min_edge_cost_mult_zero_is_error(self):
         p = StrategyParams(min_edge_filter=True, min_edge_cost_mult=0.0)
