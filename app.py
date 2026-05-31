@@ -28,6 +28,7 @@ from strategy.tsmom import TsmomParams, latest_target_positions
 from data.csv_loader import load_multiple_csv, load_ohlcv_csv
 import analysis.tsmom_gate as tsmom_gate
 import analysis.dashboard_analytics as da
+from utils.obs_log import log_event
 
 app = FastAPI(title="Antigravity Unified Algorithmic Trading Engine")
 
@@ -1013,11 +1014,19 @@ def api_start_forward(req: ForwardStartRequest):
             symbol=req.symbol, timeframe=req.timeframe, initial_capital=req.initial_capital
         )
         live_engine.start()
+        log_event(
+            "api",
+            "forward_start",
+            symbol=req.symbol,
+            timeframe=req.timeframe,
+            initial_capital=req.initial_capital,
+        )
         return {
             "status": "SUCCESS",
             "message": f"Forward test active on {req.symbol} ({req.timeframe})",
         }
     except Exception as e:
+        log_event("api", "forward_start_failed", level="error", symbol=req.symbol, error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1028,8 +1037,10 @@ async def api_stop_forward():
         return {"status": "SUCCESS", "message": "Forward trader was already idle."}
     try:
         await live_engine.stop()
+        log_event("api", "forward_stop")
         return {"status": "SUCCESS", "message": "Forward testing stopped."}
     except Exception as e:
+        log_event("api", "forward_stop_failed", level="error", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1106,6 +1117,10 @@ def api_save_settings(req: SettingsSaveRequest):
         # Hot-reload central settings
         importlib.reload(settings)
 
+        # Audit the credential write — exchange + the enforced testnet flag only.
+        # NEVER the api_key/api_secret: this trail is exposed via /api/logs and
+        # must not leak secrets.
+        log_event("api", "settings_saved", level="warning", exchange=exchange, testnet=True)
         return {
             "status": "SUCCESS",
             "message": f"Successfully updated broker to {exchange.upper()}. Credentials saved.",
