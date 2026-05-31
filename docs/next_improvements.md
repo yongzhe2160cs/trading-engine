@@ -6220,3 +6220,108 @@ with the warm-up scaling applied for the first 720 bars and compare:
 - Bayesian updating for strategy evaluation / Zellner (1971): classical Bayesian inference reference
 - Conjugate normal-normal model: standard Bayesian statistics textbook
 - Warm-up and position scaling in systematic trading: practitioner reference (systematic fund onboarding)
+
+---
+
+## Study WWWW — Walk-forward vs. expanding window backtest methodology
+
+### Why (research grounding)
+The current backtest uses an **expanding window**: the full available history is
+used from the start, and performance statistics are computed over the whole sample.
+An alternative is a **rolling walk-forward window** (fixed-length, e.g., 12 months),
+where each window gives one performance estimate and the distribution across windows
+measures consistency.
+
+The two methods give different answers to different questions:
+- **Expanding window:** "What is the long-run average performance over the full
+  available history?" — Includes early periods (potentially different market
+  structure) but maximises statistical precision.
+- **Walk-forward:** "How has the strategy performed in each recent 12-month
+  period?" — More relevant to live deployment expectations but has higher variance
+  (shorter samples per window).
+
+Study AAAA (rolling optimal lookback) uses a rolling window to test parameter
+stability. Study OOOO (cross-split robustness) tests different fixed splits. This
+study specifically compares the *full-sample expanding estimate* (the current
+primary metric) to the *walk-forward distribution* to understand if they tell
+different stories about the strategy's edge.
+
+### Mechanism
+1. Run the full portfolio backtest on the expanding window (all data): report
+   the full-sample Sharpe (the reference).
+2. Run a walk-forward analysis with 12-month windows: collect the Sharpe for each
+   window. Report: mean Sharpe, std, 5th-percentile Sharpe, and what fraction of
+   12-month windows have Sharpe > 0 and Sharpe > 1.0.
+3. Compare: expanding-window Sharpe vs. mean walk-forward Sharpe. If the expanding
+   window Sharpe substantially exceeds the mean walk-forward Sharpe, the strategy
+   is "front-loaded" (early data is exceptional) — flag this.
+4. Also compare to Study OOOO's sub-period analysis.
+
+### Files (research only)
+- `analysis/research/research_wf_vs_expanding.py` — expanding vs. rolling walk-
+  forward comparison, consistency table; writeup
+  `analysis/research_wf_vs_expanding.md`.
+
+### Falsification / acceptance bar
+- **Mean walk-forward Sharpe ≥ 0.8:** if the mean of the walk-forward 12-month
+  windows is ≥ 0.8, the strategy is consistently good across recent history. If
+  < 0.5, the expanding-window Sharpe is dominated by early exceptional periods.
+- **Fraction positive ≥ 60%:** at least 60% of 12-month windows must show positive
+  net Sharpe. If < 50%, the strategy spends more time losing than winning on an
+  annual basis — a red flag for live deployment.
+- **Deliverable:** "The strategy achieves positive net Sharpe in X% of rolling
+  12-month windows, with mean Sharpe Y and worst-window Sharpe Z."
+
+---
+
+## Study XXXX — USDT depegging risk quantification
+
+### Why (research grounding)
+The strategy is denominated in **Tether (USDT)** — Bybit's primary collateral
+and settlement currency. All P&L, margin, and position values are in USDT. A
+USDT depeg event (USDT trading below $1.00 USD) would:
+1. Reduce the USD value of all collateral by the depeg amount.
+2. Force the exchange to potentially adjust margin requirements.
+3. Create a credit risk in the settlement process.
+
+Precedent: **TerraUSD (UST)** depegged catastrophically in May 2022 (Study AA
+scenario). USDT has had brief depeg episodes (to ~$0.985 in 2022-11 during the
+FTX crisis). While USDT is fundamentally different from UST (reserve-backed),
+the probability of a significant USDT depeg is non-zero.
+
+This is an **operational/credit risk** study distinct from all market risk studies.
+The project has no existing analysis of stablecoin risk.
+
+### Mechanism
+1. Download historical USDT/USD price data (from Coinbase, Kraken, or an
+   aggregator that prices USDT against USD, not against BTC).
+2. Compute the historical distribution of USDT/USD daily returns (expected:
+   most days 0.0000, occasional deviations of 0.5–1.0%).
+3. Identify historical depeg events: `USDT/USD < 0.99` (> 1% below peg).
+4. Compute: frequency of depeg events, maximum depeg magnitude, average duration,
+   and the P&L impact on the TSMOM strategy during each depeg event.
+5. Estimate the annualized expected cost of USDT depegging on the strategy:
+   `cost = P(depeg_depth > d) × d × AUM` (probability-weighted depeg loss).
+
+### Files (research only)
+- `analysis/research/research_usdt_depeg.py` — USDT price history download,
+  depeg event detection, expected annual cost; writeup
+  `analysis/research_usdt_depeg.md`.
+
+### Falsification / acceptance bar
+- **Data source required:** USDT/USD price data must come from an exchange that
+  prices USDT vs. actual USD (not USDT vs. BTC). Kraken's USDT/USD or Binance's
+  USDT/BUSD (when BUSD was active) are examples; flag if no reliable source is
+  available.
+- **Expected annual cost must be reported:** compute the expected annual USDT
+  depeg cost as a fraction of AUM and as a fraction of the gross CAGR. If this
+  exceeds 0.5% of AUM per year, recommend monitoring USDT peg stability as a
+  live operational risk.
+- **Deliver a risk statement:** "Based on historical data, USDT has depegged by
+  > 1% on N occasions, with average duration D days. The expected annual cost of
+  USDT depegging is approximately X bps of AUM."
+
+## Sources (this round)
+- Walk-forward analysis in algorithmic trading: practitioner reference
+- USDT historical peg events (CoinGecko / Messari): practitioner reference
+- Stablecoin systemic risk / Gorton & Zhang (2021): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3966919>
