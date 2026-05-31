@@ -51,6 +51,23 @@ def infer_intervals_per_year(index, fallback: int = INTERVALS_PER_YEAR) -> int:
 
 @dataclass
 class FundingArbParams:
+    """Configuration for the delta-neutral funding-rate carry strategy.
+
+    Harvests perpetual funding by holding a perp leg hedged with the opposite
+    spot leg, entering/exiting on funding-rate thresholds with hysteresis.
+    (Refuted at real costs — see results/FUNDING_ARB_FINDINGS.md.)
+
+    Attributes:
+        entry_rate: Open when smoothed per-interval funding ≥ this (1 bp/8h ≈
+            11% APR).
+        exit_rate: Close when funding decays below this (hysteresis band).
+        smooth: Smooth funding over N intervals before deciding.
+        fee_bps: Taker fee per leg per fill (open + close = 4 fills total).
+        slippage_bps: Slippage per leg per fill, in bps.
+        spot_borrow_apr: Annual cost to fund the long-spot leg (0 if self-funded).
+        n_legs: Number of legs (perp + spot = 2).
+        allow_negative: Also harvest negative funding via the reversed book.
+    """
     entry_rate: float = 0.0001     # enter when per-interval funding ≥ this (1 bp/8h ≈ 11% APR)
     exit_rate: float = 0.00002     # exit when funding decays below this (hysteresis)
     smooth: int = 3                # smooth funding over N intervals before deciding

@@ -1,277 +1,358 @@
-# Crypto Trading Engine
+# Crypto Perpetual-Futures Trading Engine
 
-Automated trend-following trading system for crypto perpetual futures.
-Exchange: **Bybit** (USDT-margined linear perps, free testnet).
-Strategy: **EMA crossover + multi-filter entry + ATR risk sizing + trailing/partial-TP exits**, with a backtester that models **realistic costs** (fees, funding) and honest drawdown.
+A research-grade quantitative trading system for crypto perpetual futures on
+**Bybit** (USDT-margined linear perps). It pairs a realistic, cost-aware
+backtester with a rigorous statistical-validation pipeline, a live execution
+loop, and a web dashboard.
+
+The headline result of all that machinery is deliberately small and honest:
+
+> **One strategy survived validation — Time-Series Momentum (TSMOM) on the
+> BTC/ETH/SOL book, rebalanced daily.** Four other strategies (EMA crossover,
+> cross-sectional momentum, funding-rate arbitrage, and BTC–ETH statistical
+> arbitrage) were implemented, screened on the same real data, and **honestly
+> refuted.** Everything here is built to tell the difference between a real edge
+> and an overfit one.
+
+| Document | What's in it |
+|----------|--------------|
+| **README.md** (this file) | Overview, results, quick start, all scripts |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System design, module responsibilities, data flow |
+| [STRATEGY.md](STRATEGY.md) | TSMOM in plain English + math, the validation methodology, what was refuted |
+| [API.md](API.md) | Dashboard REST endpoint reference |
+| [RUNBOOK.md](RUNBOOK.md) | Operations: deploy, monitor, drawdown response, kill, monthly reopt |
+| [LIVE_CHECKLIST.md](LIVE_CHECKLIST.md) | Pre-launch go/no-go gate (read before going live) |
 
 ---
 
-## Quick Start
+## What it does
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env   # fill in Bybit API keys (only needed for live/real-data fetch)
-```
+- **Backtests with real costs.** Every fill pays Bybit-realistic fees (taker
+  5.5 bps / maker 2.0 bps), funding is charged on held notional at each 8h
+  settlement, and equity is marked-to-market every bar so drawdown reflects
+  open-position risk — not just realised closes.
+- **Validates instead of curve-fits.** A strategy doesn't ship because it looks
+  good on one split. It ships only if it clears a programmatic gate:
+  Newey-West (HAC) return-level significance **and** a fold-stability t-test,
+  net of funding. (`analysis/edge_gate.py`, `analysis/tsmom_gate.py`.)
+- **Trades live.** A polling live loop (`live/trader.py`) executes on Bybit with
+  position-state persistence, exchange reconciliation, circuit breakers, and
+  optional Telegram alerts.
+- **Surfaces it on a dashboard.** A FastAPI app (`app.py`) exposes EMA
+  backtest/optimize, a live forward tester, and a **TSMOM Signal** tab showing
+  today's target positions, the historical book equity curve, and the live
+  deploy-gate verdict.
 
-### Backtest on synthetic data (no API keys)
-```bash
-python run_backtest.py --no-wfo --days 365          # via the live fetcher path
-python -m analysis.benchmark --seeds 10 --generator realistic   # multi-seed harness
-```
+---
 
-### Backtest on real data (CSV/Parquet, no ccxt needed)
-```bash
-# Download 5.4y of real BTC/ETH/SOL 1h (keyless public mirror, no API key):
-python -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT --start 2021-01-01
-# Then backtest / diagnose:
-python run_backtest_csv.py --dir data/cache --symbols BTC/USDT:USDT ETH/USDT:USDT SOL/USDT:USDT
-python run_real_compare.py --dir data/cache          # chronological IS/OOS across configs
-python -m analysis.signal_funnel data/cache/BTC_USDT_USDT_1h.csv   # why so few trades?
-python -m analysis.regime_breakdown --dir data/cache              # per-year vs buy&hold
-```
-CSV columns are auto-detected (timestamp aliases, epoch ms/s or ISO, OHLCV casing).
-`--mc N` adds a Monte-Carlo bootstrap; multiple symbols print a portfolio summary.
+## Validated results — TSMOM (the survivor)
 
-#### What real data actually says (5.4y BTC/ETH/SOL 1h, net of costs) — read this
-- **The edge is thin and regime-dependent.** Full-period portfolio (long-only default): **+1.0% / sharpe_daily +0.11**. Switching long-only→long+short *worsens* it to −2.15% / −0.21 (shorts are net-negative on BTC and SOL).
-- **The strategy massively under-participates.** It only enters on a fresh EMA crossover (~16–60 trades/symbol over 5.4y, ~1% time in market). In 2021 SOL rose +10,908% and the strategy captured ~0.3% of it; in 2023 BTC rose +156% and the strategy *lost* money. Most symbol-year buckets have <10 trades — no statistical significance.
-- **Over-participating does not fix it.** `entry_mode="state"` (hold the trend, not just the crossover) raised exposure but *hurt* risk-adjusted returns everywhere — mid-trend entries buy worse prices and get chopped. Kept as a measured-worse option; default is `"cross"`.
-- **Selectivity generalises.** ADX-on configs do better out-of-sample than loose ones, which overfit in-sample and die OOS. **Do not config-fish on these tiny per-symbol samples.**
+All numbers are **net of realistic costs and conservative funding**, on **5.4
+years of real BTC/ETH/SOL 1-hour data** pulled from the keyless Binance Vision
+mirror. See [STRATEGY.md](STRATEGY.md) and `results/TSMOM_*_FINDINGS.md` for the
+full derivation.
 
-### Research-backed strategies (added after the EMA audit)
+**Deployable config:** lookback `lb=720` bars (30 days), 20% annualised vol
+target, leverage cap `1.0`, **daily** rebalance, equal capital across the 3
+majors.
 
-Several strategies were implemented test-first and screened on the same real
-data. Each has its own module, runner, and findings write-up in `results/`.
-Verdicts at a glance (all net of realistic costs + funding):
+| Test | Result |
+|------|--------|
+| 3-major book, return-level (Newey-West HAC) | **p = 0.008** — significant; bootstrap Sharpe CI excludes 0 |
+| Per-asset return-level | ETH p = 0.015, SOL p = 0.007 (BTC the laggard) |
+| Fold-stability t-test (12 folds) | SOL t = 2.18, BTC t = 2.02 — **PASS** |
+| Net annualised Sharpe (book) | ≈ 1.15 |
+| Max drawdown | **−19%** (leverage-invariant — a property of the signal) |
+| Recent 12-month holdout (no in-window fitting) | **TSMOM +6.1%** (Sharpe 0.44, −12% DD) vs **buy & hold −35.0%** → +41 pt edge |
+
+**The breakthrough was rebalance cadence.** The original screen re-targeted the
+vol-scaled position *every hour* (~66× turnover/yr), churning the book on
+volatility noise. Rebalancing **daily** — the only economically sane choice for
+a live desk — roughly *doubles* net Sharpe and is what flips the verdict from
+"borderline" to "significant on the whole book." At hourly cadence, *no* config
+passed the fold test.
+
+**What was refuted** (each in its own module + findings doc):
 
 | Strategy | Module | Verdict |
 |----------|--------|---------|
-| **Time-Series Momentum (TSMOM)** | `strategy/tsmom.py` | ✅ **Survivor** — significant on the 3-major book (HAC p=0.008), daily rebalance, −19% DD |
-| Cross-Sectional Momentum (XSMOM) | `strategy/xsmom.py` | ❌ Refuted — dollar-neutral insignificant (p=0.17); long-only is just beta, −86% DD |
-| Funding-rate arb | `strategy/funding_arb.py` | ❌ Refuted — mean funding ≪ round-trip cost |
-| BTC-ETH Kalman stat-arb | `strategy/stat_arb.py` | ❌ Refuted — doesn't revert fast enough at 1h |
+| **TSMOM** | `strategy/tsmom.py` | ✅ **Survivor** — book HAC p = 0.008, −19% DD |
 | EMA crossover (original) | `strategy/signals.py` | ❌ ~Zero edge — under-participates, fails `edge_gate` |
+| Cross-sectional momentum (XSMOM) | `strategy/xsmom.py` | ❌ Refuted — dollar-neutral insignificant (p = 0.17); long-only is just beta, −86% DD |
+| Funding-rate arb | `strategy/funding_arb.py` | ❌ Refuted — mean funding ≪ round-trip cost |
+| BTC–ETH Kalman stat-arb | `strategy/stat_arb.py` | ❌ Refuted — pair doesn't revert fast enough at 1h |
 
-- **Time-Series Momentum — TSMOM (`strategy/tsmom.py`).** Direction = sign of the
-  trailing N-bar return; position vol-targeted (Moskowitz-Ooi-Pedersen 2012).
-  **The one survivor — and, with realistic *daily* rebalancing, a genuinely
-  significant edge on the whole 3-major (BTC/ETH/SOL) book, net of conservative
-  funding.** The story arc, each step a separate findings doc:
-  - A single 70/30 split first flagged an ETH edge (`TSMOM_FINDINGS.md`);
-    rigorous multi-fold validation downgraded it to *borderline* and isolated
-    **SOL lb=720** as the only config clearing the |t|>=2 fold bar at 6 *and* 12
-    folds (`TSMOM_VALIDATION.md`).
-  - A higher-power **return-level test** — Newey-West HAC t-stat +
-    stationary-bootstrap Sharpe CI (`analysis/significance.py`) — agreed SOL
-    lb=720 was the genuine name (`TSMOM_SIGNIFICANCE_FINDINGS.md`).
-  - The **universe study** (`run_tsmom_universe.py`) *refuted* the textbook
-    "just add more assets" fix: on 11 coins the naive pool (t=0.54) is far weaker
-    than the 3-major book (t=2.19) — crypto momentum is asset-heterogeneous
-    (SOL/ETH/AVAX carry it; LTC is *anti*-momentum, wf t=-2.74)
-    (`TSMOM_UNIVERSE_FINDINGS.md`).
-  - **Funding** (the holding cost the turnover-only screen missed for a ~97%-in
-    book) is now modelled (`funding_bps`); SOL survives realistic funding,
-    breaking only near a worst-case ~0.7 bp/8h (`TSMOM_FUNDING_FINDINGS.md`).
-  - **The breakthrough — rebalance cadence.** The screen re-targeted *hourly*
-    (~66× turnover/yr), churning the book on vol noise. Rebalancing **daily**
-    (`TsmomParams.rebalance`) — the only economically sane choice live — roughly
-    *doubles* net Sharpe and flips the verdict to **significant on both
-    frameworks**: return-level ETH p=0.015, SOL p=0.007, **3-major book p=0.008**
-    (all bootstrap CIs exclude zero, net of 1 bp/8h funding); fold test SOL
-    (t=2.18) and BTC (t=2.02) pass at 12 folds where hourly passed *none*
-    (`TSMOM_REBALANCE_FINDINGS.md`).
-  - **Deployable config: lb=720, vol-target 20%, leverage cap 1.0, rebalance
-    daily, on the 3 majors** (SOL strongest, ETH significant, BTC the laggard) —
-    the cap barely binds (avg exposure ~0.32×, so 1.0 keeps Sharpe 1.14 vs 1.15
-    at 2.0 with no liquidation risk; the −19% max-DD is leverage-invariant,
-    `TSMOM_SIZING_FINDINGS.md`) —
-    the first config to clear the project's bars on the *pooled* book. Deploy
-    stance: measured size, monitor realised funding against the ~0.7 bp/8h
-    break-even. Multi-horizon blending (`TsmomParams.lookbacks`) is available but
-    dilutes the clean-momentum winners. (`run_tsmom_compare.py`,
-    `run_tsmom_validate.py`, `run_tsmom_universe.py`, `run_tsmom_significance.py`.)
-- **Delta-neutral funding-rate arb (`strategy/funding_arb.py`) — refuted at real
-  costs.** Mean funding (~0.14-0.23 bp/interval on OKX BTC/ETH/SOL) is far below
-  the ~30 bp two-leg round-trip cost, so threshold entry churns and bleeds ~-12%
-  APR; only a hold-forever variant could work, and its 1.5-2.5% gross carry dies
-  under borrow cost. (`data/download_funding.py`, `results/FUNDING_ARB_FINDINGS.md`.)
-- **BTC-ETH Kalman statistical arbitrage (`strategy/stat_arb.py`) — refuted on 1h.**
-  The Kalman dynamic-hedge-ratio / z-score machinery is correct (profitable on
-  synthetic cointegrated data), but on real BTC-ETH 1h every config loses
-  (OOS Sharpe -0.6 to -8.9): the pair doesn't mean-revert fast enough to beat
-  two-leg costs. Would need finer frequency or a cointegration gate.
-  (`run_statarb_compare.py`, `results/STATARB_FINDINGS.md`.)
-- **Cross-sectional momentum — XSMOM (`strategy/xsmom.py`) — refuted.** The
-  dollar-neutral complement to TSMOM (rank the universe daily, long top-N / short
-  bottom-N). On the same 11-asset universe and significance machinery: the
-  dollar-neutral book is not significant at any lookback (best HAC p=0.17) with
-  73–85% drawdowns (the short leg is toxic — crypto losers squeeze); the
-  long-only variant (Sharpe 0.95) is statistically *indistinguishable from
-  equal-weight buy & hold* (0.88) — just long-crypto beta, no selection edge —
-  with a −86% drawdown. Timing the trend works on crypto (TSMOM, −19% DD);
-  ranking names against each other does not. (`run_xsmom_compare.py`,
-  `results/XSMOM_FINDINGS.md`.)
+The recurring lesson: **high-turnover strategies on 1h crypto bars are
+cost-dominated.** The one survivor is directional and only becomes significant
+once turnover is cut to a realistic daily rebalance. Richer data (implied vol,
+funding-as-sentiment, on-chain) adds at most a small, non-additive tilt — see
+[`NEW_DATA_SOURCES_FINDINGS.md`](NEW_DATA_SOURCES_FINDINGS.md).
 
-- **Alternative data beyond price bars (`NEW_DATA_SOURCES_FINDINGS.md`) — one
-  small signal, two refutations.** Three free/keyless feeds, same HAC/bootstrap/
-  holdout discipline. **Implied vol (Deribit DVOL, `data/download_dvol.py`)** is
-  the one *genuine* signal — high/rising IV predicts a positive next-day BTC
-  return (HAC t≈2.5–2.9, p<0.02; the crypto VIX-spike-rebound effect), but folding
-  it into TSMOM (`strategy/iv_overlay.py`, `run_iv_overlay_compare.py`) is
-  Sharpe-neutral (±0.04): r²<1% is too small to lift a book already vol-targeting
-  on the correlated realised vol. **Funding-as-sentiment** (multi-year history via
-  keyless Binance Vision dumps, `data/download_funding_history.py`) has zero
-  next-day predictive power (all p>0.5) — refuted. **On-chain** (Coin Metrics
-  community API, `data/download_onchain.py`; Glassnode needs a key) — MVRV and
-  exchange net-flow do not survive once a one-day on-chain look-ahead is removed
-  (the leak had manufactured a wrong-signed "alpha"). The deploy gate PASSES with
-  or without the DVOL overlay (`analysis/tsmom_gate.py --iv-overlay`).
+---
 
-The recurring lesson: high-turnover strategies on 1h crypto bars are
-cost-dominated. The one survivor (TSMOM) is directional and only becomes
-significant once turnover is cut to a realistic *daily* rebalance — the same
-cost discipline that killed the others is what reveals its edge. Even then,
-naive breadth (more coins) adds cost faster than alpha; the edge lives in the
-3 majors at a long lookback. Richer data (implied vol, funding, on-chain) adds at
-most a small, non-additive tilt — price-based trend timing remains the edge.
+## Architecture at a glance
 
-### Forward test on Bybit testnet, then go live
-```bash
-python run_forward_test.py --duration-hours 48
-# set TESTNET=false in .env, review LIVE_CHECKLIST.md, then:
-python run_live.py
+```mermaid
+flowchart TD
+    subgraph Data["Data layer"]
+        DL["download_binance / download_dvol /\ndownload_funding* / download_onchain"]
+        CACHE[("data/cache/*.csv\n(real OHLCV, gitignored)")]
+        CSV["csv_loader.py"]
+        FETCH["fetcher.py (CCXT, live)"]
+        SYN["synthetic.py (GBM / GARCH)"]
+        DL --> CACHE --> CSV
+    end
+
+    subgraph Strategy["Strategy layer"]
+        IND["indicators.py"]
+        SIG["signals.py (EMA cross)"]
+        TSMOM["tsmom.py ✅ survivor"]
+        OTHERS["xsmom / funding_arb /\nstat_arb / iv_overlay"]
+    end
+
+    subgraph Eval["Backtest + validation"]
+        ENGINE["backtest/engine.py\n(event-driven, costs, MTM)"]
+        OPT["backtest/optimizer.py\n(grid + walk-forward)"]
+        SIGNIF["analysis/significance.py (HAC, bootstrap)"]
+        GATE["analysis/edge_gate.py\nanalysis/tsmom_gate.py\n(go / no-go)"]
+        REPORT["analysis/report, montecarlo,\nportfolio, sensitivity"]
+    end
+
+    subgraph Live["Live + risk"]
+        RISK["risk/manager.py\n(sizing, heat, breakers)"]
+        BROKER["execution/broker.py (Bybit)"]
+        TRADER["live/trader.py + state.py"]
+    end
+
+    subgraph UI["Interfaces"]
+        APP["app.py (FastAPI)"]
+        STATIC["static/ dashboard"]
+        RUNS["run_*.py scripts"]
+    end
+
+    CSV --> ENGINE
+    FETCH --> ENGINE
+    SYN --> ENGINE
+    CSV --> TSMOM
+    IND --> SIG --> ENGINE
+    TSMOM --> SIGNIF --> GATE
+    ENGINE --> OPT
+    ENGINE --> REPORT
+    RISK --> ENGINE
+    RISK --> TRADER
+    BROKER --> TRADER
+    SIG --> TRADER
+    GATE --> APP
+    TSMOM --> APP
+    APP --> STATIC
+    RUNS --> ENGINE
+    RUNS --> TSMOM
 ```
-`run_live.py` executes the legacy EMA-cross strategy, whose edge gate currently
-fails. For the validated TSMOM book, refresh `data/cache`, preview one daily
-rebalance, then execute on testnet:
-```bash
-python3 run_tsmom_live.py
-python3 run_tsmom_live.py --execute
-```
-Mainnet TSMOM execution additionally requires `--mainnet --confirm-live YES`.
 
-### Web dashboard (FastAPI)
+Full detail in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Quick start
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # API keys only needed for live / CCXT fetch
+```
+
+### 1. Get real data (keyless, no API key)
+
+```bash
+python -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT --start 2021-01-01
+# → data/cache/{BTC,ETH,SOL}_USDT_USDT_1h.csv  (gitignored, reproducible)
+```
+
+### 2. See the validated TSMOM result
+
+```bash
+python run_tsmom_significance.py --funding_bps 1.0      # HAC + bootstrap on the book
+python run_tsmom_holdout.py                             # recent-N-month holdout vs buy&hold
+python -m analysis.tsmom_gate                           # programmatic deploy gate (exit 0 = PASS)
+python run_tsmom_signal.py --equity 10000               # today's target positions per leg
+```
+
+### 3. Run the dashboard
+
 ```bash
 pip install fastapi "uvicorn[standard]"
-python -m uvicorn app:app --host 127.0.0.1 --port 8080   # then open http://localhost:8080
+python -m uvicorn app:app --host 127.0.0.1 --port 8080
+# open http://localhost:8080 → "TSMOM Signal" tab
 ```
-Tabs: live forward testing, EMA backtest/optimization, and a **TSMOM Signal** tab
-that surfaces the validated survivor — today's target positions, the historical
-book equity curve, and the deploy-gate verdict. Backing endpoints (read the
-cached real OHLCV, place no orders):
-- `GET /api/tsmom/signal?equity=10000` — today's per-leg targets for the 3-major book
-- `GET /api/tsmom/backtest` — book equity curve + headline metrics
-- `GET /api/tsmom/gate` — programmatic PASS/FAIL (return-level book + SOL fold bars)
+
+### 4. (Optional) explore the EMA engine on real data
+
+```bash
+python run_backtest_csv.py --dir data/cache \
+  --symbols BTC/USDT:USDT ETH/USDT:USDT SOL/USDT:USDT --mc 1000
+python run_real_compare.py --dir data/cache            # chronological IS/OOS, fixed configs
+```
+
+### 5. Forward test, then go live (read [LIVE_CHECKLIST.md](LIVE_CHECKLIST.md) first)
+
+```bash
+python run_forward_test.py --duration-hours 48         # Bybit testnet
+# set TESTNET=false in .env, pass the checklist, then:
+python run_live.py
+```
 
 ---
 
-## Strategy
-
-### Entry (all conditions must hold)
-| Condition | Long | Short |
-|-----------|------|-------|
-| EMA crossover | Fast EMA(20) crosses above Slow EMA(50) | crosses below |
-| HTF trend filter | Price > 4h-resampled EMA(200) | Price < it |
-| RSI timing | RSI(14) 40–65 (relaxed to 75 in strong trend) | 35–60 (relaxed to 25) |
-| Volume | Volume / 20-bar avg > 1.0 | same |
-| ADX (optional, on) | ADX(14) > 25 (trending) | same |
-| Volatility filter | ATR%-rank ≤ 0.80 (skip vol spikes) | same |
-| Min-edge guard | TP move ≥ 6× est. round-trip cost | same |
-
-### Exit
-- **Partial TP**: 50% at 1.5R (maker limit), remainder trails toward 2.0R
-- **Adaptive ATR stop**: 1.5×/2.0×/2.5× ATR in low/mid/high-vol regimes
-- **Trailing stop**: to breakeven after 2R, then trails at 1× ATR
-- **Signal flip / max-hold (optional, off)** market exits
-
-### Risk management
-| Parameter | Value |
-|-----------|-------|
-| Risk per trade | 1% of equity |
-| Max open positions | 3 |
-| Daily-loss / max-DD circuit breakers | −3% / −10% |
-| Portfolio heat cap | 3% total open risk |
-| Consecutive-loss pause | 4 losses → 7-day cooldown |
-| Correlation discount | −50% size per correlated open position |
-| ADX size scaling | up to 1.5× in strong trends |
-
-Position size = `(equity × 0.01 × adx_scale × corr_discount) / stop_distance`, so a stop-out costs ≈ 1% of equity (before scaling).
-
----
-
-## Cost realism (read this before trusting any backtest number)
+## Cost realism — read before trusting any number
 
 The backtester models the costs a live Bybit account actually pays:
 
-- **Fees** — taker 5.5 bps on entries and market exits (SL/signal/eod); maker 2.0 bps on resting take-profit limit exits.
-- **Funding** — charged on notional at 00:00/08:00/16:00 UTC for each window held (≈1 bp/8h, conservative two-sided drag). 53% of trades cross ≥1 window.
-- **Mark-to-market equity** — equity is sampled every bar (incl. unrealised PnL), so reported drawdown reflects open-position risk, not just realised closes.
+- **Fees** — taker 5.5 bps on entries and market exits (SL / signal / EOD);
+  maker 2.0 bps on resting take-profit limit exits.
+- **Funding** — charged on notional at 00:00 / 08:00 / 16:00 UTC for each window
+  held (≈ 1 bp/8h, conservative two-sided drag). Crucial for a near-always-in
+  book like TSMOM; the original turnover-only screen missed it.
+- **Mark-to-market equity** — equity is sampled every bar, so reported drawdown
+  reflects open-position risk.
 
-**Impact** (10 seeds, 365 d, synthetic): realistic costs cut net return from **+1.36% to ~+0.05%** — costs dominate this strategy's thin edge. Treat any fee-free result as an upper bound.
+**Use `sharpe_daily`, not `sharpe`.** The per-trade Sharpe annualises by
+√(trades/yr) and overstates ~6× because a selective strategy is only ~2–3% in
+the market. `metrics()` reports both; `sharpe_daily` (calendar daily returns,
+√365) is the comparable number.
 
-**Use `sharpe_daily`, not `sharpe`.** The per-trade Sharpe annualises by √(trades/yr) and overstates ~6× because the strategy is only ~2–3% in the market. `metrics()` reports both; `sharpe_daily` (calendar daily returns, √365) is the comparable number.
-
-Configure costs in `config/settings.py` (`TAKER_FEE_BPS`, `MAKER_FEE_BPS`, `FUNDING_BPS`) to match your fee tier.
-
----
-
-## Evaluation tooling
-
-- `analysis/benchmark.py` — multi-seed harness on the **real engine**; `generator="gbm"` (random walk, measures cost drag) or `"realistic"` (GARCH vol clustering + momentum/mean-reversion + fat tails, tests strategy logic).
-- `analysis/significance.py` — return-level significance: Newey-West (HAC) t-stat on the mean, annualised Sharpe, and a stationary-bootstrap Sharpe CI. The higher-power complement to `edge_gate`'s conservative across-fold Sharpe t-ratio. (`run_tsmom_significance.py` applies it to TSMOM.)
-- `analysis/tsmom_gate.py` — programmatic go/no-go for TSMOM (the `edge_gate` analog for the deployable book): PASS iff the 3-major book is return-level significant AND SOL clears the fold |t|≥2 bar, net of funding. `python3 -m analysis.tsmom_gate` (exit 0 = PASS).
-- `analysis/montecarlo.py` — bootstrap the trade sequence → return/maxDD distribution, P(loss), P(maxDD > threshold).
-- `analysis/portfolio.py` — combine per-symbol results into a portfolio view (summed equity, return correlation, diversification benefit).
-- `backtest/optimizer.py` — grid search + walk-forward; default objective is `sharpe_daily`.
-
-> Synthetic data cannot validate genuine alpha (a trend strategy can't have edge on a random walk). For real edge measurement, backtest on real history via `run_backtest_csv.py`. Avoid tuning parameters to synthetic results — that's overfitting.
+> ⚠️ Synthetic data cannot validate genuine alpha (a trend strategy can't have
+> edge on a random walk). Measure real edge on real history via
+> `run_backtest_csv.py` / the TSMOM runners. Do not tune parameters to synthetic
+> results — that is overfitting, and this project's own findings warn against it
+> repeatedly.
 
 ---
 
-## Project structure
+## All scripts explained
 
+### Entry points / interfaces
+
+| Script | Purpose |
+|--------|---------|
+| `app.py` | FastAPI dashboard — EMA backtest/optimize, live forward tester, TSMOM Signal tab. See [API.md](API.md). |
+| `run_live.py` | Start the live Bybit trading loop (EMA strategy). |
+| `run_forward_test.py` | Time-boxed forward test on Bybit testnet. |
+| `run_backtest.py` | EMA backtest via the live-fetcher path (synthetic or fetched). |
+| `run_backtest_csv.py` | EMA backtest on real CSV/Parquet; `--mc N` Monte Carlo, multi-symbol portfolio summary. |
+| `run_dryrun.py` / `run_dryrun_multi.py` | Regime-switching GBM synthetic dry run with a MockBroker (no API key). |
+
+### TSMOM (the survivor) — validation suite
+
+| Script | Purpose |
+|--------|---------|
+| `run_tsmom_compare.py` | Sweep lookbacks; per-asset and pooled net performance. |
+| `run_tsmom_validate.py` | Multi-fold walk-forward fold-stability t-test (`--folds`, `--rebalance`, `--funding_bps`). |
+| `run_tsmom_significance.py` | Newey-West HAC + stationary-bootstrap Sharpe CI on the book. |
+| `run_tsmom_portfolio.py` | Pooled equal-capital 3-major book equity + diversification read. |
+| `run_tsmom_universe.py` | Universe-widening study (11 coins) — *refutes* "just add more assets." |
+| `run_tsmom_signal.py` | Print today's per-leg target positions for a given equity. |
+| `run_tsmom_holdout.py` | Most-conservative test: locked config over the recent N months vs buy & hold. |
+| `run_monthly_reopt.py` | **Continuous walk-forward re-optimisation** — download 2y, tune on 18mo IS, validate on 6mo OOS, gate, and (if it clears) rewrite `config/settings.py` + commit. `--dry-run` previews; `--force` overrides the drift alert. |
+
+#### Continuous re-optimisation (`run_monthly_reopt.py`)
+
+The deployable TSMOM params live in **one place** — `TSMOM_DEPLOY_PARAMS` in
+`config/settings.py` (every consumer builds its `TsmomParams` from it). Markets
+evolve, so this script is meant to run monthly (cron / CI) and keep that config
+honest without manual re-tuning:
+
+1. Downloads the latest **2 years** of 1h data for BTC/ETH/SOL (best-effort —
+   falls back to the cache if offline).
+2. Holds out the most recent **6 months (OOS)**; tunes lookback + vol-target on
+   the **18 months (IS)** before it (grid search, max portfolio Sharpe). IS and
+   OOS never overlap, and OOS is looked at *once*, as validation.
+3. Applies the new config **only if** OOS Sharpe > 0.5 **and** the existing
+   deploy gate (`analysis/tsmom_gate.py`) passes on the full 2-year book.
+4. **Stability alert:** if any param drifts > 20% from the live value, the run is
+   *flagged for human review* and **not** auto-applied (re-run with `--force`).
+5. Logs every run to `reopt_history.csv` (tracked in git) — the audit trail the
+   dashboard's **Parameter Drift** chart (TSMOM tab) plots over time.
+
+```bash
+python run_monthly_reopt.py --dry-run     # preview: change nothing, make no commit
+python run_monthly_reopt.py               # full monthly run (download → tune → gate → commit)
+python run_monthly_reopt.py --no-download --force   # cached data; apply despite a drift flag
 ```
-trader/
-├── config/{settings,validate}.py   # parameters + pre-launch config validation
-├── data/
-│   ├── fetcher.py                  # CCXT OHLCV fetcher (lazy ccxt import)
-│   ├── csv_loader.py               # CSV/Parquet loader (no ccxt)
-│   └── synthetic.py                # GBM + realistic (GARCH/momentum/fat-tail) generators
-├── strategy/{indicators,signals}.py
-├── risk/manager.py                 # sizing, heat, correlation, circuit breakers
-├── backtest/{engine,optimizer,forward_sim}.py   # engine models fees+funding+MTM
-├── analysis/{benchmark,montecarlo,portfolio,report,sensitivity}.py
-├── execution/broker.py             # Bybit order execution (lazy ccxt import)
-├── live/{trader,state}.py          # live loop (injectable broker) + state persistence
-├── run_backtest.py / run_backtest_csv.py / run_forward_test.py / run_live.py
-└── LIVE_CHECKLIST.md               # pre-launch go/no-go (READ before live)
-```
 
----
+### Refuted strategies — screens (kept for the record)
 
-## Live trading parity (important)
+| Script | Purpose |
+|--------|---------|
+| `run_xsmom_compare.py` | Cross-sectional momentum screen — refuted (just beta, −86% DD). |
+| `run_funding_compare.py` | Funding-rate arb screen — refuted (funding ≪ cost). |
+| `run_statarb_compare.py` | BTC–ETH Kalman stat-arb screen — refuted (no fast 1h reversion). |
+| `run_iv_overlay_compare.py` | DVOL implied-vol overlay on TSMOM — Sharpe-neutral (validated but OFF). |
 
-The live trader and backtest engine share signal generation and risk logic, but **two differences remain**:
+### EMA-engine analysis / robustness
 
-- **No partial TP in live** — `live/trader.py` places a single full-size TP; the backtest uses partial TP. Results will diverge. Either implement reduce-only TP1 management (and test on testnet) or backtest with `partial_tp_enable=False`.
-- Live trailing uses the latest close (vs. bar high/low in backtest) — minor.
-- Accepted EMA limit entries remain pending until Bybit reports a filled
-  position; stale unfilled orders are cancelled after five minutes.
-- Exchange position-query failures preserve local state and block lifecycle
-  changes until the exchange is reachable again.
+| Script | Purpose |
+|--------|---------|
+| `run_real_compare.py` | Chronological IS/OOS across *fixed* configs (no grid search → no overfit); `--rolling N` for WFO folds. |
+| `run_trail_optimize.py` | Walk-forward optimisation of trailing-stop params. |
+| `run_adx_compare.py` | ADX-filter on/off comparison. |
+| `run_robustness.py` | Parameter-sensitivity sweep (flags overfitting-prone params). |
+| `test_engine.py` | Quick engine smoke test. |
 
-ADX size scaling and the consecutive-loss / per-symbol-daily-loss breakers are now wired into live. See `LIVE_CHECKLIST.md §7` for the full list.
+### Data downloaders (`data/`)
+
+| Module | Source | Notes |
+|--------|--------|-------|
+| `download_binance.py` | Binance Vision mirror | Keyless OHLCV, works under geo-restriction; the primary real-data path. |
+| `download_dvol.py` | Deribit | DVOL implied-vol index (the "crypto VIX"), BTC + ETH only. |
+| `download_funding.py` | OKX | Funding history; public window ~3 months. |
+| `download_funding_history.py` | Binance Vision | Keyless monthly funding dumps back to 2020 (multi-year). |
+| `download_onchain.py` | Coin Metrics community | Keyless MVRV / exchange flows / active addresses. |
+
+### Analysis library (`analysis/`)
+
+| Module | Purpose |
+|--------|---------|
+| `significance.py` | Newey-West HAC t-stats, annualised Sharpe, stationary-bootstrap Sharpe CI, HAC OLS slope test. |
+| `edge_gate.py` | Programmatic go/no-go for the EMA strategy (across-fold Sharpe t-ratio). |
+| `tsmom_gate.py` | Programmatic go/no-go for the TSMOM book (book HAC + SOL fold). `--iv-overlay`. |
+| `benchmark.py` | Multi-seed harness on the real engine (`gbm` vs `realistic` generators). |
+| `montecarlo.py` | Bootstrap the trade sequence → return / maxDD distribution, P(loss). |
+| `portfolio.py` | Combine per-symbol results into a portfolio view (correlation, diversification). |
+| `sensitivity.py` | Parameter-sensitivity analysis. |
+| `report.py` | Plotly HTML report (equity, drawdown, PnL histogram, monthly heatmap). |
+| `signal_funnel.py` | Per-filter pass/cumulative counts — *why so few trades?* |
+| `regime_breakdown.py` | Per-year net PnL vs buy & hold; flags thin (<10-trade) buckets. |
+| `signal_research.py` | Predictor research (next-day return HAC slope tests for alt-data). |
+| `export.py` | Trades → DataFrame / CSV. |
 
 ---
 
 ## Testing
 
 ```bash
-python -m pytest tests/ -q     # 231 tests, ~6s
+python -m pytest tests/ -q       # ~400 tests
 ```
+
+The suite covers indicators, signals, risk manager, backtest engine, optimizer,
+every strategy module, the significance/gate tooling, data loaders, and live
+trader parity (with an injected `MockBroker`).
+
+---
+
+## Live-trading parity (important)
+
+The live trader and backtest engine share signal generation and risk logic, but
+known differences remain — most importantly **no partial TP in live**
+(`live/trader.py` places a single full-size TP). Either implement reduce-only
+TP1 management on testnet, or backtest with `partial_tp_enable=False` to match.
+See `LIVE_CHECKLIST.md §7` for the full parity list, and note that **the live
+trader still runs the EMA strategy — deploying TSMOM requires a daily-rebalance
+execution loop** (documented as the next step in [RUNBOOK.md](RUNBOOK.md)).
 
 ---
 
 ## Risk disclosure
 
-⚠️ Live mode trades real money. Crypto is highly volatile and past backtest performance — even net of modeled costs — does not guarantee future results. Start on testnet, then small sizes. Never risk more than you can afford to lose.
+⚠️ Live mode trades real money. Crypto is highly volatile and past backtest
+performance — even net of modeled costs — does not guarantee future results.
+Start on testnet, then small sizes. Never risk more than you can afford to lose.
