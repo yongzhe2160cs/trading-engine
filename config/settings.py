@@ -29,6 +29,34 @@ HIGHER_TF = "4h"  # higher-TF trend filter
 LOOKBACK_DAYS = 365  # history to fetch for backtest
 
 
+# Symbol-naming helpers. Cached OHLCV and most research scripts key the universe
+# by a filesystem-safe form ("BTC_USDT_USDT", file BTC_USDT_USDT_1h.csv) rather
+# than the ccxt form ("BTC/USDT:USDT"). Derive both from SYMBOLS so the universe
+# is defined in exactly one place.
+def to_cache_key(symbol: str) -> str:
+    """ccxt symbol → cache/file key. 'BTC/USDT:USDT' → 'BTC_USDT_USDT'."""
+    return symbol.replace("/", "_").replace(":", "_")
+
+
+def base_asset(symbol: str) -> str:
+    """Base-asset ticker from either symbol form. 'BTC/USDT:USDT' → 'BTC'."""
+    return symbol.replace("/", "_").split("_")[0]
+
+
+# Cache/file-key form of the traded universe (the "majors" book BTC/ETH/SOL).
+MAJORS = [to_cache_key(s) for s in SYMBOLS]
+# The SOL leg — the validated TSMOM edge (see analysis.tsmom_gate fold test).
+SOL_KEY = to_cache_key("SOL/USDT:USDT")
+# Base-asset ticker per cache key, e.g. {"BTC_USDT_USDT": "BTC", ...}.
+BASE_ASSETS = {key: base_asset(key) for key in MAJORS}
+# Deribit DVOL implied vol is published for BTC and ETH only (no SOL series), so
+# the IV overlay maps only those legs to their DVOL ticker.
+DVOL_AVAILABLE = ("BTC", "ETH")
+DVOL_BASE_ASSETS = {k: v for k, v in BASE_ASSETS.items() if v in DVOL_AVAILABLE}
+# Default benchmark symbol for relative-performance studies (ccxt form).
+BENCHMARK_SYMBOL = SYMBOLS[0]
+
+
 # ---------------------------------------------------------------------------
 # Strategy parameters (tuned via walk-forward optimisation)
 # ---------------------------------------------------------------------------

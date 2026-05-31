@@ -28,16 +28,22 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import (
+    TIMEFRAME,
+    TAKER_FEE_BPS,
+    SLIPPAGE_BPS,
+    FUNDING_BPS,
+    TSMOM_DEPLOY_PARAMS,
+    MAJORS,
+    DVOL_BASE_ASSETS as DVOL_FOR,
+)
 from data.csv_loader import load_multiple_csv
 from data.download_dvol import load_dvol_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from strategy.iv_overlay import tsmom_net_returns_iv
 from analysis.significance import significance_report, annualised_sharpe
 
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
-DVOL_FOR = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}  # SOL has no DVOL
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(**TSMOM_DEPLOY_PARAMS)
 
 
 def load_dvols():

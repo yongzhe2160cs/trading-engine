@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from config.settings import to_cache_key
 from data.csv_loader import load_ohlcv_csv
 from strategy.stat_arb import StatArbParams, backtest_stat_arb
 
@@ -48,8 +49,8 @@ def main():
     args = ap.parse_args()
 
     d = Path(args.dir)
-    btc = load_ohlcv_csv(d / f"BTC_USDT_USDT_{args.timeframe}.csv")["close"]
-    eth = load_ohlcv_csv(d / f"ETH_USDT_USDT_{args.timeframe}.csv")["close"]
+    btc = load_ohlcv_csv(d / f"{to_cache_key('BTC/USDT:USDT')}_{args.timeframe}.csv")["close"]
+    eth = load_ohlcv_csv(d / f"{to_cache_key('ETH/USDT:USDT')}_{args.timeframe}.csv")["close"]
     common = btc.index.intersection(eth.index)
     btc, eth = btc.loc[common], eth.loc[common]
 

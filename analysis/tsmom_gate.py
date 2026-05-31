@@ -31,14 +31,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS, TSMOM_DEPLOY_PARAMS
+from config.settings import (
+    TIMEFRAME,
+    TAKER_FEE_BPS,
+    SLIPPAGE_BPS,
+    FUNDING_BPS,
+    TSMOM_DEPLOY_PARAMS,
+    MAJORS,
+    SOL_KEY as SOL,
+    DVOL_BASE_ASSETS,
+)
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns, backtest_tsmom
 from analysis.significance import significance_report
 from analysis.edge_gate import verdict_from_sharpes
 
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
-SOL = "SOL_USDT_USDT"
 # Built from TSMOM_DEPLOY_PARAMS so the gate always judges the live re-optimised config.
 # cast: TSMOM_DEPLOY_PARAMS is a loosely-typed config dict (int + float values); the
 # cast lets the typed TsmomParams fields accept it without widening every value to float.
@@ -70,7 +77,7 @@ def _net(s, df, params, fee_bps, slippage_bps, funding_bps, iv_overlay, sentimen
         from data.download_dvol import load_dvol_csv
         from strategy.iv_overlay import tsmom_net_returns_iv
 
-        cur = {"BTC_USDT_USDT": "BTC", "ETH_USDT_USDT": "ETH"}.get(s)
+        cur = DVOL_BASE_ASSETS.get(s)
         if cur:
             try:
                 dvol = load_dvol_csv(cur, "1h")["dvol_close"]

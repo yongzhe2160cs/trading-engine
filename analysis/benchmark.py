@@ -16,6 +16,7 @@ import argparse
 import numpy as np
 
 from backtest.engine import run_backtest
+from config.settings import BENCHMARK_SYMBOL
 from data.synthetic import make_gbm_series, make_realistic_series
 
 # Back-compat alias: the original benchmark used regime-switching GBM.
@@ -55,7 +56,9 @@ def benchmark(
             kwargs["fee_bps"] = fee_bps
         if funding_bps is not None:
             kwargs["funding_bps"] = funding_bps
-        result = run_backtest(df, "BTC/USDT:USDT", params=params, risk_params=risk_params, **kwargs)
+        result = run_backtest(
+            df, BENCHMARK_SYMBOL, params=params, risk_params=risk_params, **kwargs
+        )
         m = result.metrics()
         if "error" in m:
             continue

@@ -42,16 +42,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
+from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, MAJORS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 
 # Wider liquid-perp universe (perp-label cache names). All have 1h history to
-# 2021-01-01 on the Binance public mirror.
-UNIVERSE = [
-    "BTC_USDT_USDT",
-    "ETH_USDT_USDT",
-    "SOL_USDT_USDT",
+# 2021-01-01 on the Binance public mirror. MAJORS (BTC/ETH/SOL) sourced from
+# config.settings so the two lists stay consistent.
+UNIVERSE = MAJORS + [
     "BNB_USDT_USDT",
     "XRP_USDT_USDT",
     "ADA_USDT_USDT",
@@ -61,7 +59,6 @@ UNIVERSE = [
     "DOT_USDT_USDT",
     "AVAX_USDT_USDT",
 ]
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 
 # A fold whose chosen book is empty falls back to the full universe; a leg needs
 # this many in-market bars before its past Sharpe is trusted for filtering.
