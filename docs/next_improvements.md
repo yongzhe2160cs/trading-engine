@@ -5676,3 +5676,103 @@ for kurtosis=25, the Kelly discount factor should be approximately `1 / (1 + κ/
 - Kelly criterion / Kelly (1956, Bell System Technical Journal): <https://www.science.org/doi/10.1126/science.7.5.3391>
 - Fat-tail Kelly adjustment / MacLean, Thorp & Ziemba (2011) The Kelly Capital Growth Investment Criterion: practitioner reference
 - Carry-adjusted momentum sizing / Koijen et al. (2018, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X18300807>
+
+---
+
+## Study MMMM — Exchange fee tier optimization (VIP tier impact on net Sharpe)
+
+### Why (research grounding)
+Bybit uses a volume-tiered fee schedule: higher 30-day trading volume → lower
+maker and taker fees. The study KKK (cost decomposition) found exchange fees are
+likely the largest cost component. If the strategy could achieve VIP1 or VIP2 tier
+by trading sufficient volume, the fee reduction would directly improve the net Sharpe.
+
+**Bybit fee tiers (approximate, 2024):**
+| Tier | Maker Fee | Taker Fee | 30d volume threshold |
+|---|---|---|---|
+| Standard | 0.020% | 0.055% | — |
+| VIP1 | 0.016% | 0.040% | $1M |
+| VIP2 | 0.012% | 0.035% | $5M |
+| VIP3 | 0.008% | 0.030% | $10M |
+
+At the current AUM ($100k), the monthly trading volume is approximately:
+`AUM × 365/12 × 2 × 3 assets ≈ $100k × 60 rebalances/year × 2 (round-trip) / 12 ≈ $1M/month`.
+This puts the strategy at approximately VIP1 tier — but only if the AUM is $100k.
+At $50k AUM, the volume may not reach VIP1.
+
+This study computes: what AUM is needed to reach each VIP tier, and what is the
+net Sharpe improvement at each tier?
+
+### Mechanism
+1. Compute monthly trading volume as a function of AUM: `vol_monthly = AUM × turnover_monthly`.
+   Turnover rate from the backtest: `annualised_turnover / 12 / 3_assets × 2 (round-trip)`.
+2. Find the AUM threshold for each VIP tier: `AUM_vip1 = $1M / turnover_monthly`.
+3. Run Study TT's cost sensitivity for each fee schedule.
+4. Report: the AUM threshold for each tier, the net Sharpe at each tier, and
+   the Sharpe improvement from Standard to VIP3.
+
+### Files (research only)
+- `analysis/research/research_fee_tiers.py` — volume computation, tier thresholds,
+  net Sharpe by tier; writeup `analysis/research_fee_tiers.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — computation study. Acceptance bar: produce a table of
+  `{VIP_tier, AUM_threshold, net_Sharpe, Sharpe_improvement_vs_standard}` with
+  an explicit recommendation: "Recommend targeting [tier] once AUM exceeds $X."
+- **Fee schedule verification:** the exact fee schedule must be verified against
+  the current Bybit fee documentation at the time of the study; the study must
+  note that fee schedules change over time.
+- **Deliverable:** "Achieving VIP[N] status requires $X AUM. The net Sharpe
+  improvement from Standard to VIP[N] is +Y Sharpe points."
+
+---
+
+## Study NNNN — Synthetic return perturbation stress test
+
+### Why (research grounding)
+The Monte Carlo simulation (Study FF) generates *new* return paths from the fitted
+distribution. A complementary test is to **perturb the existing backtest returns**
+by small amounts and observe how the Sharpe changes. This answers: "How sensitive
+is the reported Sharpe to the exact observed returns?"
+
+Specifically, adding i.i.d. Gaussian noise `ε ~ N(0, σ_noise)` to each daily return
+and recomputing the Sharpe tells us whether the backtest result is robust to small
+data perturbations. If the Sharpe drops by 0.3 when σ_noise = 0.5% (half the daily
+vol), the result is fragile; if it remains stable, the result is robust.
+
+This is the "Sharpe robustness to observation noise" test — relevant because:
+1. The observed returns contain microstructure noise (the actual returns would be
+   slightly different on any given day due to bid-ask bounce).
+2. It provides a simple, fast alternative to the full bootstrap (Study BB) for
+   quick robustness checks.
+
+### Mechanism
+For N ∈ {100, 500, 1000} noise-injection iterations: add i.i.d. `N(0, σ_noise)`
+noise to each daily return, recompute the portfolio Sharpe. Sweep
+`σ_noise ∈ {0.1%, 0.2%, 0.5%, 1.0%, 2.0%}` (expressed as daily vol). Report the
+distribution of perturbed Sharpe values for each σ_noise level. Compute the
+"robustness" = fraction of noise trials where the perturbed Sharpe remains > 1.0.
+
+Also compute the "sensitivity coefficient" `dSR/dσ_noise` at σ_noise = 0, which
+quantifies the marginal sensitivity of the reported Sharpe to observation noise.
+
+### Files (research only)
+- `analysis/research/research_return_perturbation.py` — noise injection loop,
+  robustness fraction, sensitivity coefficient; writeup
+  `analysis/research_return_perturbation.md`.
+
+### Falsification / acceptance bar
+- **Robustness threshold:** at σ_noise = 0.5% (which is ≈ 2.5% of the daily vol),
+  the fraction of trials with Sharpe > 1.0 must be ≥ 80% to claim the result is
+  robust to observation noise. If < 80%, the Sharpe is noise-sensitive and the
+  true Sharpe may be materially lower than 1.35.
+- **Not an independent test:** the perturbation test is a complement to Study BB
+  (bootstrap CI), not a replacement. If the bootstrap CI already shows the lower
+  bound is > 0.5, the perturbation test is expected to confirm robustness.
+- **Deliverable:** "At σ_noise = 0.5%, X% of trials maintain Sharpe > 1.0. The
+  Sharpe is [robust/sensitive] to observation noise at this level."
+
+## Sources (this round)
+- Bybit fee schedule: practitioner reference (Bybit.com/en/fee)
+- Return perturbation robustness / practitioner: systematic trading robustness testing
+- Sensitivity analysis for backtests / Sullivan, Timmermann & White (1999, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00228>
