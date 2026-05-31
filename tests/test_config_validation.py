@@ -4,7 +4,7 @@ misconfiguration before a position is opened.
 """
 import pytest
 from config.settings import StrategyParams, RiskParams
-from config.validate import validate_config, ConfigError
+from config.validate import validate_config, validate_execution_config, ConfigError
 
 
 class TestValidateConfig:
@@ -105,6 +105,25 @@ class TestValidateConfig:
         issues = validate_config(StrategyParams(), rp)
         assert any("max_portfolio_heat" in i for i in issues)
 
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"risk_per_trade": 0},
+            {"risk_per_trade": float("nan")},
+            {"max_open_trades": 0},
+            {"max_daily_loss": 0},
+            {"max_total_dd": -0.01},
+            {"min_rrr": 0},
+            {"max_symbol_daily_loss": float("inf")},
+            {"corr_discount": 1.1},
+            {"max_portfolio_heat": -0.01},
+            {"max_consec_losses": -1},
+        ],
+    )
+    def test_rejects_invalid_risk_controls(self, overrides):
+        issues = validate_config(StrategyParams(), RiskParams(**overrides))
+        assert any(issue.startswith("ERROR") for issue in issues)
+
     # ── Raise on error ─────────────────────────────────────────────────
     def test_raises_on_error_level(self):
         p = StrategyParams(ema_fast=50, ema_slow=20)  # ERROR
@@ -141,3 +160,35 @@ class TestHTFAdx:
         assert unchanged_htf > unchanged_1h, (
             "HTF ADX should have more unchanged bars (forward-fill) than 1h ADX"
         )
+
+
+class TestExecutionConfig:
+    def _issues(self, **overrides):
+        values = {
+            "order_type": "limit", "poll_interval_sec": 60,
+            "entry_order_ttl_sec": 300, "pending_close_ttl_sec": 300,
+            "slippage_bps": 5.0, "taker_fee_bps": 5.5,
+            "maker_fee_bps": 2.0, "funding_bps": 1.0,
+        }
+        values.update(overrides)
+        return validate_execution_config(**values)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"order_type": "stop"},
+            {"poll_interval_sec": 0},
+            {"entry_order_ttl_sec": -1},
+            {"pending_close_ttl_sec": 0},
+            {"slippage_bps": -1},
+            {"taker_fee_bps": float("nan")},
+            {"funding_bps": "bad"},
+        ],
+    )
+    def test_rejects_invalid_execution_controls(self, overrides):
+        assert any(issue.startswith("ERROR") for issue in self._issues(**overrides))
+
+    def test_raises_when_requested(self):
+        with pytest.raises(ConfigError):
+            validate_execution_config("stop", 60, 300, 300, 5, 5.5, 2, 1,
+                                      raise_on_error=True)

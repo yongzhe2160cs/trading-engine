@@ -5,6 +5,7 @@ Call validate_config() early in any entry-point script to catch
 misconfiguration before any order hits the exchange.
 """
 from __future__ import annotations
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -13,6 +14,53 @@ if TYPE_CHECKING:
 
 class ConfigError(ValueError):
     """Raised when validate_config finds ERROR-level issues and raise_on_error=True."""
+
+
+def _is_finite_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def validate_execution_config(
+    order_type: str,
+    poll_interval_sec: int,
+    entry_order_ttl_sec: int,
+    pending_close_ttl_sec: int,
+    slippage_bps: float,
+    taker_fee_bps: float,
+    maker_fee_bps: float,
+    funding_bps: float,
+    raise_on_error: bool = False,
+) -> list[str]:
+    """Validate live execution controls before constructing a trading loop."""
+    issues: list[str] = []
+
+    def err(msg: str) -> None:
+        issues.append(f"ERROR: {msg}")
+        if raise_on_error:
+            raise ConfigError(msg)
+
+    if order_type not in {"limit", "market"}:
+        err(f"order_type ({order_type!r}) must be 'limit' or 'market'")
+    for name, value in {
+        "poll_interval_sec": poll_interval_sec,
+        "entry_order_ttl_sec": entry_order_ttl_sec,
+        "pending_close_ttl_sec": pending_close_ttl_sec,
+    }.items():
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            err(f"{name} ({value!r}) must be a positive integer")
+    for name, value in {
+        "slippage_bps": slippage_bps,
+        "taker_fee_bps": taker_fee_bps,
+        "maker_fee_bps": maker_fee_bps,
+        "funding_bps": funding_bps,
+    }.items():
+        if not _is_finite_number(value) or value < 0:
+            err(f"{name} ({value!r}) must be finite and non-negative")
+    return issues
 
 
 def validate_config(
@@ -118,14 +166,31 @@ def validate_config(
             warn(f"regime_lookback ({lb}) is very short — may be noisy")
 
     # ── Risk params ────────────────────────────────────────────────────
-    if not (0 < rp.risk_per_trade <= 0.10):
-        warn(f"risk_per_trade ({rp.risk_per_trade:.1%}) is outside [0, 10%] "
-             "— review before going live")
-    if rp.max_daily_loss <= 0 or rp.max_daily_loss > 0.20:
-        warn(f"max_daily_loss ({rp.max_daily_loss:.1%}) is outside (0, 20%]")
+    if not _is_finite_number(rp.risk_per_trade) or rp.risk_per_trade <= 0:
+        err(f"risk_per_trade ({rp.risk_per_trade!r}) must be finite and > 0")
+    elif rp.risk_per_trade > 0.10:
+        warn(f"risk_per_trade ({rp.risk_per_trade:.1%}) > 10% — review before going live")
+    if not isinstance(rp.max_open_trades, int) or isinstance(rp.max_open_trades, bool) \
+            or rp.max_open_trades <= 0:
+        err(f"max_open_trades ({rp.max_open_trades!r}) must be a positive integer")
+    for name in ("max_daily_loss", "max_total_dd", "min_rrr", "max_symbol_daily_loss"):
+        value = getattr(rp, name)
+        if not _is_finite_number(value) or value <= 0:
+            err(f"{name} ({value!r}) must be finite and > 0")
+    if _is_finite_number(rp.max_daily_loss) and rp.max_daily_loss > 0.20:
+        warn(f"max_daily_loss ({rp.max_daily_loss:.1%}) > 20% — review before going live")
+    if _is_finite_number(rp.max_total_dd) and rp.max_total_dd > 0.50:
+        warn(f"max_total_dd ({rp.max_total_dd:.1%}) > 50% — review before going live")
+    if not _is_finite_number(rp.corr_discount) or not (0 <= rp.corr_discount <= 1):
+        err(f"corr_discount ({rp.corr_discount!r}) must be finite and in [0, 1]")
     mh = getattr(rp, "max_portfolio_heat", 0)
-    if mh > 0.10:
+    if not _is_finite_number(mh) or mh < 0:
+        err(f"max_portfolio_heat ({mh!r}) must be finite and >= 0")
+    elif mh > 0.10:
         warn(f"max_portfolio_heat ({mh:.1%}) > 10% — portfolio could sustain very large losses")
+    if not isinstance(rp.max_consec_losses, int) or isinstance(rp.max_consec_losses, bool) \
+            or rp.max_consec_losses < 0:
+        err(f"max_consec_losses ({rp.max_consec_losses!r}) must be a non-negative integer")
 
     # ── Cross-param consistency ────────────────────────────────────────
     if getattr(p, "adx_filter", False) and getattr(p, "adx_threshold", 25) > 50:

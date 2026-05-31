@@ -15,9 +15,10 @@ from datetime import datetime, timezone
 
 from config.settings import (
     SYMBOLS, TIMEFRAME, STRATEGY, RISK, POLL_INTERVAL_SEC, ENTRY_ORDER_TTL_SEC,
-    PENDING_CLOSE_TTL_SEC,
+    PENDING_CLOSE_TTL_SEC, ORDER_TYPE, SLIPPAGE_BPS, TAKER_FEE_BPS, MAKER_FEE_BPS,
+    FUNDING_BPS,
 )
-from config.validate import print_validation_report, ConfigError
+from config.validate import print_validation_report, validate_execution_config, ConfigError
 from data.fetcher import fetch_ohlcv
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
@@ -47,6 +48,16 @@ class LiveTrader:
     def __init__(self, symbols=SYMBOLS, timeframe=TIMEFRAME, testnet=True, broker=None):
         self.symbols   = symbols
         self.timeframe = timeframe
+
+        # Validate configuration before touching the exchange.
+        if not print_validation_report(STRATEGY, RISK):
+            raise ConfigError("Config validation failed — fix errors before going live")
+        validate_execution_config(
+            ORDER_TYPE, POLL_INTERVAL_SEC, ENTRY_ORDER_TTL_SEC, PENDING_CLOSE_TTL_SEC,
+            SLIPPAGE_BPS, TAKER_FEE_BPS, MAKER_FEE_BPS, FUNDING_BPS,
+            raise_on_error=True,
+        )
+
         # broker is injectable for testing (mock); defaults to the live Bybit broker
         self.broker    = broker if broker is not None else Broker(testnet=testnet)
         broker_equity  = self.broker.get_equity()
@@ -76,10 +87,6 @@ class LiveTrader:
                 self.risk.open_positions[sym] = pos
                 log.info(f"  Restored: {sym} {pos.side} @ {pos.entry:.4f} "
                          f"SL={pos.sl:.4f} BE={pos.be_triggered}")
-
-        # Validate configuration before any trading
-        if not print_validation_report(STRATEGY, RISK):
-            raise ConfigError("Config validation failed — fix errors before going live")
 
         log.info(f"LiveTrader started | equity={equity:.2f} USDT | testnet={testnet}")
         log.info(f"Symbols: {symbols} | TF: {timeframe}")
