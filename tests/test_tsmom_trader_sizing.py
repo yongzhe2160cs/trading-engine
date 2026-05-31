@@ -264,6 +264,115 @@ def test_flat_overlay_closes_open_positions(monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
+# Full desired book (persisted-book path)
+# --------------------------------------------------------------------------- #
+def test_target_book_returns_full_desired_holdings():
+    # target_book exposes every targeted sleeve's desired contracts (what the
+    # daemon persists), including legs already on target — unlike plan().
+    data = _data(_trend(), _trend(), _trend())
+    book = _trader().target_book(data, 30_000)
+    assert set(book) == {TsmomTrader._exchange_symbol(s) for s in SYMBOLS}
+    assert all(v > 0 for v in book.values())  # three up-trends → all long
+
+
+# --------------------------------------------------------------------------- #
+# Sizing-weight fallbacks
+# --------------------------------------------------------------------------- #
+def test_sleeve_weights_fall_back_to_equal_when_optimiser_degenerate(monkeypatch):
+    # A degenerate optimiser window (all-zero last row) must fall back to equal
+    # weight rather than emit a zero-capital book.
+    import live.tsmom_trader as mod
+
+    zero = pd.DataFrame(0.0, index=pd.RangeIndex(5), columns=SYMBOLS)
+    monkeypatch.setattr(mod, "build_weights", lambda *a, **k: zero)
+    trader = _trader(sizing_mode="mvo")
+    rets = sleeve_returns(_data(_trend(), _trend(), _trend()), TP)
+    weights = trader._sleeve_weights(SYMBOLS, rets)
+    assert weights == pytest.approx({s: 1 / 3 for s in SYMBOLS})
+
+
+# --------------------------------------------------------------------------- #
+# Overlay no-op / VaR / vol-rank guards
+# --------------------------------------------------------------------------- #
+def test_risk_overlays_no_op_when_no_returns():
+    trader = _trader(dynamic_risk=True)
+    for empty in (None, pd.DataFrame()):
+        ov = trader._risk_overlays(empty, EQUAL_W, active=[])
+        assert ov["combined"] == 1.0
+        assert ov["flat"] is False
+
+
+def test_var_overlay_applies_when_enabled():
+    rp = dataclasses.replace(RiskParams(), var_enable=True, var_limit=0.05, var_confidence=0.95)
+    trader = _trader(dynamic_risk=True, risk_params=rp)
+    rets = _equal_weight_rets([0.01 * (-1) ** i for i in range(120)])
+    ov = trader._risk_overlays(rets, EQUAL_W, active=[])
+    assert np.isfinite(ov["var"]) and ov["var"] > 0
+    # combined is the product of every overlay including the VaR cap.
+    assert ov["combined"] == pytest.approx(
+        ov["vol_regime"] * ov["drawdown"] * ov["correlation"] * ov["var"]
+    )
+
+
+def test_vol_rank_none_with_too_little_history():
+    rp = dataclasses.replace(RiskParams(), vol_regime_window=20)
+    short = pd.Series([0.01, -0.01, 0.0])  # rolling(20).std → all NaN → <2 after dropna
+    assert TsmomTrader._vol_rank(short, rp) is None
+
+
+def test_empty_sleeve_returns_disables_overlays(monkeypatch):
+    # When sleeve_returns yields nothing, the trader sets rets=None and the
+    # overlays no-op rather than crashing — the plan still gets produced.
+    import live.tsmom_trader as mod
+
+    monkeypatch.setattr(mod, "sleeve_returns", lambda *a, **k: pd.DataFrame())
+    trader = _trader(dynamic_risk=True)
+    orders = trader.plan(_data(_trend(), _trend(), _trend()), 30_000)
+    assert trader.last_risk_scale == 1.0  # overlays off → no scaling
+    assert orders  # plan still produced
+
+
+# --------------------------------------------------------------------------- #
+# Plan diffing / symbol formatting
+# --------------------------------------------------------------------------- #
+def test_plan_skips_legs_already_on_target():
+    # A sideways market yields a flat (position 0) target; a flat broker is
+    # already on target, so plan emits no order (the |delta|<1e-4 continue).
+    flat = _ohlcv(np.full(240, 100.0))
+    orders = _trader().plan(_data(flat, flat, flat), 30_000)
+    assert orders == []
+
+
+def test_exchange_symbol_passthrough_for_nonstandard():
+    # Non "BASE_QUOTE_QUOTE" inputs are returned unchanged.
+    assert TsmomTrader._exchange_symbol("BTCUSDT") == "BTCUSDT"
+    assert TsmomTrader._exchange_symbol("BTC/USDT:USDT") == "BTC/USDT:USDT"
+
+
+# --------------------------------------------------------------------------- #
+# Execute path
+# --------------------------------------------------------------------------- #
+def test_rebalance_executes_orders_when_enabled():
+    data = _data(_trend(), _trend(), _trend())
+    broker = FakeBroker()
+    orders = _trader(broker=broker, execute=True).rebalance(data, 30_000)
+    assert orders
+    assert len(broker.orders) == len(orders)
+
+
+class _RejectBroker(FakeBroker):
+    def place_market_order(self, symbol, side, size):
+        return None  # exchange rejected the order
+
+
+def test_rebalance_raises_when_order_rejected():
+    data = _data(_trend(), _trend(), _trend())
+    trader = _trader(broker=_RejectBroker(), execute=True)
+    with pytest.raises(RuntimeError, match="rebalance order failed"):
+        trader.rebalance(data, 30_000)
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def test_cli_exposes_sizing_flags():

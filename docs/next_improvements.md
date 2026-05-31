@@ -6982,5 +6982,93 @@ past 30 days) and the TSMOM portfolio return over the next 30 days.
 
 ## Sources (this round)
 - ARCH LM test / Engle (1982, Econometrica): <https://www.jstor.org/stable/1912773>
-- Real interest rates and crypto / Bianchi & Tamoni (2022): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3866576>
+- Real interest rates and crypto / Bianchi & Tamoni (2022): <https://papers.ssrn.com/vol3/papers.cfm?abstract_id=3866576>
 - FRED TIPS yield data: <https://fred.stlouisfed.org/series/DFII10>
+
+---
+
+## Study MMMMM — Long vs. short leg P&L attribution
+
+### Why (research grounding)
+TSMOM generates both long signals (when the 720h trailing return is positive) and
+short signals (when negative). Study DDD decomposed P&L into signal × vol-target ×
+allocation. This study decomposes further: within the signal component, how much
+comes from *long positions* vs. *short positions*?
+
+If the strategy earns 80% of its alpha from long legs and only 20% from short legs,
+it is effectively a long-biased strategy with a small short hedge. The implications:
+- **Long-only operation is viable:** running a long-only version (Study B tested
+  a long-bias gate) would retain most of the alpha with simpler regulatory treatment.
+- **Short quality is low:** if shorts consistently lose or are near-breakeven, the
+  strategy is better characterised as "long momentum with opportunistic hedges."
+
+Separately, attributing *drawdowns* to long vs. short legs: if most drawdown comes
+from being long in bear markets (expected), the drawdown is a price to pay for
+long alpha; if most comes from being short during rallies, the shorts are a liability.
+
+### Mechanism
+For each daily bar, split the portfolio P&L into: `PnL_long[t] = sum_i (return_i × w_i if w_i > 0)`,
+`PnL_short[t] = sum_i (return_i × w_i if w_i < 0)`. Sum over the full sample.
+Compute the long Sharpe, short Sharpe, and the correlation between long and short
+daily P&L (negative = they hedge each other; positive = both move together).
+
+Report: the fraction of total Sharpe from long vs. short legs, the fraction of
+max-DD attributable to long legs.
+
+### Files (research only)
+- `analysis/research/research_long_short_attr.py` — long/short P&L split, Sharpe
+  attribution, DD attribution; writeup `analysis/research_long_short_attr.md`.
+
+### Falsification / acceptance bar
+- **Accounting identity:** `PnL_long + PnL_short = total_PnL`. Assert.
+- **If short Sharpe < 0:** short positions are destroying value; recommend
+  testing a long-only version (Study B's gate, permanently enabled).
+- **If short Sharpe > 0 but << long Sharpe:** shorts add marginal value; report
+  whether the Sharpe improvement from keeping shorts justifies the complexity.
+
+---
+
+## Study NNNNN — BTC dominance as a per-asset momentum quality conditioning variable
+
+### Why (research grounding)
+BTC dominance (BTC.D) was refuted as a *standalone alpha signal* (Study R1 of the
+crypto alpha batch — "BTC.D: artifact"). But using BTC.D as a *conditioning variable
+for the quality of per-asset momentum signals* is a different hypothesis.
+
+The mechanism: when BTC.D is rising (risk-off, money flowing out of alts into BTC),
+ETH and SOL momentum signals tend to be noise-contaminated (alts correlate with BTC
+direction, not their own trend). When BTC.D is falling (alt season, money flowing
+into alts), ETH and SOL have cleaner trend signals.
+
+This is testing `IC(signal_ETH, signal_SOL) | BTC.D_regime` — not using BTC.D as
+a predictor of returns, but using it to condition the *quality* of the momentum
+signal for the alt sleeves.
+
+Different from Study R1 (BTC.D → return, refuted) because this is BTC.D →
+IC/signal_quality (a different causal model).
+
+### Mechanism
+Compute `BTC.D[t]` = BTC rolling market cap / total market cap proxy (BTC price ×
+estimated BTC supply / total crypto market proxy from the available data; if the
+precise market cap series is unavailable, use a proxy: BTC 720h Sharpe > ETH/SOL
+720h Sharpe as a BTC-dominant flag).
+
+For each BTC.D regime (high vs. low), compute `IC(signal_ETH)` and `IC(signal_SOL)`
+separately. Test whether IC is significantly different across regimes.
+
+### Files (research only)
+- `analysis/research/research_btcd_conditioning.py` — BTC.D proxy, IC by regime,
+  significance test; writeup `analysis/research_btcd_conditioning.md`.
+
+### Falsification / acceptance bar
+- **R1 independence check:** partial correlation of `IC(ETH signal)` with BTC.D
+  after controlling for the BTC 720h return must be non-negligible. If partial
+  correlation ≈ 0, BTC.D provides no information beyond BTC momentum — refute.
+- **Significant IC difference required:** IC in low-BTC.D regime must be > IC in
+  high-BTC.D regime at p < 0.10 (Newey-West) for at least one alt asset (ETH or SOL).
+  If not, refute BTC.D as a conditioning variable.
+
+## Sources (this round)
+- Long vs. short momentum attribution: Asness, Moskowitz & Pedersen (2013, JF)
+- BTC dominance and altcoin cycles: practitioner reference (crypto market analysis)
+- Conditional alpha quality in factor models: Ferson & Harvey (1993, cited in SSS)

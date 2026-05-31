@@ -115,3 +115,77 @@ def test_assert_preflight_passes(monkeypatch):
     monkeypatch.setattr(pf, "API_SECRET", "s")
     results = assert_preflight(MockBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"])
     assert all(r.passed for r in results if r.critical)
+
+
+# ── failure / edge branches ──────────────────────────────────────────────────
+
+
+class _RaiseGetPosBroker(MockBroker):
+    def get_position(self, sym):
+        raise RuntimeError("position api down")
+
+
+def test_load_state_failure_degrades_to_empty(monkeypatch):
+    monkeypatch.setattr(pf, "API_KEY", "k")
+    monkeypatch.setattr(pf, "API_SECRET", "s")
+
+    def boom():
+        raise RuntimeError("state io")
+
+    monkeypatch.setattr(pf, "load_state", boom)
+    results = run_preflight(MockBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"])
+    # No crash; empty local + flat exchange → stuck-position check passes.
+    assert _result(results, "no_stuck_positions").passed
+
+
+def test_position_query_failure_fails_stuck_check(monkeypatch):
+    monkeypatch.setattr(pf, "API_KEY", "k")
+    monkeypatch.setattr(pf, "API_SECRET", "s")
+    results = run_preflight(_RaiseGetPosBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"])
+    r = _result(results, "no_stuck_positions")
+    assert not r.passed and "could not query positions" in r.detail
+
+
+def test_config_errors_fail_risk_limits(monkeypatch):
+    monkeypatch.setattr(pf, "API_KEY", "k")
+    monkeypatch.setattr(pf, "API_SECRET", "s")
+    monkeypatch.setattr(pf, "validate_config", lambda s, r: ["ERROR: bad knob", "WARNING: meh"])
+    results = run_preflight(MockBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"])
+    r = _result(results, "risk_limits")
+    assert not r.passed and "config error" in r.detail
+
+
+def test_config_warnings_noted_but_pass(monkeypatch):
+    monkeypatch.setattr(pf, "API_KEY", "k")
+    monkeypatch.setattr(pf, "API_SECRET", "s")
+    monkeypatch.setattr(pf, "validate_config", lambda s, r: ["WARNING: tune this"])
+    results = run_preflight(MockBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"])
+    r = _result(results, "risk_limits")
+    assert r.passed and "warning" in r.detail
+
+
+def test_implausible_risk_knobs_flagged(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(pf, "API_KEY", "k")
+    monkeypatch.setattr(pf, "API_SECRET", "s")
+    monkeypatch.setattr(pf, "validate_config", lambda s, r: [])  # isolate the sanity check
+    bad = SimpleNamespace(risk_per_trade=0.0, max_open_trades=0, max_total_dd=0.0, min_rrr=0.0)
+    results = run_preflight(
+        MockBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"], risk=bad, strategy=None
+    )
+    r = _result(results, "risk_limits_sane")
+    assert not r.passed
+    for token in ("risk_per_trade", "max_open_trades", "max_total_dd", "min_rrr"):
+        assert token in r.detail
+
+
+def test_assert_preflight_logs_noncritical_warning(monkeypatch):
+    # A non-critical failed check is logged as a WARN and does NOT abort start.
+    crafted = [
+        pf.CheckResult("ok_one", True, "fine"),
+        pf.CheckResult("soft", False, "non-critical issue", critical=False),
+    ]
+    monkeypatch.setattr(pf, "run_preflight", lambda broker, **kw: crafted)
+    out = assert_preflight(MockBroker())
+    assert out == crafted  # no critical failure → no raise
