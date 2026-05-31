@@ -75,10 +75,14 @@ def download_two_years() -> bool:
         return False
 
 
-def restrict_to_window(data: dict, last_ts, total_months: int) -> dict:
+def restrict_to_window(data: dict, last_ts, total_months: int, extra_days: float = 0.0) -> dict:
     """Trim every leg to the most recent ``total_months`` so IS+OOS see exactly
-    the intended span even when the cache holds more history."""
-    start = last_ts - reopt.pd.Timedelta(days=total_months * reopt.DAYS_PER_MONTH)
+    the intended span even when the cache holds more history. ``extra_days``
+    widens the span so the embargo gap between IS and OOS does not eat into the
+    in-sample window."""
+    start = last_ts - reopt.pd.Timedelta(
+        days=total_months * reopt.DAYS_PER_MONTH + max(extra_days, 0.0)
+    )
     return reopt.slice_book(data, start, last_ts + reopt.pd.Timedelta(hours=1))
 
 
@@ -94,8 +98,20 @@ def run(args) -> int:
         return 1
 
     last_ts = reopt.book_last_timestamp(data)
-    win = reopt.walk_forward_windows(last_ts, args.is_months, args.oos_months)
-    book = restrict_to_window(data, last_ts, args.is_months + args.oos_months)
+    # Negative --embargo-days → derive the purge+embargo gap from the live config
+    # (holding + vol-estimation horizons); 0 reproduces the legacy contiguous split.
+    live_for_embargo = reopt.read_deploy_params(SETTINGS_PATH)
+    embargo_days = (
+        reopt.recommended_embargo_days(live_for_embargo)
+        if args.embargo_days < 0
+        else args.embargo_days
+    )
+    win = reopt.walk_forward_windows(
+        last_ts, args.is_months, args.oos_months, embargo_days=embargo_days
+    )
+    book = restrict_to_window(
+        data, last_ts, args.is_months + args.oos_months, extra_days=embargo_days
+    )
     is_book = reopt.slice_book(book, win["is_start"], win["is_end"])
     oos_book = reopt.slice_book(book, win["oos_start"], win["oos_end"])
 
@@ -106,6 +122,12 @@ def run(args) -> int:
         f"  IS  window : {win['is_start'].date()} → {win['is_end'].date()}  "
         f"({args.is_months} months)"
     )
+    if win["embargo_days"] > 0:
+        auto = " (auto)" if args.embargo_days < 0 else ""
+        print(
+            f"  EMBARGO    : {win['embargo_start'].date()} → {win['embargo_end'].date()}  "
+            f"({win['embargo_days']:.0f}-day purge gap, dropped from both){auto}"
+        )
     print(
         f"  OOS window : {win['oos_start'].date()} → {win['oos_end'].date()}  "
         f"({args.oos_months} months, held out)"
@@ -269,6 +291,13 @@ def main():
     )
     ap.add_argument("--is-months", type=int, default=18, help="in-sample months")
     ap.add_argument("--oos-months", type=int, default=6, help="out-of-sample months")
+    ap.add_argument(
+        "--embargo-days",
+        type=float,
+        default=-1.0,
+        help="purge+embargo gap (days) between IS and OOS; <0 = auto from the "
+        "live config (recommended), 0 = contiguous (legacy)",
+    )
     ap.add_argument("--folds", type=int, default=12, help="deploy-gate folds")
     ap.add_argument("--n-boot", type=int, default=2000, help="deploy-gate bootstrap resamples")
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
