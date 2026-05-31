@@ -210,6 +210,10 @@ class TestSaveLoadRoundTrip:
             ("entry", float("nan")),
             ("size", 0),
             ("sl_dist", -1),
+            ("symbol", "ETH/USDT:USDT"),
+            ("be_triggered", "yes"),
+            ("entry_time", "not-a-timestamp"),
+            ("entry_time", "2026-05-29T10:00:00"),
         ],
     )
     def test_load_rejects_invalid_position_payload(self, tmp_path, field, value):

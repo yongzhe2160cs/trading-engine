@@ -108,13 +108,18 @@ def load_snapshot(path: Path | None = None) -> dict:
             # Parse ISO entry_time back to datetime if present
             et = d.get("entry_time")
             if isinstance(et, str):
-                try:
-                    d["entry_time"] = datetime.fromisoformat(et)
-                except ValueError:
-                    d["entry_time"] = None
+                d["entry_time"] = datetime.fromisoformat(et)
             position = Position(**d)
+            if position.symbol != sym:
+                raise ValueError(f"{sym}: embedded position symbol {position.symbol!r} does not match")
             if position.side not in {"long", "short"}:
                 raise ValueError(f"{sym}: invalid position side {position.side!r}")
+            if not isinstance(position.be_triggered, bool):
+                raise ValueError(f"{sym}: invalid position be_triggered {position.be_triggered!r}")
+            if position.entry_time is not None and (
+                    not isinstance(position.entry_time, datetime)
+                    or position.entry_time.tzinfo is None):
+                raise ValueError(f"{sym}: invalid position entry_time {position.entry_time!r}")
             for field in ("entry", "sl", "tp", "size"):
                 value = getattr(position, field)
                 if not isinstance(value, (int, float)) or isinstance(value, bool) \
