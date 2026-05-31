@@ -4664,3 +4664,128 @@ worse subsequent strategy performance (momentum crash risk).
 - Herfindahl-Hirschman Index / US DoJ guidelines: practitioner reference
 - Time-varying beta / Ferson & Harvey (1993): <https://www.jstor.org/stable/1831440>
 - Conditional alpha and beta in momentum / Asness, Moskowitz & Pedersen (2013, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12021>
+
+---
+
+## Study TTT — Ledoit-Wolf covariance shrinkage for portfolio allocation
+
+### Why (research grounding)
+The HRP allocator (Study J), max-div allocator (Study Z), min-variance optimizer,
+and MVO+turnover all use the **sample covariance matrix** estimated from a rolling
+window of returns. For a 3-asset portfolio, the sample covariance matrix has 6
+unique elements estimated from N observations; with N=720 bars and 3 assets, the
+ratio N/p² is large enough that the sample estimator is consistent. However, the
+estimate still has *statistical noise*, particularly for off-diagonal elements
+(correlations) near the extremes (±0.8) where the sample estimator is biased
+toward the boundary.
+
+Ledoit & Wolf (2004) derived the **Oracle Approximating Shrinkage (OAS)** estimator:
+`Σ_shrunk = (1−α) × Σ_sample + α × μ_avg × I` where `α` is the optimal shrinkage
+coefficient (minimizes expected Frobenius-norm error) and `μ_avg × I` is the
+structured target (identity scaled to the average eigenvalue). For 3 assets, the
+OAS formula is analytic — no cross-validation needed. The result is a covariance
+matrix that is:
+1. Better-conditioned (no near-singular matrices from collinear short windows).
+2. Less biased at the extremes (very high or very low correlation).
+
+This improvement flows directly into Studies J (HRP), Z (max-div), and GGG
+(adaptive switching) — they all use the covariance matrix and would benefit from
+a more accurate estimator.
+
+### Hypothesis
+The Ledoit-Wolf shrunk covariance matrix reduces the out-of-sample realized
+portfolio variance (vs. target) by 5–15% compared to the sample covariance matrix,
+by reducing estimation error in the off-diagonal terms. The net Sharpe improvement
+from using the shrunk covariance in HRP or max-div allocation should be 0.01–0.05.
+**Prior:** for a 3-asset book, the OAS shrinkage coefficient α is expected to be
+small (well-conditioned problem) but non-zero; the improvement in realized portfolio
+vol tracking is expected to be measurable but not large.
+
+### Mechanism
+Implement `ledoit_wolf_shrinkage(returns_window)` using the OAS analytic formula
+from Ledoit & Wolf (2004). Replace the sample covariance matrix in the HRP and
+max-div allocators with the shrunk estimator. Run `run_portfolio_backtest` with
+both estimators and compare:
+- Mean and variance of the realised portfolio vol (vs. target 20%).
+- Net Sharpe under each estimator.
+- The shrinkage coefficient α over time (is it stable?).
+
+### Files (research only)
+- Add `ledoit_wolf_shrinkage(window)` to `analysis/portfolio_opt.py`; research
+  script `analysis/research/research_lw_shrinkage.py`; writeup
+  `analysis/research_lw_shrinkage.md`.
+
+### Falsification / acceptance bar
+- **Vol tracking improvement required:** realized portfolio vol standard deviation
+  (vs. 20% target) must decrease with the shrunk estimator. If not, the sample
+  estimator is already well-behaved for this 3-asset problem — refute as
+  **unnecessary for this universe size**.
+- **Net Sharpe at least neutral:** the shrunk estimator must not reduce net Sharpe
+  vs. sample estimator; if it does, the structured target (identity) is a worse
+  approximation than the sample.
+- **Adopt** as a drop-in replacement for the sample covariance if vol tracking
+  improves and net Sharpe is neutral or better.
+
+---
+
+## Study UUU — Signal cointegration during flash-crash periods (Study PP in stress)
+
+### Why (research grounding)
+Study PP (signal independence/cointegration) tested whether the three TSMOM
+signals are driven by a common factor *across the full sample*. The full-sample
+result may mask a *conditional* structure: signals that are independent in normal
+periods may become cointegrated (effectively identical) during flash-crash periods,
+when the common "risk-off" factor dominates all three assets simultaneously.
+
+This is the **"diversification disappears in a crash"** hypothesis applied to
+TSMOM *signals* specifically (not returns, not correlations — the signals). If the
+BTC, ETH, and SOL 720h signals are all simultaneously pointing the same direction
+during flash crashes, the portfolio has no cross-asset hedge at exactly the moment
+when it is most needed. The effective N_eff (Study RRR) would drop to 1 during
+these windows.
+
+The analysis directly informs whether the composite regime health score (Study BBB)
+should include a "signal cointegration" flag — i.e., when all three signals are
+simultaneously long or short, the portfolio is most vulnerable.
+
+### Hypothesis
+During the flash-crash windows identified in Study AA (COVID, LUNA, FTX, Yen
+carry unwind), the pairwise signal correlations are significantly higher than
+their full-sample values (e.g., ρ > 0.8 during stress vs. ρ ≈ 0.6 full-sample).
+Equivalently, `PC1_variance_explained` in Study PP's PCA analysis exceeds 90%
+during crash windows vs. ~70% in the full sample. **Prior:** during crypto-wide
+crashes, all assets trend together; the TSMOM signals (30-day trailing) reflect
+this common trend, so cointegration during crashes is expected.
+
+### Mechanism
+Use the crash windows from Study AA (±5 days around each event). For each window:
+1. Compute pairwise signal correlations: `corr(signal_BTC, signal_ETH)`,
+   `corr(signal_BTC, signal_SOL)`, `corr(signal_ETH, signal_SOL)` during the window.
+2. Compute the PCA: fraction of variance explained by PC1 during the window.
+3. Compare to the full-sample Study PP results.
+
+Secondary: compute the 30-day rolling pairwise signal correlation and plot it
+over time; mark the crash event dates. This provides a visual "signal cointegration
+timeline" for the deployment risk report.
+
+### Files (research only)
+- `analysis/research/research_stress_cointegration.py` — conditional correlation
+  during crash windows, PCA variance breakdown, rolling correlation timeline;
+  writeup `analysis/research_stress_cointegration.md`.
+
+### Falsification / acceptance bar
+- **Dependency on Study AA:** the crash window dates must come from Study AA.
+  If Study AA is not run, use the specific dates listed in the Study AA spec.
+- **Significance test:** for each crash window, report whether the window's mean
+  signal correlation is significantly higher than the full-sample mean correlation
+  (one-sample t-test against the full-sample mean). Bonferroni correction for
+  4 events.
+- **Actionable flag:** if stress-period PC1 > 90% in ≥ 3 of the 4 crash events,
+  recommend adding `all_signals_same_sign` as a binary flag in the composite
+  regime health score (Study BBB) — when all three signals agree on direction,
+  effective N_eff = 1 and the portfolio is most vulnerable.
+
+## Sources (this round)
+- Ledoit-Wolf OAS shrinkage / Ledoit & Wolf (2004): <https://www.sciencedirect.com/science/article/pii/S0047259X03000964>
+- Diversification in crisis / Longin & Solnik (2001, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00326>
+- Signal cointegration in crisis (practitioner): AQR "Crashes and Collateral" (2012)
