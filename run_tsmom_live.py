@@ -24,6 +24,17 @@ def main() -> int:
     ap.add_argument("--confirm-live", default="", help="required value YES for mainnet execution")
     ap.add_argument("--n-boot", type=int, default=1000)
     ap.add_argument("--max-data-age-hours", type=float, default=2.0)
+    ap.add_argument(
+        "--sizing-mode",
+        choices=["equal", "mvo", "risk-parity"],
+        default="equal",
+        help="How equity is split across the BTC/ETH/SOL TSMOM sleeves",
+    )
+    ap.add_argument(
+        "--dynamic-risk",
+        action="store_true",
+        help="Apply the dynamic-risk overlays (vol-regime, drawdown, correlation)",
+    )
     args = ap.parse_args()
 
     if args.execute and args.mainnet and args.confirm_live != "YES":
@@ -53,9 +64,19 @@ def main() -> int:
     if equity <= 0:
         print("Could not read positive exchange equity.")
         return 1
-    orders = TsmomTrader(broker, execute=args.execute).rebalance(data, equity)
+    trader = TsmomTrader(
+        broker,
+        execute=args.execute,
+        sizing_mode=args.sizing_mode,
+        dynamic_risk=args.dynamic_risk,
+    )
+    orders = trader.rebalance(data, equity)
     mode = "EXECUTED" if args.execute else "DRY RUN"
-    print(f"TSMOM {mode}: {len(orders)} rebalance order(s)")
+    print(
+        f"TSMOM {mode} [sizing={args.sizing_mode}"
+        f"{', dynamic-risk' if args.dynamic_risk else ''}"
+        f", risk_scale={trader.last_risk_scale:.2f}]: {len(orders)} rebalance order(s)"
+    )
     for order in orders:
         print(
             f"  {order.side.upper():4} {order.size:.4f} {order.symbol} "
