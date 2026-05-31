@@ -51,6 +51,13 @@ class TsmomParams:
         vol_scales: If set, estimate realised vol at these sampling steps (bars,
             e.g. ``(1, 4, 24)`` = 1h/4h/daily) and average — multi-scale vol
             targeting. None = single-scale (1h) baseline.
+        book_target_vol: If set, scale the *aggregate* book returns to this
+            annualised vol (constant ex-ante portfolio vol). Composes after
+            per-sleeve vol-targeting and capital weighting. None = off.
+        book_vol_window: Bars for the realised book-vol estimate behind the
+            book-level scalar.
+        book_lev_min / book_lev_max: Clip bounds on the book-level leverage
+            scalar (the cap stops a quiet tape from over-levering the book).
     """
 
     lookback: int = 168  # trailing return window (bars). 168h = 7d on 1h.
@@ -72,6 +79,13 @@ class TsmomParams:
     #   these sampling steps (in bars, e.g. (1,4,24) =
     #   1h/4h/daily) and average — multi-scale vol
     #   targeting. None = single-scale (1h) baseline.
+    # ── book-level (portfolio) vol targeting (all default to off) ──────────────
+    book_target_vol: float | None = None  # if set, scale aggregate book returns
+    #   to this annualised vol. None = off (per-sleeve
+    #   targeting only — current behaviour).
+    book_vol_window: int = 168  # bars for the realised book-vol estimate.
+    book_lev_min: float = 0.0  # floor on the book-level leverage scalar.
+    book_lev_max: float = 2.0  # cap so a quiet tape can't over-lever the book.
 
     def horizons(self) -> tuple[int, ...]:
         """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
@@ -84,6 +98,45 @@ def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series
     """Annualised realised volatility of log returns over a rolling window."""
     log_ret = np.log(close / close.shift(1))
     return log_ret.rolling(window).std(ddof=0) * np.sqrt(bars_per_year)
+
+
+def book_vol_scalar(
+    port_returns: pd.Series,
+    target_vol: float,
+    window: int,
+    bars_per_year: int,
+    lev_min: float,
+    lev_max: float,
+) -> pd.Series:
+    """Causal book-level leverage scalar ``s_t = target_vol / realised_vol_t``.
+
+    Each TSMOM sleeve is independently vol-targeted, but the *portfolio* vol is
+    ``target_vol · sqrt((1 + (N-1)·ρ̄) / N)`` — it drifts with the realised
+    average cross-sleeve correlation ρ̄, which in crypto spikes toward 1 in
+    stress, so the book runs hottest exactly when diversification has failed.
+    This scalar re-targets the aggregate book to a constant ex-ante vol.
+
+    The realised book vol at bar t is the std of ``port_returns`` over the
+    trailing ``window`` bars (annualised), clipped to ``[lev_min, lev_max]``.
+    This is the *contemporaneous* scalar — it uses the return at t itself, so to
+    stay leak-free the **caller must apply it with a one-bar lag**: multiply the
+    aggregate book return at t by ``s.shift(1)`` (the backtest path), or, live,
+    read the latest scalar off the equity curve reconstructed through the last
+    *completed* bar and apply it to the next rebalance. The first ``window``
+    bars have insufficient history → scalar 1.0 (book unscaled); a zero-vol
+    window likewise leaves the book unscaled.
+
+    Returns a per-bar Series aligned to ``port_returns.index``.
+    """
+    idx = port_returns.index
+    if target_vol is None or len(port_returns) == 0:
+        return pd.Series(1.0, index=idx)
+    per_bar_vol = port_returns.rolling(window).std(ddof=0) * np.sqrt(bars_per_year)
+    scalar = target_vol / per_bar_vol
+    scalar = scalar.replace([np.inf, -np.inf], np.nan)
+    scalar = scalar.clip(lower=lev_min, upper=lev_max)
+    # Insufficient history (or a zero-vol window) → leave the book unscaled.
+    return scalar.fillna(1.0)
 
 
 def multiscale_vol(
@@ -389,6 +442,24 @@ def backtest_tsmom_portfolio(
         return {"error": "no overlapping bars across assets"}
 
     port = frame.mean(axis=1)  # equal-capital split -> mean of per-asset returns
+
+    # Optional book-level vol targeting: re-scale the aggregate book to a
+    # constant ex-ante vol *after* per-sleeve targeting and capital weighting.
+    # The scalar is contemporaneous, so apply it lagged one bar (shift(1)) to
+    # stay leak-free — the leverage for bar t is set from realised book vol
+    # through t-1.
+    book_lev = pd.Series(1.0, index=port.index)
+    if p.book_target_vol is not None:
+        book_lev = book_vol_scalar(
+            port,
+            p.book_target_vol,
+            p.book_vol_window,
+            p.bars_per_year,
+            p.book_lev_min,
+            p.book_lev_max,
+        )
+        port = book_lev.shift(1).fillna(1.0) * port
+
     equity = initial_equity * (1.0 + port).cumprod()
 
     ann = p.bars_per_year
@@ -422,4 +493,8 @@ def backtest_tsmom_portfolio(
         "final_equity": float(equity.iloc[-1]) if len(equity) else initial_equity,
         "equity_curve": equity,
         "per_asset_returns": frame,
+        "realised_book_vol_ann": float(port.std(ddof=0) * np.sqrt(ann)),
+        "mean_book_leverage": (
+            float(book_lev.shift(1).fillna(1.0).mean()) if p.book_target_vol is not None else 1.0
+        ),
     }
