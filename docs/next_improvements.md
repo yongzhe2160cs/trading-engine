@@ -570,3 +570,156 @@ exist (it needs that table to be measured).
 - Optimal trade execution in crypto (laddered allocation): <https://link.springer.com/article/10.1007/s42521-023-00103-y>
 - Crypto microstructure (maker/taker depth): <https://arxiv.org/html/2602.00776v1>
 - Risk-managed crypto momentum: <https://www.researchgate.net/publication/393284396_Cryptocurrency_Market_Risk-Managed_Momentum_Strategies>
+
+---
+
+# Research round — 2026-05-31 (b)
+
+> Same branch state (`a46ac2b`). A second sweep on axes the project has touched
+> only obliquely: **tail-risk-aware sizing**, **options-skew as a defensive
+> gate**, and **funding-extreme regime conditioning**. Each is checked against
+> the refuted list (funding-arb standalone, funding-sentiment, DVOL-as-signal,
+> half-Kelly) and carved to be *distinct* from those and from the backlog
+> funding-carry tilt. Studies first; production only on a clean verdict.
+
+## Study D — Expected-Shortfall (CVaR) tail-budget position sizing
+
+### Why (research grounding)
+Sizing today is pure **volatility targeting**: `weight = target_vol / realised_vol`
+clipped at `max_leverage` (`strategy/tsmom.py:193`). Stdev treats upside and
+downside symmetrically and is blind to fat left tails — exactly crypto's failure
+mode (Man Group, *Covering Your Tail*; Basel-IV FRTB now mandates ES over VaR for
+trading-book capital). Trend-following position sizing beyond vol-targeting
+(vol-parity, pyramiding, tail-budget) is "relatively underexplored" (Concretum).
+The project sizes to a *vol* budget but never to a *tail-loss* budget.
+
+### Hypothesis
+Sizing each sleeve so its **ex-ante CVaR_α** (not its stdev) hits a fixed budget
+produces a smoother left tail (shallower max-DD, higher Calmar) than vol-targeting
+at matched average gross. Open question / strong prior: for a near-Gaussian
+vol-scaled sleeve, CVaR ≈ const·stdev and the two coincide — the edge, if any,
+is purely in the **fat-tailed** sleeves/regimes, so the win (if real) is a DD
+effect, not a Sharpe effect.
+
+### Mechanism
+Replace the vol weight with a tail-budget weight:
+```
+es_α(r)   = −mean(r | r ≤ quantile_α(r))        # historical CVaR over a rolling window
+weight_t  = target_es / es_α_t , clipped at max_leverage
+```
+Sweep `α ∈ {0.95, 0.975, 0.99}`, ES window ∈ {30, 60, 90} days. Use the existing
+`analysis/research/_harness.py` and reuse `historical_var` (`risk/manager.py:26`)
+as the VaR primitive; add a sibling `historical_cvar`. **Control = current
+vol-targeting**, calibrated so the two have equal *average* gross exposure (so the
+comparison is risk-shape, not leverage).
+
+### Files (research only)
+- `analysis/research/research_cvar_sizing.py` + writeup `analysis/research_cvar_sizing.md`.
+
+### Falsification protocol / acceptance bar
+- **Leverage-matched:** ES sizing and the vol control must have equal mean gross
+  over the sample, else any "improvement" is just more/less leverage. State the
+  realised mean gross of both.
+- **Leak-free:** CVaR at bar `t` uses returns through `t` only.
+- **Adopt** only if ΔmaxDD ≥ 3 pp better AND ΔCalmar CI (stationary bootstrap)
+  excludes zero AND ΔSharpe ≥ −0.05, on SOL+ETH+BTC. If CVaR-sizing ≈
+  vol-sizing (the Gaussian-coincidence case), **refute and log** that
+  vol-targeting already captures the tail for vol-scaled sleeves — a reusable
+  negative that closes the question.
+
+## Study E — RR25 options-skew defensive de-risk gate
+
+### Why (research grounding)
+DVOL was refuted as a *directional signal* (Sharpe-neutral — see memory
+`new_data_sources`). But the **25-delta risk reversal** (RR25 = IV_call − IV_put)
+is a different object: a *crash-fear* gauge, not a return predictor. On
+2026-02-05 RR25 hit −19.34, its most put-skewed since 2022, alongside an actual
+vol spike (CME/Deribit). The hypothesis here is **defensive**, not alpha: use
+extreme negative skew to *cut gross*, slotting in beside the existing
+`var_scale` / `drawdown_scale` / `vol_regime_scale` multipliers
+(`risk/manager.py:319-325`).
+
+### Hypothesis
+Scaling book gross down when RR25 is in its crash-fear tail reduces participation
+in the worst drawdowns at an acceptable Sharpe cost — i.e. it is a cheap tail
+hedge expressed through sizing, not options premium. Prior: skew is forward-
+looking but **noisy and fast-flipping in crypto** (regime flips intraday), so it
+may de-risk too late (coincident, not leading) — the study must test lead/lag.
+
+### Mechanism
+Add a `skew_scale(rr25_rank)` multiplier mirroring `vol_regime_scale`
+(`risk/manager.py:191`): when the rolling percentile of RR25 is below
+`skew_lo_pct` (e.g. 5–10th pct, deep put-skew), scale gross by
+`skew_hi_fear_scale ∈ {0.3, 0.5, 0.7}`; otherwise 1.0. Off by default
+(`skew_gate_enable=False`), exactly like the other overlays.
+
+### Data gap (be honest)
+`data/download_dvol.py` pulls the **DVOL index only** — a single ATM-ish vol
+number, *not* per-strike IV, so RR25 cannot be computed from it. This study needs
+a new `data/download_deribit_skew.py` to pull the 25-delta call/put IVs (Deribit
+public option-chain API, keyless). **Spec the downloader as step 0**; if the API
+proves unavailable keyless, fall back to a published RR25 series and mark the
+limitation.
+
+### Files (research only)
+- `data/download_deribit_skew.py` (downloader spec), `analysis/research/research_skew_gate.py`,
+  writeup `analysis/research_skew_gate.md`.
+
+### Falsification protocol / acceptance bar
+- **Lead/lag test:** regress next-day book drawdown on RR25 percentile at several
+  lags; if RR25 only co-moves contemporaneously (no lead), the gate de-risks too
+  late → refute.
+- **Look-ahead guard:** RR25 at bar `t` uses option quotes timestamped ≤ `t`
+  (memory `new_data_sources` records a prior on-chain look-ahead bug — same trap).
+- **Adopt** only if the gate cuts max-DD with ΔSharpe ≥ −0.10 *and* a placebo
+  (gate fired on a random matched-frequency schedule) does materially worse —
+  proving it's the skew signal, not just "less time in market."
+
+## Study F — Sustained-funding-extreme regime gate (contrarian sizing)
+
+### Why (research grounding)
+Distinct from both refuted funding-arb and the backlog *funding-carry tilt* (which
+down-weights a sleeve **paying** rich funding). This is the **opposite tail**: a
+*sustained extreme* in funding as a mean-reversion regime flag. BTC perp funding
+went persistently negative through early 2026 — the longest negative streak since
+the Nov-2022 bottom — and historically such streaks precede relief rallies
+(multiple 2026 sources). The signal is the *persistence/extremity of the carry*,
+not its instantaneous sign.
+
+### Hypothesis
+When aggregate funding sits in a sustained extreme (e.g. `N`-day mean funding
+below the `q`-th historical percentile), the TS book's net-long sleeves get a
+modest size *boost* (contrarian: extreme negative funding = capitulation, forward
+returns positive); symmetric haircut at the rich-positive extreme. Prior toward
+refutation: this is close to a standalone funding strategy (refuted) wearing a
+sizing-gate hat — the discipline is that it may **only** modulate the *existing*
+momentum exposure, never initiate a position against the trend.
+
+### Mechanism
+`download_funding_history.py` already provides the series. Compute rolling
+`N`-day mean funding (`N ∈ {3, 7, 14}`), its historical percentile, and a
+gate multiplier on the long leg when below `q ∈ {5, 10}`th pct (boost) / above
+`{90, 95}`th (haircut). Gate ∈ {0.7 … 1.3}. Multiplies the momentum position;
+never flips its sign.
+
+### Files (research only)
+- `analysis/research/research_funding_regime.py`, writeup `analysis/research_funding_regime.md`.
+- Cross-links the backlog *funding-carry tilt* item — if both land, they compose
+  (carry tilt = per-sleeve haircut; this = book-level regime boost).
+
+### Falsification protocol / acceptance bar
+- **Multiple-testing:** `N`×`q`×gate is a grid mined against a known historical
+  regularity (relief-rally-after-negative-funding) → report deflated Sharpe
+  (Item 1) and refute if the best cell dies under DSR.
+- **No standalone alpha smuggling:** with the momentum signal zeroed, the gate
+  alone must **not** be tradable (else it's a disguised funding strategy, already
+  refuted). Run that ablation and report it.
+- **Sign discipline:** assert in the study that the gate output is strictly a
+  positive multiplier on the momentum position; it can shrink/boost, never invert.
+
+## Sources (this round)
+- ES / CVaR tail-risk management (Man Group): <https://www.man.com/insights/covering-your-tail-expected-shortfall>
+- Position sizing in trend-following (Concretum): <https://concretumgroup.com/position-sizing-in-trend-following-comparing-volatility-targeting-volatility-parity-and-pyramiding/>
+- Crypto IV skew / RR25 (CME): <https://www.cmegroup.com/articles/2026/bitcoin-options-volatility-spikes-and-recovery-signals.html>
+- Designing funding rates for perpetuals (arXiv 2506.08573): <https://arxiv.org/pdf/2506.08573>
+- Perp-futures microstructure across CEX/DEX (MDPI): <https://www.mdpi.com/2227-7072/14/5/103>
