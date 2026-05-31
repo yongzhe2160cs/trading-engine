@@ -206,16 +206,97 @@ def _fig_exit_breakdown(result: "BacktestResult") -> go.Figure:
     return fig
 
 
+# ── Monte-Carlo bootstrap ───────────────────────────────────────────────────
+
+def _fig_montecarlo(mc: dict, symbol: str) -> go.Figure | None:
+    """Histograms of the bootstrapped total-return, max-drawdown and Sharpe
+    distributions, with P5/median/P95 markers. Requires bootstrap(...,
+    return_samples=True)."""
+    samples = mc.get("samples")
+    if not samples:
+        return None
+    fig = make_subplots(
+        rows=1, cols=3,
+        subplot_titles=["Total Return", "Max Drawdown", "Sharpe"],
+        horizontal_spacing=0.07,
+    )
+    panels = [
+        (np.asarray(samples["returns"]) * 100, "#4C9BE8", 1,
+         (mc["return_p5"] * 100, mc["return_median"] * 100, mc["return_p95"] * 100)),
+        (np.asarray(samples["max_dds"]) * 100, "#E84C4C", 2,
+         (mc["maxdd_p95"] * 100, mc["maxdd_median"] * 100, 0.0)),
+        (np.asarray(samples["sharpes"]), "#4CB96B", 3,
+         (mc["sharpe_p5"], mc["sharpe_median"], mc["sharpe_p95"])),
+    ]
+    for data, color, col, (p5, med, p95) in panels:
+        fig.add_trace(go.Histogram(
+            x=data, marker_color=color, opacity=0.8, nbinsx=50, showlegend=False,
+        ), row=1, col=col)
+        for x, dash in ((p5, "dot"), (med, "solid"), (p95, "dot")):
+            fig.add_vline(x=x, line=dict(color="#EEE", width=1, dash=dash),
+                          row=1, col=col)
+    fig.update_layout(
+        title=f"Monte-Carlo Bootstrap ({mc['n_sims']:,} resamples of {mc['n_trades']} trades) — {symbol}",
+        template="plotly_dark",
+        height=340,
+        margin=dict(t=80, b=40),
+        bargap=0.02,
+    )
+    fig.update_xaxes(title_text="%", row=1, col=1)
+    fig.update_xaxes(title_text="%", row=1, col=2)
+    fig.update_xaxes(title_text="ratio", row=1, col=3)
+    return fig
+
+
+def _montecarlo_table(mc: dict) -> str:
+    """A compact confidence-interval table for the bootstrap distribution."""
+    def row(label, p5, med, p95, fmt):
+        return (f"<tr><td>{label}</td><td>{fmt(p5)}</td>"
+                f"<td>{fmt(med)}</td><td>{fmt(p95)}</td></tr>")
+    pc = lambda v: f"{v:+.1%}"
+    rt = lambda v: f"{v:.2f}"
+    dd_extra = "".join(
+        f"<tr><td>P(maxDD &gt; {k.replace('prob_dd_gt_','').replace('pct','')}%)</td>"
+        f"<td colspan='3' style='text-align:center'>{v:.1%}</td></tr>"
+        for k, v in mc.items() if k.startswith("prob_dd_gt_")
+    )
+    return f"""
+    <h3 style="color:#aaa;font-family:monospace;text-align:center">
+      Monte-Carlo Confidence Intervals
+    </h3>
+    <table style="border-collapse:collapse;color:#eee;font-family:monospace;font-size:13px;margin:10px auto">
+      <thead><tr style="background:#333">
+        <th style="padding:6px 16px;text-align:left">Metric</th>
+        <th style="padding:6px 16px">P5</th>
+        <th style="padding:6px 16px">Median</th>
+        <th style="padding:6px 16px">P95</th>
+      </tr></thead>
+      <tbody>
+        {row("Total return", mc["return_p5"], mc["return_median"], mc["return_p95"], pc)}
+        {row("Max drawdown", mc["maxdd_p95"], mc["maxdd_median"], 0.0, pc)}
+        {row("Sharpe", mc["sharpe_p5"], mc["sharpe_median"], mc["sharpe_p95"], rt)}
+        <tr><td>P(loss)</td><td colspan='3' style='text-align:center'>{mc["prob_loss"]:.1%}</td></tr>
+        {dd_extra}
+      </tbody>
+    </table>
+    """
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def save_report(
     result: "BacktestResult",
     df_ohlcv: pd.DataFrame | None = None,
     path: str | Path | None = None,
+    mc_stats: dict | None = None,
 ) -> Path:
     """
     Build a self-contained HTML report and write it to *path*.
     Returns the path written.
+
+    If *mc_stats* (the output of analysis.montecarlo.bootstrap, ideally with
+    ``return_samples=True``) is supplied, a Monte-Carlo section with bootstrap
+    confidence intervals on return / max-drawdown / Sharpe is appended.
     """
     if path is None:
         safe_sym = result.symbol.replace("/", "_").replace(":", "_")
@@ -231,6 +312,14 @@ def save_report(
         figs.append(heatmap)
 
     figs.append(_fig_exit_breakdown(result))
+
+    # Monte-Carlo bootstrap section (optional)
+    mc_table_html = ""
+    if mc_stats and "error" not in mc_stats:
+        mc_fig = _fig_montecarlo(mc_stats, result.symbol)
+        if mc_fig is not None:
+            figs.append(mc_fig)
+        mc_table_html = _montecarlo_table(mc_stats)
 
     # Stats table
     m = result.metrics()
@@ -294,6 +383,7 @@ def save_report(
   <h1>Backtest Report — {result.symbol}</h1>
   {stats_html}
   {charts_html}
+  {mc_table_html}
   {trades_html}
 </body>
 </html>"""
