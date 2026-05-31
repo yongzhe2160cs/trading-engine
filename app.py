@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 
 # Load central configuration & dependencies from the cloned Bybit engine
-from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
+from config.settings import StrategyParams, RiskParams, EXCHANGE_ID, DASHBOARD_HOST, DASHBOARD_PORT
 import config.settings as settings
 from data.fetcher import fetch_ohlcv
 from backtest.engine import run_backtest
@@ -1059,28 +1059,61 @@ def api_get_status():
     return live_engine.get_status()
 
 
+def _reject_env_injection(name: str, value: str) -> str:
+    """Reject control characters that would let a value inject extra lines into
+    the .env file (CWE-93, newline/CRLF injection).
+
+    Each setting is written as ``KEY=value\\n``; a newline embedded in a value —
+    e.g. ``exchange="bybit\\nTESTNET=false"``, written last — appends a rogue
+    ``TESTNET=false`` line that overrides the hardcoded ``TESTNET=true`` safety
+    guard and silently flips the engine to live mainnet. Forbid any control
+    character so a value can only ever be a single .env line."""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise HTTPException(status_code=400, detail=f"Invalid control character in {name}.")
+    return value
+
+
+# Venues whose id may be written to EXCHANGE_ID. The engine is Bybit-only; the
+# allowlist (plus the control-char guard above) means EXCHANGE_ID can never be
+# turned into an injection vector.
+_ALLOWED_EXCHANGES = {"bybit"}
+
+
 @app.post("/api/settings/save")
 def api_save_settings(req: SettingsSaveRequest):
     try:
+        # Validate every attacker-controllable field BEFORE it reaches the .env
+        # writer: the endpoint is unauthenticated (localhost dashboard, reachable
+        # via CSRF) and writes live-trading credentials + the testnet flag.
+        api_key = _reject_env_injection("api_key", req.api_key)
+        api_secret = _reject_env_injection("api_secret", req.api_secret)
+        exchange = _reject_env_injection("exchange", req.exchange).strip().lower()
+        if exchange not in _ALLOWED_EXCHANGES:
+            raise HTTPException(status_code=400, detail=f"Unsupported exchange: {req.exchange!r}")
+
         # Save to environment variables
-        os.environ["BYBIT_API_KEY"] = req.api_key
-        os.environ["BYBIT_API_SECRET"] = req.api_secret
+        os.environ["BYBIT_API_KEY"] = api_key
+        os.environ["BYBIT_API_SECRET"] = api_secret
 
         # Write to .env file for persistence (repo-relative)
         env_path = os.path.join(PROJECT_ROOT, ".env")
         with open(env_path, "w") as f:
-            f.write(f"BYBIT_API_KEY={req.api_key}\n")
-            f.write(f"BYBIT_API_SECRET={req.api_secret}\n")
+            f.write(f"BYBIT_API_KEY={api_key}\n")
+            f.write(f"BYBIT_API_SECRET={api_secret}\n")
             f.write("TESTNET=true\n")
-            f.write(f"EXCHANGE_ID={req.exchange}\n")
+            f.write(f"EXCHANGE_ID={exchange}\n")
 
         # Hot-reload central settings
         importlib.reload(settings)
 
         return {
             "status": "SUCCESS",
-            "message": f"Successfully updated broker to {req.exchange.upper()}. Credentials saved.",
+            "message": f"Successfully updated broker to {exchange.upper()}. Credentials saved.",
         }
+    except HTTPException:
+        # A validation rejection (400) must reach the client as-is, not be
+        # re-wrapped as a 500 by the catch-all below.
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1619,4 +1652,4 @@ def api_export_trades(source: str = "tsmom", lookback: int = 720, rebalance: int
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app:app", host="127.0.0.1", port=8080, reload=True)
+    uvicorn.run("app:app", host=DASHBOARD_HOST, port=DASHBOARD_PORT, reload=True)

@@ -3,7 +3,7 @@ Tests for risk/manager.py — position sizing, circuit breakers, per-symbol limi
 """
 
 import pytest
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from risk.manager import RiskManager, Position
@@ -187,8 +187,8 @@ class TestUpdateEquity:
         rm = RiskManager(equity=10_000)
         rm.update_equity(9_500)
         # Simulate next calendar day
-        with patch("risk.manager.date") as mock_date:
-            mock_date.today.return_value = date.today() + timedelta(days=1)
+        with patch("risk.manager.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime.now(timezone.utc) + timedelta(days=1)
             rm.update_equity(9_600)
         assert rm._daily_start == 9_600
 
@@ -197,12 +197,34 @@ class TestUpdateEquity:
         rm = RiskManager(params=rp, equity=10_000)
         rm.record_trade_pnl("BTC/USDT:USDT", -300.0)
         # Simulate day rollover
-        with patch("risk.manager.date") as mock_date:
-            mock_date.today.return_value = date.today() + timedelta(days=1)
+        with patch("risk.manager.datetime") as mock_dt:
+            mock_dt.now.return_value = datetime.now(timezone.utc) + timedelta(days=1)
             rm.update_equity(9_700)
         # Per-symbol P&L should have been cleared
         ok, _ = rm.can_trade(symbol="BTC/USDT:USDT")
         assert ok
+
+    def test_daily_boundary_uses_utc_not_local(self):
+        """The daily reset must key off the UTC calendar date, not the host's
+        local date. The alerter's daily summary, Bybit funding settlement, and
+        the daemon's rebalance hour are all UTC; a local-time boundary here
+        would misalign the daily-loss breaker window on any non-UTC host.
+        Regression for issue #153."""
+        rm = RiskManager(equity=10_000)
+        with patch("risk.manager.datetime") as mock_dt:
+            # Late on a UTC day
+            mock_dt.now.return_value = datetime(2026, 1, 1, 23, 0, tzinfo=timezone.utc)
+            rm.update_equity(10_000)
+            rm.update_equity(9_500)
+            assert rm._daily_start == 10_000  # same UTC day → no reset
+
+            # Just past UTC midnight → new UTC day
+            mock_dt.now.return_value = datetime(2026, 1, 2, 1, 0, tzinfo=timezone.utc)
+            rm.update_equity(9_400)
+            assert rm._daily_start == 9_400  # rolled to the new UTC day
+
+        # The boundary must have been computed from UTC, never from local time.
+        mock_dt.now.assert_called_with(timezone.utc)
 
 
 # ── check_rrr ─────────────────────────────────────────────────────────────────

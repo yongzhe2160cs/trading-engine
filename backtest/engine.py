@@ -38,6 +38,11 @@ from utils.logger import get_logger
 
 log = get_logger("backtest")
 
+# Daily returns are annualised with sqrt(365) — crypto trades 365 days/yr.
+# Hoisted to one named constant so the convention is defined and documented
+# once (used by both run_backtest metrics and run_portfolio_backtest).
+_ANN_SQRT_DAYS = np.sqrt(365)
+
 
 # ── Trade record ──────────────────────────────────────────────────────────────
 
@@ -170,10 +175,10 @@ class BacktestResult:
         daily_eq = equity.resample("1D").last().ffill()
         daily_ret = daily_eq.pct_change().dropna()
         if len(daily_ret) > 1 and daily_ret.std() > 0:
-            sharpe_daily = daily_ret.mean() / daily_ret.std() * np.sqrt(365)
+            sharpe_daily = daily_ret.mean() / daily_ret.std() * _ANN_SQRT_DAYS
             d_down = daily_ret[daily_ret < 0]
             sortino_daily = (
-                daily_ret.mean() / d_down.std() * np.sqrt(365)
+                daily_ret.mean() / d_down.std() * _ANN_SQRT_DAYS
                 if len(d_down) > 1 and d_down.std() > 0
                 else 0.0
             )
@@ -1344,7 +1349,7 @@ def run_portfolio_backtest(
         daily = equity_curve.resample("1D").last().ffill()
         dret = daily.pct_change().dropna()
         if len(dret) > 1 and dret.std() > 0:
-            sharpe_daily = float(dret.mean() / dret.std() * np.sqrt(365))
+            sharpe_daily = float(dret.mean() / dret.std() * _ANN_SQRT_DAYS)
     metrics = {
         "total_return": (
             float(equity_curve.iloc[-1] / equity_curve.iloc[0] - 1.0) if len(equity_curve) else 0.0

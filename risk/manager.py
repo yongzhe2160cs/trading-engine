@@ -13,7 +13,7 @@ This ensures that if the stop is hit, we lose exactly risk_per_trade % of equity
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Optional
 import numpy as np
 from config.settings import RISK as R, CORR_GROUP
@@ -111,10 +111,16 @@ class RiskManager:
         per-symbol daily P&L (so the daily-loss breakers measure today only).
         Always updates the running peak used for the drawdown breaker.
 
+        The day boundary is **UTC**, matching the rest of the system (the
+        alerter's daily summary, Bybit funding settlement, and the daemon's
+        rebalance hour are all UTC). Using a local-time boundary here would
+        misalign the daily-loss breaker window with the day it measures on any
+        host not set to UTC.
+
         Args:
             new_equity: The latest account equity.
         """
-        today = date.today()
+        today = datetime.now(timezone.utc).date()
         if self._day != today:
             self._daily_start = new_equity
             self._symbol_daily_pnl.clear()  # reset per-symbol P&L at day start

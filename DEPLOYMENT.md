@@ -168,6 +168,9 @@ docker run --rm --entrypoint bash \
   Telegram / webhook — see `.env`) when the loop goes quiet.
 - **Prometheus** metrics at `/metrics`; live equity/PnL/funding JSON at
   `/api/metrics/live`.
+- **Grafana + Prometheus dashboards** (optional): an opt-in overlay charts the
+  `/metrics` gauges out of the box — see
+  [`deploy/monitoring/`](deploy/monitoring/README.md).
 
 ---
 

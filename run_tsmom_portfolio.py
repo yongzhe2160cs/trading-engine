@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -73,6 +74,24 @@ def main():
     ap.add_argument("--folds", type=int, default=12)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
+    ap.add_argument(
+        "--book-target-vol",
+        type=float,
+        default=None,
+        help="annualised book-level vol target (book vol-targeting; off by default)",
+    )
+    ap.add_argument(
+        "--book-vol-window",
+        type=int,
+        default=168,
+        help="bars for the realised book-vol estimate behind --book-target-vol",
+    )
+    ap.add_argument(
+        "--book-lev-max",
+        type=float,
+        default=2.0,
+        help="cap on the book-level leverage scalar",
+    )
     args = ap.parse_args()
 
     data = load_multiple_csv(args.dir, args.symbols, args.timeframe)
@@ -81,11 +100,29 @@ def main():
         return 1
     idx = common_index(data)
 
+    def with_book_vol(p: TsmomParams) -> TsmomParams:
+        """Clone a config with the CLI book-vol-target settings applied (or the
+        config unchanged when --book-target-vol is not passed)."""
+        if args.book_target_vol is None:
+            return p
+        return replace(
+            p,
+            book_target_vol=args.book_target_vol,
+            book_vol_window=args.book_vol_window,
+            book_lev_max=args.book_lev_max,
+        )
+
     print(
         f"\nPOOLED TSMOM PORTFOLIO ({len(data)} assets, equal capital, "
         f"{len(idx)} common bars)\n" + "=" * 84
     )
-    for cfg, p in CONFIGS.items():
+    if args.book_target_vol is not None:
+        print(
+            f"book vol-targeting ON: target={args.book_target_vol:.0%} "
+            f"window={args.book_vol_window} lev_max={args.book_lev_max}"
+        )
+    for cfg, base_p in CONFIGS.items():
+        p = with_book_vol(base_p)
         full = backtest_tsmom_portfolio(
             data, p, fee_bps=args.fee_bps, slippage_bps=args.slippage_bps
         )
@@ -104,6 +141,13 @@ def main():
             f"ret={full['total_return']*100:+.0f}%  maxDD={full['max_drawdown']*100:.0f}%  "
             f"avg_pair_corr={full['avg_pairwise_corr']:.2f}"
         )
+        if args.book_target_vol is not None:
+            print(
+                f"  book vol    : realised={full['realised_book_vol_ann']*100:.1f}% "
+                f"(target {args.book_target_vol*100:.0f}%)  "
+                f"mean_book_lev={full['mean_book_leverage']:.2f}  "
+                f"calmar={full['calmar']:.2f}"
+            )
         print(
             "  vs singles  : "
             + "  ".join(f"{s[:3]}={v2:.2f}" for s, v2 in singles.items())

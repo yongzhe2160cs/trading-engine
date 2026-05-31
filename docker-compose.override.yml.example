@@ -1,0 +1,36 @@
+# Example local overrides. Copy to `docker-compose.override.yml` (which Docker
+# Compose auto-merges on top of docker-compose.yml) and uncomment what you need.
+# The override file is git-ignored so your local choices stay out of the repo.
+#
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   # edit, then:
+#   docker compose up -d
+#
+# Two common uses are shown: (A) run the prebuilt registry image instead of
+# building locally, and (B) switch the trader from dry-run to LIVE mainnet.
+
+services:
+  # ── (A) Use the prebuilt GHCR image (skip the ~1 GB local build) ───────────
+  # Requires the Publish workflow to have pushed an image (a v* tag). Then:
+  #   docker compose pull && docker compose up -d
+  # trader:
+  #   image: ghcr.io/yongzhe2160cs/trading-engine:latest
+  #   pull_policy: always
+  # dashboard:
+  #   image: ghcr.io/yongzhe2160cs/trading-engine:latest
+  #   pull_policy: always
+  # monitor:
+  #   image: ghcr.io/yongzhe2160cs/trading-engine:latest
+  #   pull_policy: always
+
+  # ── (B) GO LIVE — real money on mainnet ────────────────────────────────────
+  #
+  #  ⚠️  DANGER: this trades real funds. Only after you have:
+  #        1. forward-tested on testnet,
+  #        2. completed every item in LIVE_CHECKLIST.md,
+  #        3. set TESTNET=false in .env.
+  #  The default (no override) is a safe dry-run on testnet — keep it that way
+  #  until the above is true.
+  #
+  # trader:
+  #   command: ["run_tsmom_daemon.py", "--execute", "--mainnet", "--confirm-live", "YES"]

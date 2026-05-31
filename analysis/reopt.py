@@ -32,6 +32,7 @@ from __future__ import annotations
 import ast
 import csv
 import itertools
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -87,17 +88,67 @@ def book_last_timestamp(data: dict) -> pd.Timestamp:
     return min(df.index[-1] for df in data.values())
 
 
-def walk_forward_windows(last_ts: pd.Timestamp, is_months: int = 18, oos_months: int = 6) -> dict:
+def walk_forward_windows(
+    last_ts: pd.Timestamp,
+    is_months: int = 18,
+    oos_months: int = 6,
+    embargo_days: float = 0.0,
+) -> dict:
     """Carve the (non-overlapping) IS and OOS windows ending at ``last_ts``.
 
-    OOS is the most recent ``oos_months``; IS is the ``is_months`` immediately
-    before OOS. Returns the four boundary timestamps. Slicing is half-open on the
-    right (``start <= t < end``) so a bar never lands in both windows."""
+    OOS is the most recent ``oos_months``. IS is the ``is_months`` ending one
+    ``embargo_days`` **gap** before OOS starts — a López de Prado purge+embargo.
+
+    With ``embargo_days=0`` (the default) IS abuts OOS exactly, reproducing the
+    original contiguous split bit-for-bit. With a positive embargo a gap of that
+    width sits between the windows and belongs to *neither*: it is dropped from
+    both the IS tuning slice and the OOS scoring slice. That gap removes the two
+    boundary leaks a contiguous split carries:
+
+      * **purge** — the last IS positions are held into (and their forward-return
+        labels overlap) the start of OOS, so an IS bar's outcome partly depends
+        on OOS bars; the gap drops those bars from IS.
+      * **embargo** — the realised return / vol-target series is serially
+        correlated, so OOS bars right after the boundary share regime information
+        with the IS tail and flatter the OOS score; the gap drops those too.
+
+    Returns the four window boundaries plus ``embargo_start``/``embargo_end``
+    (== ``is_end``/``oos_start``) delimiting the dropped gap. Slicing stays
+    half-open on the right so no bar lands in two windows."""
     oos_end = pd.Timestamp(last_ts)
     oos_start = oos_end - pd.Timedelta(days=oos_months * DAYS_PER_MONTH)
-    is_end = oos_start
+    is_end = oos_start - pd.Timedelta(days=max(embargo_days, 0.0))
     is_start = is_end - pd.Timedelta(days=is_months * DAYS_PER_MONTH)
-    return {"is_start": is_start, "is_end": is_end, "oos_start": oos_start, "oos_end": oos_end}
+    return {
+        "is_start": is_start,
+        "is_end": is_end,
+        "oos_start": oos_start,
+        "oos_end": oos_end,
+        "embargo_start": is_end,
+        "embargo_end": oos_start,
+        "embargo_days": float(max(embargo_days, 0.0)),
+    }
+
+
+def recommended_embargo_days(params: dict, bars_per_day: float = 24.0) -> float:
+    """A defensible purge+embargo width (in days) for a TSMOM config.
+
+    Combines the two horizons that leak across a contiguous IS/OOS boundary:
+      * the **holding/label** horizon — a position decided on the last IS
+        rebalance bar is held ``rebalance`` bars and its forward return reaches
+        into OOS (the purge), and
+      * the **vol-estimation** window — the vol-targeted return magnitude is
+        autocorrelated over ``vol_window`` bars, so OOS scores near the boundary
+        share regime information with IS (the embargo).
+
+    Returns ``ceil((rebalance + vol_window) / bars_per_day)`` — e.g. the deploy
+    config (rebalance=24, vol_window=336) → 15 days. Monotonically increasing in
+    both ``rebalance`` and ``vol_window``. Falls back to the holding horizon
+    alone when ``vol_window`` is absent."""
+    rebalance = float(params.get("rebalance", 1) or 1)
+    vol_window = float(params.get("vol_window", 0) or 0)
+    bars = max(rebalance + vol_window, 1.0)
+    return float(math.ceil(bars / max(bars_per_day, 1.0)))
 
 
 def slice_book(data: dict, start: pd.Timestamp, end: pd.Timestamp) -> dict:

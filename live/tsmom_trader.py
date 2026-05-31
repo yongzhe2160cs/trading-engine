@@ -36,19 +36,23 @@ import dataclasses
 import logging
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable, cast
 
 import pandas as pd
 
 from analysis.portfolio_opt import build_weights, sleeve_returns
-from config.settings import CORR_GROUP, RiskParams
+from config.settings import CORR_GROUP, TSMOM_DEPLOY_PARAMS, RiskParams
 from execution.broker import Broker, PositionStatus
 from risk.manager import RiskManager, historical_var
-from strategy.tsmom import TsmomParams, latest_target_positions
+from strategy.tsmom import TsmomParams, latest_target_positions, book_vol_scalar
 
 log = logging.getLogger(__name__)
 
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+# Single source of truth: the live momentum book reads its parameters from
+# config.settings.TSMOM_DEPLOY_PARAMS (and any active profile override) rather
+# than hardcoding them here. cast() keeps the typed TsmomParams happy with the
+# loosely-typed config dict (see analysis.tsmom_gate for the same pattern).
+DEPLOY = TsmomParams(**cast("dict[str, Any]", TSMOM_DEPLOY_PARAMS))
 
 # --sizing-mode value → analysis.portfolio_opt weighting scheme.
 SIZING_MODES = ("equal", "mvo", "risk-parity")
@@ -161,6 +165,8 @@ class TsmomTrader:
         self.last_weights: dict[str, float] = {}
         self.last_overlays: dict[str, float] = {}
         self.last_risk_scale: float = 1.0
+        # Book-level vol-target scalar applied to the last desired book (1.0 = off).
+        self.last_book_leverage: float = 1.0
         # Per-rebalance fill attribution: aggregate maker/taker contracts plus a
         # per-leg breakdown (``legs``) carrying arrival mid, average fill price,
         # slippage-vs-arrival, attempts and the cross reason — the observability
@@ -217,6 +223,35 @@ class TsmomTrader:
         if total <= 0:
             return {s: 1.0 / n for s in symbols}
         return {s: v / total for s, v in weights.items()}
+
+    # ------------------------------------------------------------------
+    # Book-level vol targeting
+    # ------------------------------------------------------------------
+    def _book_vol_scale(self, rets: pd.DataFrame | None, weights: dict[str, float]) -> float:
+        """Latest book-level leverage scalar for constant ex-ante portfolio vol.
+
+        Reconstructs the weighted-sleeve book return (the same series the
+        dynamic-risk overlays react to) and reads the most recent value of
+        :func:`book_vol_scalar`. That value is contemporaneous on the last
+        *completed* bar, so it uses only realised information available now —
+        leak-free without a shift, unlike the backtest path which applies the
+        series one bar lagged. Returns 1.0 when book targeting is off or there is
+        too little sleeve history."""
+        if self.params.book_target_vol is None or rets is None or rets.empty:
+            return 1.0
+        cur_w = pd.Series({s: weights.get(s, 0.0) for s in rets.columns})
+        book_ret = (rets * cur_w).sum(axis=1)
+        scalar = book_vol_scalar(
+            book_ret,
+            self.params.book_target_vol,
+            self.params.book_vol_window,
+            self.params.bars_per_year,
+            self.params.book_lev_min,
+            self.params.book_lev_max,
+        )
+        if scalar.empty:
+            return 1.0
+        return float(scalar.iloc[-1])
 
     # ------------------------------------------------------------------
     # Dynamic-risk overlays
@@ -319,13 +354,20 @@ class TsmomTrader:
         symbols = list(targets.keys())
         active = [s for s in symbols if abs(float(targets[s]["position"])) > 1e-9]
 
+        book_vol_on = self.params.book_target_vol is not None
         rets: pd.DataFrame | None = None
-        if self.sizing_mode != "equal" or self.dynamic_risk:
+        if self.sizing_mode != "equal" or self.dynamic_risk or book_vol_on:
             rets = sleeve_returns(data, self.params)
             if rets.empty:
                 rets = None
 
         weights = self._sleeve_weights(symbols, rets)
+        # Book-level vol scalar, composed *before* the dynamic-risk overlays so
+        # those remain the cap of last resort. Reconstruct the weighted-sleeve
+        # book return (same series the overlays use) and read the latest causal
+        # scalar — leak-free because it uses only realised returns through the
+        # last completed bar, which is exactly the live information set.
+        book_lev_scale = self._book_vol_scale(rets, weights) if book_vol_on else 1.0
         overlays = self._risk_overlays(rets, weights, active) if self.dynamic_risk else {}
         risk_scale = float(overlays.get("combined", 1.0))
         flat = bool(overlays.get("flat", False))
@@ -333,11 +375,13 @@ class TsmomTrader:
         self.last_weights = weights
         self.last_overlays = overlays
         self.last_risk_scale = risk_scale
+        self.last_book_leverage = book_lev_scale
         log.info(
-            "plan: mode=%s dynamic_risk=%s weights=%s risk_scale=%.3f flat=%s",
+            "plan: mode=%s dynamic_risk=%s weights=%s book_lev=%.3f risk_scale=%.3f flat=%s",
             self.sizing_mode,
             self.dynamic_risk,
             {s: round(w, 3) for s, w in weights.items()},
+            book_lev_scale,
             risk_scale,
             flat,
         )
@@ -350,7 +394,7 @@ class TsmomTrader:
             if flat:
                 desired = 0.0
             else:
-                capital = equity * weights.get(data_symbol, 0.0) * risk_scale
+                capital = equity * weights.get(data_symbol, 0.0) * book_lev_scale * risk_scale
                 desired = capital * float(target["position"]) / price
             book[symbol] = desired
             notional[symbol] = abs(desired) * price

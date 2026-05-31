@@ -490,13 +490,21 @@ class LiveTrader:
             log.info(f"{symbol}: entry order accepted; awaiting exchange fill confirmation")
 
 
-def run_live(testnet: bool = True, preflight: bool = True):
+def run_live(testnet: bool = True, preflight: bool = True, health: bool = True):
     """
-    Build the live Bybit broker, run the pre-flight checklist (unless disabled),
-    then start the trading loop. A failed pre-flight raises PreflightError and
-    the loop never starts.
+    Build the live Bybit broker, run host **health** checks then the **account**
+    pre-flight checklist (unless disabled), and start the trading loop.
+
+    A failed health check raises HealthCheckError and a failed pre-flight raises
+    PreflightError — either way the loop never starts. Health runs first because a
+    full disk / unwritable state dir / skewed clock would make a passing
+    pre-flight meaningless.
     """
     broker = Broker(testnet=testnet)
+    if health:
+        from live.health import HealthChecker
+
+        HealthChecker(broker).assert_healthy()
     if preflight:
         from live.preflight import assert_preflight
 

@@ -71,6 +71,18 @@ class TsmomDaemonMonitor:
         notify=_default_notify,
         now_fn=None,
     ):
+        """Configure the daemon monitor.
+
+        Args:
+            broker: Broker for book reconciliation; None = heartbeat-only mode.
+            heartbeat_path: Override the daemon heartbeat file to read.
+            state_path: Override the persisted-book file to read.
+            max_heartbeat_age: Seconds before a stale heartbeat alerts.
+            max_rebalance_age_days: Days without a rebalance before alerting.
+            alert_log: Override path for the append-only alert log.
+            notify: Notifier callable ``(message, level)``.
+            now_fn: Optional clock returning a tz-aware ``datetime``, for testing.
+        """
         self.broker = broker
         self.heartbeat_path = Path(heartbeat_path) if heartbeat_path else DEFAULT_HEARTBEAT
         self.state_path = Path(state_path) if state_path else DEFAULT_STATE
@@ -89,6 +101,15 @@ class TsmomDaemonMonitor:
     # ── individual checks ──────────────────────────────────────────────
 
     def check_alive(self, hb: dict | None, now_epoch: float) -> HealthCheck:
+        """Check the daemon heartbeat exists and is within ``max_heartbeat_age``.
+
+        The daemon beats every poll-chunk (even while sleeping), so a heartbeat
+        older than several missed beats means it's dead or hung.
+
+        Args:
+            hb: The parsed heartbeat dict (or None if the file is absent).
+            now_epoch: Current time in epoch seconds.
+        """
         if hb is None:
             return HealthCheck(
                 "daemon_alive", False, "no heartbeat file — daemon never started or never beat"
@@ -107,6 +128,11 @@ class TsmomDaemonMonitor:
         return HealthCheck("daemon_alive", True, f"last beat {age:.0f}s ago ({ts})")
 
     def check_not_halted(self, hb: dict | None) -> HealthCheck:
+        """Fail if the daemon is parked in a latched HALT (a breaker tripped).
+
+        Args:
+            hb: The parsed heartbeat dict (or None if absent → skipped/pass).
+        """
         if hb is None:
             return HealthCheck("not_halted", True, "skipped (no heartbeat)")
         if hb.get("halted"):
@@ -119,6 +145,15 @@ class TsmomDaemonMonitor:
         return HealthCheck("not_halted", True, "breakers clear")
 
     def check_rebalance_fresh(self, hb: dict | None, now: datetime) -> HealthCheck:
+        """Fail if the daemon hasn't rebalanced within ``max_rebalance_age_days``.
+
+        A once-per-UTC-day strategy that hasn't rebalanced in days is stuck
+        (stale data, a forever-vetoing gate, a wrong clock).
+
+        Args:
+            hb: The parsed heartbeat dict (its ``last_rebalance`` date is read).
+            now: Current tz-aware time.
+        """
         last = (hb or {}).get("last_rebalance")
         if not last:
             return HealthCheck("rebalance_fresh", True, "no rebalance yet (daemon just started)")
@@ -137,6 +172,12 @@ class TsmomDaemonMonitor:
         return HealthCheck("rebalance_fresh", True, f"last rebalance {last} ({age_days}d ago)")
 
     def check_book_matches(self) -> HealthCheck:
+        """Reconcile the persisted TSMOM book against exchange positions.
+
+        Compares each persisted signed contract count to the exchange within
+        ``_CONTRACT_TOL``; flags mismatches and unavailable/UNKNOWN states.
+        Skipped (passing) when no broker is configured or the book is empty.
+        """
         if self.broker is None:
             return HealthCheck("book_matches", True, "skipped (no broker — heartbeat-only mode)")
         book = load_book(self.state_path)
@@ -166,6 +207,7 @@ class TsmomDaemonMonitor:
     # ── orchestration ──────────────────────────────────────────────────
 
     def check(self) -> list[HealthCheck]:
+        """Run all four checks once and return their results."""
         now = self._now()
         hb = read_heartbeat(self.heartbeat_path)
         return [
@@ -201,6 +243,10 @@ class TsmomDaemonMonitor:
         return healthy
 
     def run(self, interval: float = 60.0) -> None:
+        """Poll the checks forever, sleeping ``interval`` seconds between cycles.
+
+        Stops cleanly on KeyboardInterrupt.
+        """
         log.info(
             f"TsmomDaemonMonitor started | interval={interval:.0f}s | "
             f"max_heartbeat_age={self.max_heartbeat_age:.0f}s | "
@@ -222,6 +268,7 @@ def _build_broker(testnet: bool):
 
 
 def main(argv=None) -> int:
+    """CLI entry point. Returns 0 if healthy (``--once``) or on clean exit, 1 otherwise."""
     ap = argparse.ArgumentParser(description="TSMOM daily-rebalance daemon health monitor")
     ap.add_argument("--interval", type=float, default=60.0, help="seconds between checks")
     ap.add_argument("--once", action="store_true", help="run a single check and exit")

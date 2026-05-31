@@ -57,5 +57,14 @@ USER trader
 # is known.
 HEALTHCHECK NONE
 
+# OCI image labels (placed last to keep the expensive pip layer cached).
+# `image.source` makes GitHub auto-link the GHCR package to this repo and
+# enables provenance; dynamic labels (version/revision/created) are added at
+# build time by the Publish workflow's metadata-action.
+LABEL org.opencontainers.image.title="trading-engine" \
+      org.opencontainers.image.description="Antigravity TSMOM crypto-perps trading engine (trader daemon + dashboard + monitor)" \
+      org.opencontainers.image.source="https://github.com/yongzhe2160cs/trading-engine" \
+      org.opencontainers.image.documentation="https://github.com/yongzhe2160cs/trading-engine/blob/main/DEPLOYMENT.md"
+
 ENTRYPOINT ["python"]
 CMD ["run_tsmom_live.py"]

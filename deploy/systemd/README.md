@@ -11,6 +11,7 @@ journald logging and clean start/stop of the whole stack.
 | `trading-dashboard.service` | FastAPI dashboard / API on `:8080` |
 | `trading-monitor.service` | keyless heartbeat watcher |
 | `trading-engine.target` | groups the three so you can manage them together |
+| `trading-backup.service` + `.timer` | scheduled state backup (every 6h) |
 
 All three:
 
@@ -64,6 +65,18 @@ ExecStart=/opt/trading-engine/.venv/bin/python run_tsmom_daemon.py --execute --m
 
 ```bash
 sudo systemctl daemon-reload && sudo systemctl restart trading-trader
+```
+
+## Scheduled backups
+
+The install step copies the backup unit + timer, but enable the timer once to
+start the schedule (every 6h, ~14 days retained under `/opt/trading-engine/backups`):
+
+```bash
+sudo systemctl enable --now trading-backup.timer
+systemctl list-timers trading-backup.timer        # next/last run
+sudo systemctl start trading-backup.service       # run one backup now
+journalctl -u trading-backup -f                    # backup logs
 ```
 
 ## Operating

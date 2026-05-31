@@ -1,0 +1,19 @@
+TESTNET FORWARD TEST — v0.2.0
+=============================
+Date:        2026-05-31
+Tag:         v0.2.0 (9502c51)
+Deploy gate: PASS (fresh run on 9502c51)
+  [1] return-level (book)  Sharpe=+1.12  HAC p=0.009  boot CI=[+0.33,+1.89]  -> PASS
+  [2] fold test (SOL)      t=2.18  verdict=PASS                              -> PASS
+Note: strategy/risk/execution code byte-identical to v0.1.0; only devops + tests changed.
+
+Forward test: NOT RUN — SKIPPED
+Reason:       No .env / Bybit testnet API keys configured in this environment.
+              `run_forward_test.py` requires TESTNET=true + valid testnet keys.
+
+Production readiness: ⚠️ NOT READY — testnet validation pending.
+Action required before live:
+  1. cp .env.example .env  (set TESTNET=true + Bybit testnet keys)
+  2. python run_forward_test.py --duration-hours 4
+  3. Confirm: no crashes, risk controls fire, fills verify against target.
+  4. Human-only: set TESTNET=false to go live. (Releaser never does this.)

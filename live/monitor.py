@@ -46,6 +46,14 @@ DEFAULT_MAX_HEARTBEAT_AGE = max(180, POLL_INTERVAL_SEC * 3 + 30)
 
 @dataclass
 class HealthCheck:
+    """Outcome of one health check.
+
+    Attributes:
+        name: Check identifier (e.g. ``"loop_running"``).
+        ok: True if the check passed.
+        detail: Human-readable explanation, shown in logs and alerts.
+    """
+
     name: str
     ok: bool
     detail: str = ""
@@ -56,6 +64,15 @@ class HealthCheck:
 
 
 class HealthMonitor:
+    """Observe-only health monitor for the live (EMA-cross) trading loop.
+
+    Runs alongside the loop and, each cycle, verifies the loop is alive (fresh
+    heartbeat) and that local position state matches the exchange. It never
+    trades or mutates state — failures are logged, appended to the alert file,
+    and pushed via the notifier. The clock, broker, and notifier are injectable
+    for testing.
+    """
+
     def __init__(
         self,
         broker=None,
@@ -64,6 +81,17 @@ class HealthMonitor:
         alert_log: Path | None = None,
         notify=_default_notify,
     ):
+        """Configure the monitor.
+
+        Args:
+            broker: Exchange broker for position reconciliation; None = skip
+                exchange checks (heartbeat-only, no auth required).
+            symbols: Symbols to reconcile against local state.
+            max_heartbeat_age: Seconds before a stale heartbeat is an alert
+                (defaults to a few missed beats for jitter tolerance).
+            alert_log: Override path for the append-only alert log.
+            notify: Notifier callable ``(message, level)``.
+        """
         self.broker = broker
         self.symbols = list(symbols)
         self.max_heartbeat_age = (
@@ -75,6 +103,15 @@ class HealthMonitor:
     # ── individual checks ──────────────────────────────────────────────
 
     def check_loop_running(self, now_epoch: float | None = None) -> HealthCheck:
+        """Check the heartbeat file exists and is fresh.
+
+        Args:
+            now_epoch: Override "now" (epoch seconds) for testing.
+
+        Returns:
+            A failing :class:`HealthCheck` if the heartbeat is missing,
+            timestamp-less, or older than ``max_heartbeat_age``; else passing.
+        """
         hb = read_heartbeat()
         if hb is None:
             return HealthCheck(
@@ -94,6 +131,15 @@ class HealthMonitor:
         return HealthCheck("loop_running", True, f"last beat {age:.0f}s ago ({ts})")
 
     def check_positions_match(self) -> HealthCheck:
+        """Reconcile locally-persisted positions against the exchange.
+
+        Flags side/size mismatches, orphans (exchange holds, local flat), and
+        stale local positions (local holds, exchange flat). Skipped (passing)
+        when no broker is configured.
+
+        Returns:
+            A failing :class:`HealthCheck` listing every mismatch, or passing.
+        """
         if self.broker is None:
             return HealthCheck("positions_match", True, "skipped (no broker — heartbeat-only mode)")
 
@@ -137,6 +183,14 @@ class HealthMonitor:
     # ── orchestration ──────────────────────────────────────────────────
 
     def check(self, now_epoch: float | None = None) -> list[HealthCheck]:
+        """Run every check once and return their results.
+
+        Args:
+            now_epoch: Override "now" (epoch seconds) for testing.
+
+        Returns:
+            The list of :class:`HealthCheck` results for this cycle.
+        """
         return [
             self.check_loop_running(now_epoch=now_epoch),
             self.check_positions_match(),
@@ -169,6 +223,14 @@ class HealthMonitor:
         return healthy
 
     def run(self, interval: float = None, now_fn=None) -> None:
+        """Poll the checks forever, sleeping ``interval`` seconds between cycles.
+
+        Args:
+            interval: Seconds between checks (defaults to POLL_INTERVAL_SEC).
+            now_fn: Optional clock callable returning epoch seconds, for testing.
+
+        Stops cleanly on KeyboardInterrupt.
+        """
         interval = interval if interval is not None else float(POLL_INTERVAL_SEC)
         log.info(
             f"HealthMonitor started | interval={interval:.0f}s | "
@@ -191,6 +253,7 @@ def _build_broker(testnet: bool):
 
 
 def main(argv=None) -> int:
+    """CLI entry point. Returns 0 if healthy (``--once``) or on clean exit, 1 otherwise."""
     ap = argparse.ArgumentParser(description="Live trading loop health monitor")
     ap.add_argument(
         "--interval",

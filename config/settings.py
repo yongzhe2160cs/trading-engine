@@ -273,3 +273,136 @@ FUNDING_BREAKEVEN_BPS = float(os.getenv("FUNDING_BREAKEVEN_BPS", "0.7"))
 # Fire a funding alert once cumulative realised funding exceeds the cumulative
 # break-even accrual by more than this fraction (0.20 = 20% over break-even).
 FUNDING_ALERT_OVERSHOOT = float(os.getenv("FUNDING_ALERT_OVERSHOOT", "0.20"))
+
+# ---------------------------------------------------------------------------
+# Web dashboard (app.py)
+# ---------------------------------------------------------------------------
+DASHBOARD_HOST = os.getenv("DASHBOARD_HOST", "127.0.0.1")
+DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
+
+# ---------------------------------------------------------------------------
+# TSMOM live execution / deploy-gate defaults (run_tsmom_live.py)
+# ---------------------------------------------------------------------------
+# Stationary-bootstrap resamples for the deploy-gate significance test.
+TSMOM_GATE_N_BOOT = int(os.getenv("TSMOM_GATE_N_BOOT", "1000"))
+# Refuse to trade on OHLCV older than this (hours) — guards against a stalled feed.
+TSMOM_MAX_DATA_AGE_HOURS = float(os.getenv("TSMOM_MAX_DATA_AGE_HOURS", "2.0"))
+
+# ---------------------------------------------------------------------------
+# Configuration profiles & validation
+# ---------------------------------------------------------------------------
+# A profile is a named bundle of overrides (see config/profiles/). Selecting one
+# mutates the singletons above in place. Auto-applied from TRADER_PROFILE at the
+# bottom of this module; also callable explicitly via apply_profile().
+
+
+def apply_profile(name: str | None) -> "object | None":
+    """
+    Apply a named configuration profile by mutating the live config singletons
+    (STRATEGY, RISK, TSMOM_DEPLOY_PARAMS) and module globals in place.
+
+    A falsy/"default" name is a no-op (returns None) so callers can pass an
+    optional ``--profile`` straight through. Unknown names raise ``ValueError``.
+    Returns the resolved ``config.profiles.Profile`` on success.
+    """
+    if not name or name.strip().lower() in ("", "default", "none"):
+        return None
+
+    from config.profiles import get_profile
+
+    profile = get_profile(name)
+
+    def _set_fields(obj: object, overrides: dict, label: str) -> None:
+        for key, value in overrides.items():
+            if not hasattr(obj, key):
+                raise ValueError(f"Profile {profile.name!r}: unknown {label} field {key!r}")
+            setattr(obj, key, value)
+
+    _set_fields(STRATEGY, profile.strategy, "StrategyParams")
+    _set_fields(RISK, profile.risk, "RiskParams")
+
+    for key, value in profile.tsmom.items():
+        if key not in TSMOM_DEPLOY_PARAMS:
+            raise ValueError(f"Profile {profile.name!r}: unknown TSMOM key {key!r}")
+        TSMOM_DEPLOY_PARAMS[key] = value
+
+    g = globals()
+    for key, value in profile.execution.items():
+        if key not in g:
+            raise ValueError(f"Profile {profile.name!r}: unknown settings global {key!r}")
+        g[key] = value
+
+    return profile
+
+
+def validate_config(raise_on_error: bool = True) -> list[str]:
+    """
+    Validate the live module-level configuration (StrategyParams, RiskParams,
+    the TSMOM deploy params, and the universe/execution globals). Returns a list
+    of ``ERROR:`` / ``WARNING:`` strings.
+
+    Zero-argument entry point — run early to catch misconfiguration before any
+    order hits the exchange::
+
+        python -c "from config.settings import validate_config; validate_config()"
+
+    With ``raise_on_error`` (the default) a ``ConfigError`` is raised if any
+    ERROR-level issue is found, after collecting the full list.
+    """
+    from config.validate import validate_config as _validate_params, ConfigError
+
+    issues: list[str] = list(_validate_params(STRATEGY, RISK, raise_on_error=False))
+
+    # ── TSMOM deploy params ────────────────────────────────────────────
+    t = TSMOM_DEPLOY_PARAMS
+    if t.get("lookback", 0) <= 0:
+        issues.append(f"ERROR: TSMOM lookback ({t.get('lookback')}) must be > 0")
+    if t.get("vol_window", 0) <= 0:
+        issues.append(f"ERROR: TSMOM vol_window ({t.get('vol_window')}) must be > 0")
+    tv = t.get("target_vol", 0)
+    if not (0 < tv < 2):
+        issues.append(f"ERROR: TSMOM target_vol ({tv}) must be in (0, 2)")
+    ml = t.get("max_leverage", 0)
+    if not (0 < ml <= 10):
+        issues.append(f"ERROR: TSMOM max_leverage ({ml}) must be in (0, 10]")
+    if t.get("rebalance", 0) < 1:
+        issues.append(f"ERROR: TSMOM rebalance ({t.get('rebalance')}) must be >= 1")
+
+    # ── Universe / execution globals ───────────────────────────────────
+    if not SYMBOLS:
+        issues.append("ERROR: SYMBOLS is empty — nothing to trade")
+    if LOOKBACK_DAYS <= 0:
+        issues.append(f"ERROR: LOOKBACK_DAYS ({LOOKBACK_DAYS}) must be > 0")
+    for fee_name, fee_val in (
+        ("TAKER_FEE_BPS", TAKER_FEE_BPS),
+        ("MAKER_FEE_BPS", MAKER_FEE_BPS),
+        ("SLIPPAGE_BPS", SLIPPAGE_BPS),
+        ("FUNDING_BPS", FUNDING_BPS),
+    ):
+        if fee_val < 0:
+            issues.append(f"ERROR: {fee_name} ({fee_val}) must be >= 0")
+    if ORDER_TYPE not in ("market", "limit"):
+        issues.append(f"ERROR: ORDER_TYPE ({ORDER_TYPE!r}) must be 'market' or 'limit'")
+    if POLL_INTERVAL_SEC <= 0:
+        issues.append(f"ERROR: POLL_INTERVAL_SEC ({POLL_INTERVAL_SEC}) must be > 0")
+    if ENTRY_ORDER_TTL_SEC <= 0:
+        issues.append(f"ERROR: ENTRY_ORDER_TTL_SEC ({ENTRY_ORDER_TTL_SEC}) must be > 0")
+    if not (0 < DASHBOARD_PORT < 65536):
+        issues.append(f"ERROR: DASHBOARD_PORT ({DASHBOARD_PORT}) must be in (0, 65536)")
+    if TSMOM_GATE_N_BOOT < 1:
+        issues.append(f"ERROR: TSMOM_GATE_N_BOOT ({TSMOM_GATE_N_BOOT}) must be >= 1")
+    if TSMOM_MAX_DATA_AGE_HOURS <= 0:
+        issues.append(f"ERROR: TSMOM_MAX_DATA_AGE_HOURS ({TSMOM_MAX_DATA_AGE_HOURS}) must be > 0")
+
+    if raise_on_error:
+        for issue in issues:
+            if issue.startswith("ERROR"):
+                raise ConfigError(issue[len("ERROR: ") :])
+    return issues
+
+
+# Auto-apply a profile selected via the environment. Default (unset) leaves the
+# baseline config untouched, so existing behaviour is unchanged.
+_ENV_PROFILE = os.getenv("TRADER_PROFILE", "").strip()
+if _ENV_PROFILE:
+    apply_profile(_ENV_PROFILE)
