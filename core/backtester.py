@@ -1,3 +1,19 @@
+"""
+LEGACY / STANDALONE ENGINE — NOT the dashboard's backtest source.
+
+This module (with ``core.strategy.VATFMRStrategy``, ``core.optimizer`` and
+``core.live_engine``) is a self-contained **spot** demo engine that is **not
+wired into any dashboard route, run-script, or the live trader**. The web
+dashboard sources every backtest number it displays from the validated
+``backtest.engine.run_backtest`` — the only thing the product uses from
+``core/`` is ``core.data_manager.DataManager`` (live data fetch).
+
+Do not trust numbers from this engine as validated, and do not surface them in
+the product without re-running the parity evaluation. The two engines diverge
+intentionally (different entry filters and a spot-vs-perps cost model); see
+``ENGINE_PARITY.md`` and ``tests/test_engine_parity.py``.
+"""
+
 import pandas as pd
 import numpy as np
 
@@ -7,6 +23,10 @@ class Backtester:
     An event-driven backtesting engine that simulates trading.
     Tracks cash, positions, fees, slippage, trailing stops,
     and calculates premium performance metrics.
+
+    LEGACY: standalone demo engine — see the module docstring and
+    ``ENGINE_PARITY.md``. Authoritative backtests use
+    ``backtest.engine.run_backtest``.
     """
 
     def __init__(

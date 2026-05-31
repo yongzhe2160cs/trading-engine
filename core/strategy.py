@@ -1,3 +1,15 @@
+"""
+LEGACY / STANDALONE STRATEGY — paired with ``core.backtester.Backtester``.
+
+``VATFMRStrategy`` below is the legacy demo strategy. It is **not** the
+validated strategy: the dashboard and live trader use
+``strategy.signals.generate_signals`` via ``backtest.engine.run_backtest``.
+The two implement different entry logic (this one adds Bollinger-band
+mean-reversion) and compute RSI/ATR with a simple rolling mean rather than the
+validated engine's Wilder EWM — intentional differences documented in
+``ENGINE_PARITY.md`` and pinned by ``tests/test_engine_parity.py``.
+"""
+
 import pandas as pd
 from abc import ABC, abstractmethod
 

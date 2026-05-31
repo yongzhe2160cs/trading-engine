@@ -1,6 +1,11 @@
 """
 Event-driven backtester.
 
+AUTHORITATIVE ENGINE. This is the validated backtester: every backtest number
+the dashboard displays comes from ``run_backtest`` here. The ``core/`` package
+contains a separate legacy spot engine that is NOT used for any displayed
+numbers — see ``ENGINE_PARITY.md`` and ``tests/test_engine_parity.py``.
+
 Features
 --------
 - Realistic fill model: fills on next-candle open + slippage
