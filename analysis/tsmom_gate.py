@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -39,7 +40,9 @@ from analysis.edge_gate import verdict_from_sharpes
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 SOL = "SOL_USDT_USDT"
 # Built from TSMOM_DEPLOY_PARAMS so the gate always judges the live re-optimised config.
-DEPLOY = TsmomParams(**TSMOM_DEPLOY_PARAMS)
+# cast: TSMOM_DEPLOY_PARAMS is a loosely-typed config dict (int + float values); the
+# cast lets the typed TsmomParams fields accept it without widening every value to float.
+DEPLOY = TsmomParams(**cast(dict[str, Any], TSMOM_DEPLOY_PARAMS))
 MIN_BARS_PER_FOLD = 200
 
 

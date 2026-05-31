@@ -75,6 +75,14 @@ warn_redundant_casts = true
 warn_unused_ignores = false
 files = [
     "strategy/tsmom.py",
+    "strategy/xsmom.py",
+    "strategy/iv_overlay.py",
+    "strategy/funding_arb.py",
+    "strategy/stat_arb.py",
     "risk/manager.py",
     "backtest/engine.py",
+    "data/csv_loader.py",
+    "analysis/significance.py",
+    "analysis/edge_gate.py",
+    "analysis/tsmom_gate.py",
 ]
