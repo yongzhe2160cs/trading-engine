@@ -97,7 +97,7 @@ def _trim_if_needed(path: Path, max_lines: int) -> None:
             lines = fh.readlines()
         if len(lines) <= max_lines:
             return
-        keep = lines[-(max_lines // 2):]
+        keep = lines[-(max_lines // 2) :]
         tmp = path.with_suffix(path.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as fh:
             fh.writelines(keep)
