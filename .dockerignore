@@ -1,0 +1,58 @@
+# Keep the build context small and secret-free. Anything matched here never
+# enters the image, so .env can never be COPYed in by accident.
+
+# Secrets & local config
+.env
+.env.*
+*.private
+
+# Virtual environments (rebuilt inside the image from requirements.txt)
+.venv/
+.venv-ml/
+venv/
+ENV/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Coverage / test artifacts
+.coverage
+.coverage*
+htmlcov/
+tests/
+
+# Large / reproducible data & results (regenerated or mounted at runtime)
+data/cache/
+data/*.db
+results/
+logs/
+*.parquet
+alerts.log
+
+# Runtime state that must not be baked into the image
+live_state.json
+data/metrics.db
+data/alerts.db
+
+# VCS & CI
+.git/
+.github/
+.pre-commit-config.yaml
+
+# Docker/compose self
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# OS cruft & cloud-sync dupes
+.DS_Store
+._*
+* 2.*
+* 3.*
+* copy.*
