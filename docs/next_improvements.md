@@ -4195,3 +4195,131 @@ gross Sharpe.
 - Chow (1960) structural break test: <https://www.jstor.org/stable/1910133>
 - Brown, Durbin & Evans (1975) CUSUM of squared residuals: <https://www.jstor.org/stable/2335405>
 - Exchange fee tier schedules / Bybit: practitioner reference (Bybit fee structure docs)
+
+---
+
+## Study LLL — Cross-exchange OOS validation on Binance perpetuals
+
+### Why (research grounding)
+All backtests use Bybit perpetual OHLCV data. The strategy validation is therefore
+*in-exchange* — the signal was tuned on one exchange's data and validated on the
+same exchange's data. A truly **out-of-sample** test would use a different exchange
+with independent price discovery.
+
+Binance perpetuals have the highest liquidity and most complete historical data for
+BTC/ETH; SOL perpetuals on Binance are also available. The project already has a
+keyless **Binance Vision funding downloader** (memory `new_data_sources`), and the
+same Binance OHLCV data can be downloaded via the public Binance API (or Binance
+Vision). Running the *identical* TSMOM signal (lookback=720h, same parameters) on
+Binance data would validate whether the edge is specific to Bybit's microstructure
+or is genuine across the broader market.
+
+This is the **strongest robustness test** available: same signal, same parameters,
+different exchange, different microstructure, independent price series. If the
+Sharpe on Binance is within 0.3 of the Bybit Sharpe (after adjusting for Binance's
+different fee structure), the edge is exchange-agnostic.
+
+### Hypothesis
+TSMOM on Binance achieves Sharpe ≥ 0.8 (at least 60% of the Bybit Sharpe of 1.35)
+with net Sharpe adjusted for Binance fee rates. The two Sharpe estimates are not
+significantly different (bootstrap CI overlap). **Prior:** Binance and Bybit track
+the same underlying assets; the momentum effect is in the underlying, not the
+exchange. The main risk is that Binance's different fee structure and liquidity
+changes the net Sharpe materially.
+
+### Mechanism
+1. Download Binance USDM perpetual OHLCV at 1h resolution for BTC/ETH/SOL
+   via the Binance public API (same format as the existing data pipeline).
+2. Run `run_portfolio_backtest` with Binance data and Binance fee parameters
+   (`maker_fee = 0.02%, taker_fee = 0.04%` for Binance standard tier).
+3. Align the sample period to match the Bybit backtest (clip to the shorter
+   history where both exchanges have data).
+4. Report: Sharpe, max-DD, correlation between Bybit and Binance daily P&L,
+   and a Welch t-test on whether the mean return difference is significant.
+
+### Files (research only)
+- `analysis/research/research_binance_oos.py` — Binance data download, identical
+  signal run, Bybit vs. Binance comparison table; writeup
+  `analysis/research_binance_oos.md`.
+
+### Falsification / acceptance bar
+- **Data coverage check:** if Binance SOL perp data starts later than Bybit's,
+  note the shorter SOL sample period; run the BTC/ETH analysis on the full overlap
+  period.
+- **Same parameters strictly:** the Binance backtest must use *identical* lookback,
+  vol-target, and signal parameters as the Bybit backtest; no re-optimisation.
+- **Exchange OOS bar:** Binance net Sharpe ≥ 0.80 required to confirm the edge is
+  exchange-agnostic. If Binance Sharpe < 0.80 but Bybit-Binance P&L correlation
+  > 0.8, the lower Sharpe is likely explained by higher fees or different microstructure
+  — note this and do not refute the edge.
+- **Adopt** (no strategy change): this study validates or raises a concern about
+  the edge's generality; it does not modify the production strategy.
+
+---
+
+## Study MMM — Strategy crowding proxy: TSMOM signal vs. OI trend correlation
+
+### Why (research grounding)
+The TSMOM signal is a simple, widely-known indicator (30-day trend following).
+As more market participants adopt similar momentum strategies, the signal becomes
+*crowded*: many traders are simultaneously long or short the same assets.
+Crowding has two consequences: (a) entry cost increases (everyone entering at the
+same time drives up the fill price), (b) exit cost increases catastrophically
+(everyone exits simultaneously, triggering the "momentum crash" documented by
+Daniel & Moskowitz 2016).
+
+A proxy for strategy crowding is the **correlation between the TSMOM signal and
+the trend in open interest (OI)**. When the signal is long and OI is rapidly
+increasing (more long positions being opened), the crowd is aligned with the signal
+— crowding risk is high. When the signal is long but OI is flat or declining,
+the crowd is less concentrated — crowding risk is lower.
+
+The project has access to OI data via the Study K (OI/liquidation gate) pipeline.
+Study K uses OI for cascade risk detection; this study uses OI *trend* for
+crowding detection — a different mechanism.
+
+### Hypothesis
+`corr(signal[t], Δ_OI[t])` is significantly positive (> 0.3) during bull market
+periods and significantly negative (< -0.3) during bear markets, confirming that
+the TSMOM signal is correlated with crowd positioning. **Prior:** momentum
+strategies are by construction trend-following, so OI should grow when the signal
+is long (more longs being added) — the positive correlation is expected. The
+question is whether *high crowding* (above-median corr×signal) predicts worse
+forward returns (the crowding penalty).
+
+### Mechanism
+For each bar `t`:
+- `signal[t]` = TSMOM signal direction (±1).
+- `delta_oi[t]` = log(OI[t] / OI[t-24h]) (24h OI change in log-returns).
+- `crowding_proxy[t] = signal[t] × delta_oi[t]` (positive when signal and OI
+  trend are aligned; negative when contra-trend).
+
+Regress `next_24h_return[t]` on `crowding_proxy[t]` with Newey-West HAC. If the
+slope is significantly negative (high crowding → worse forward return), the
+crowding proxy is a leading indicator of future under-performance.
+
+Secondary: conditioned on high crowding proxy, compare to Study K's OI spike gate
+— do they fire simultaneously, or are they detecting different phenomena?
+
+### Files (research only)
+- `analysis/research/research_crowding_proxy.py` — crowding proxy time series,
+  regression, conditioning on OI gate vs. crowding; writeup
+  `analysis/research_crowding_proxy.md`.
+
+### Falsification / acceptance bar
+- **Independence from Study K check:** partial correlation of `crowding_proxy`
+  with Study K's OI spike gate flag must be < 0.5; if higher, this is just a
+  restatement of Study K's gate — refute as redundant.
+- **Regression significance required:** the HAC regression slope must be negative
+  and significant at p < 0.10 to claim crowding predicts adverse returns. If the
+  slope is positive or insignificant, refute.
+- **OI data coverage:** the study requires OI data at 1h resolution; if the
+  Bybit OI history in the cache covers < 12 months, flag the limited sample.
+- **Adopt** (as a crowding-signal gate): only if the regression is significant,
+  the effect size is ≥ 0.5% per unit of crowding proxy per 24h, and the gate
+  is independent of Study K's spike detector.
+
+## Sources (this round)
+- Momentum crashes and crowding / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
+- Open interest as a market indicator / practitioner (Futures magazine): <https://www.mfk.de/wp-content/uploads/2013/02/OI_and_volume_in_futures_markets.pdf>
+- Cross-exchange microstructure / Makarov & Schoar (2020, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X20301064>
