@@ -102,3 +102,25 @@ def test_generate_signal_returns_valid_values():
 def test_base_strategy_is_abstract():
     with pytest.raises(TypeError):
         BaseStrategy()  # cannot instantiate ABC with abstract methods
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "label"),
+    [
+        ({"ema_fast_period": 0}, "ema_fast_period"),
+        ({"ema_fast_period": True}, "ema_fast_period"),
+        ({"ema_fast_period": 21}, "ema_fast_period"),
+        ({"bb_std": float("nan")}, "bb_std"),
+        ({"bb_std": 0}, "bb_std"),
+        ({"rsi_oversold": 70, "rsi_overbought": 70}, "RSI thresholds"),
+        ({"rsi_oversold": -1}, "RSI thresholds"),
+        ({"atr_multiplier": float("inf")}, "atr_multiplier"),
+        ({"atr_multiplier": 0}, "atr_multiplier"),
+        ({"risk_pc": 0}, "risk_pc"),
+        ({"risk_pc": 1.01}, "risk_pc"),
+        ({"enable_shorting": 1}, "enable_shorting"),
+    ],
+)
+def test_rejects_invalid_strategy_controls(kwargs, label):
+    with pytest.raises(ValueError, match=label):
+        VATFMRStrategy(**kwargs)

@@ -2,6 +2,30 @@ import numpy as np
 import pandas as pd
 from abc import ABC, abstractmethod
 
+MAX_INDICATOR_PERIOD = 10_000
+
+
+def _period(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{label} must be a positive integer")
+    normalized = int(value)
+    if not 1 <= normalized <= MAX_INDICATOR_PERIOD:
+        raise ValueError(f"{label} must be between 1 and {MAX_INDICATOR_PERIOD}")
+    return normalized
+
+
+def _finite_float(value, label):
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be finite")
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be finite") from exc
+    if not np.isfinite(normalized):
+        raise ValueError(f"{label} must be finite")
+    return normalized
+
+
 class BaseStrategy(ABC):
     """
     Abstract Base Class for all trading strategies.
@@ -50,17 +74,29 @@ class VATFMRStrategy(BaseStrategy):
                  risk_pc=0.015, # Risk 1.5% of equity per trade
                  enable_shorting=False):
         super().__init__(name="VATFMR")
-        self.ema_long_period = ema_long_period
-        self.ema_fast_period = ema_fast_period
-        self.ema_slow_period = ema_slow_period
-        self.bb_period = bb_period
-        self.bb_std = bb_std
-        self.rsi_period = rsi_period
-        self.rsi_oversold = rsi_oversold
-        self.rsi_overbought = rsi_overbought
-        self.atr_period = atr_period
-        self.atr_multiplier = atr_multiplier
-        self.risk_pc = risk_pc
+        self.ema_long_period = _period(ema_long_period, "ema_long_period")
+        self.ema_fast_period = _period(ema_fast_period, "ema_fast_period")
+        self.ema_slow_period = _period(ema_slow_period, "ema_slow_period")
+        if self.ema_fast_period >= self.ema_slow_period:
+            raise ValueError("ema_fast_period must be less than ema_slow_period")
+        self.bb_period = _period(bb_period, "bb_period")
+        self.bb_std = _finite_float(bb_std, "bb_std")
+        if self.bb_std <= 0:
+            raise ValueError("bb_std must be positive")
+        self.rsi_period = _period(rsi_period, "rsi_period")
+        self.rsi_oversold = _finite_float(rsi_oversold, "rsi_oversold")
+        self.rsi_overbought = _finite_float(rsi_overbought, "rsi_overbought")
+        if not 0 <= self.rsi_oversold < self.rsi_overbought <= 100:
+            raise ValueError("RSI thresholds must satisfy 0 <= oversold < overbought <= 100")
+        self.atr_period = _period(atr_period, "atr_period")
+        self.atr_multiplier = _finite_float(atr_multiplier, "atr_multiplier")
+        if self.atr_multiplier <= 0:
+            raise ValueError("atr_multiplier must be positive")
+        self.risk_pc = _finite_float(risk_pc, "risk_pc")
+        if not 0 < self.risk_pc <= 1:
+            raise ValueError("risk_pc must be between 0 and 1")
+        if not isinstance(enable_shorting, bool):
+            raise ValueError("enable_shorting must be a boolean")
         self.enable_shorting = enable_shorting
 
     def calculate_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
