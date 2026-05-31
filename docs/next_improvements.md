@@ -868,3 +868,134 @@ total cost; test stability across train/test halves.
 - Triple-barrier labeling primer (Quantreo): <https://www.newsletter.quantreo.com/p/the-triple-barrier-labeling-of-marco>
 - Donchian breakout quantitative study: <https://ethan.science/Resources/Donchian_Project_Report.pdf>
 - Intraday perp microstructure (MDPI): <https://www.mdpi.com/2227-7072/14/5/103>
+
+---
+
+# Research round — 2026-05-31 (d)
+
+> Same branch state. Fourth sweep on **allocation, derivative-data, and execution-
+> scheduling** axes: a new portfolio allocator family, a derivative-market data
+> source the project has never ingested (open interest / liquidations), and a
+> volume-participation execution schedule. Studies first.
+
+## Study J — Hierarchical Risk Parity (+ Schur-complement) allocator
+
+### Why (research grounding)
+`analysis/portfolio_opt.py` offers equal / inverse-vol / min-var / Kelly /
+MVO+turnover (memory `portfolio_construction`; equal-weight was hard to beat,
+MVO+turnover the one win). It does **not** include **Hierarchical Risk Parity**
+(López de Prado) — a quasi-diagonalisation + recursive-bisection allocator that
+sidesteps the unstable covariance inversion min-var/MVO rely on, shown to work on
+crypto portfolios (ScienceDirect "Beyond risk parity"). A 2024 result (**Schur
+Complementary Allocation**, arXiv:2411.05807) unifies HRP and min-var as endpoints
+of one family — worth testing the interpolation.
+
+### Hypothesis
+HRP (and the Schur interpolation between HRP and min-var) gives a more stable,
+lower-turnover weight vector than min-var/MVO at comparable risk-adjusted return.
+**Honest prior:** HRP's edge comes from *clustering many assets*; on this N=3
+universe (SOL/ETH/BTC) the dendrogram is trivial and HRP likely collapses toward
+inverse-vol — so the expected outcome is "≈ inverse-vol, no harm," and the real
+value is having HRP/Schur in the comparison harness for if/when the universe grows.
+
+### Mechanism
+Add `hrp_weights(cov)` (correlation-distance linkage → quasi-diagonal →
+recursive-bisection inverse-variance split) and `schur_weights(cov, gamma)`
+(gamma interpolates HRP↔min-var) to `analysis/portfolio_opt.py`'s comparison set;
+run them through the **existing** allocator backtest/comparison the other methods
+already use. Sweep `gamma ∈ {0, 0.25, 0.5, 0.75, 1}`.
+
+### Files (research only)
+- Extend the comparison driver in `analysis/portfolio_opt.py` (research path only;
+  no live wiring), writeup `analysis/research_hrp.md`.
+
+### Falsification protocol / acceptance bar
+- **Apples-to-apples:** same rebalance schedule, same cost model, same sleeves as
+  the existing allocator comparison.
+- **Adopt** only if HRP/Schur beats both equal-weight and inverse-vol on
+  risk-adjusted return *or* matches them at materially lower turnover, with a
+  bootstrap CI. **Refute → "collapses to inverse-vol at N=3"** is the expected,
+  reusable result; keep the code for a larger universe.
+
+## Study K — Open-interest / liquidation derivative-data gate
+
+### Why (research grounding)
+The project has ingested OHLCV, funding, DVOL, F&G, on-chain, gtrends, marketcap —
+but **never open interest or liquidation data**, the two derivative signals most
+cited for 2025-26 crypto regime/reversal detection (Gate, multiple sources). OI
+*divergence* (price up, OI down = weak rally) and *liquidation clusters* (forced-
+flow exhaustion) are classic crowding/exhaustion gauges. Bybit exposes both via
+public endpoints — a genuinely new keyless data source.
+
+### Hypothesis
+An OI/liquidation **regime gate** (defensive sizing or signal confirmation) adds
+value over the OHLCV-only book — e.g. de-gross when OI is climbing into a
+stretched move (crowded), or fade exhaustion after a large liquidation cluster.
+**Prior:** the project has refuted most alt-data (F&G, on-chain, gtrends, BTC.D,
+DVOL-as-signal) — OI/liquidations are more *mechanically* linked to price than
+those sentiment proxies, but the bar is the same and look-ahead is the main trap.
+
+### Data (step 0)
+New `data/download_oi.py` (Bybit `/v5/market/open-interest`) and
+`data/download_liquidations.py` (Bybit liquidation stream/REST). Both keyless;
+spec the exact endpoints, the bar-alignment to the OHLCV cache, and the
+**timestamp-≤-t** alignment rule (memory `new_data_sources` flags a prior on-chain
+look-ahead bug — same trap class).
+
+### Files (research only)
+- Downloader specs + `analysis/research/research_oi_liq.py`, writeup
+  `analysis/research_oi_liq.md`.
+
+### Falsification protocol / acceptance bar
+- **Look-ahead guard (primary risk):** OI/liquidation features at bar `t` use only
+  data timestamped ≤ `t`; demonstrate with a shifted-feature placebo that the
+  edge vanishes when (correctly) lagged — i.e. confirm it survives *only* with
+  causal alignment.
+- **Bonferroni / DSR:** OI-divergence × liquidation-cluster × thresholds is a
+  multi-hypothesis grid (memory `crypto_alpha_findings`: net-flow died under
+  Bonferroni — same discipline here).
+- **Adopt** only as a *gate* (multiplier on the momentum book), never a standalone
+  primary, and only if the lift survives causal-alignment + DSR on SOL+ETH+BTC.
+
+## Study L — Participation-of-volume (POV) execution scheduling
+
+### Why (research grounding)
+Execution today: maker-first re-quote (PR #120) + TWAP **for large orders only**
+(memory `execution_optimization`). Neither adapts the child-order schedule to
+*realised volume* — a POV (percentage-of-volume) scheduler caps participation at a
+target rate of contemporaneous volume, the standard way to bound market impact on
+larger clips without TWAP's clock-rigidity (relevant as the daemon's gross grows).
+
+### Hypothesis
+Scheduling a rebalance clip as a POV slice (trade ≤ `ρ%` of each interval's
+volume) lowers realised impact vs the fixed-clock TWAP on the larger rebalances,
+at acceptable timing risk. **Prior:** on a 3-asset daily book the clips are small
+relative to BTC/ETH/SOL volume, so impact is already minimal — POV likely only
+matters above a size threshold, mirroring the TWAP-large-only finding. The study
+quantifies that threshold.
+
+### Mechanism
+Simulate over historical volume bars: child size each interval =
+`min(remaining, ρ · interval_volume)`, `ρ ∈ {5, 10, 20}%`, bounded by the
+maker-first chase guards (Item 3). A/B vs TWAP and vs single maker-first clip on
+impact/slippage-vs-arrival across order-size buckets.
+
+### Files (research only)
+- Extend `analysis/execution_study.py` with a POV simulator, writeup
+  `analysis/research_pov.md`. Production spec (post-verdict only): a
+  `participation_rate` param on the large-order execution path, off by default.
+
+### Falsification protocol / acceptance bar
+- **Size-bucketed:** report impact by order-size bucket — the expected finding is
+  "POV ≈ TWAP/maker-first below threshold X, better above it." Name X.
+- **Timing-risk honest:** POV can lag a fast tape; report slippage-vs-arrival p95,
+  not just the mean (a scheduler that minimises mean impact but fattens the tail
+  on adverse moves is refuted for this book).
+- **Adopt** only for orders above the measured threshold; below it, the existing
+  maker-first/TWAP split stands.
+
+## Sources (this round)
+- HRP on crypto (ScienceDirect): <https://www.sciencedirect.com/science/article/abs/pii/S154461232030177X>
+- Schur Complementary Allocation (HRP↔min-var unification): <https://arxiv.org/pdf/2411.05807>
+- OI / funding / liquidation derivative signals (Gate, 2026): <https://web3.gate.com/crypto-wiki/article/how-do-derivatives-market-signals-predict-crypto-price-movements-in-2025-futures-open-interest-funding-rates-and-liquidation-data-explained-20260206>
+- RL-Bayesian HRP (allocator context): <https://arxiv.org/pdf/2508.11856>
