@@ -4435,3 +4435,119 @@ Report as a table: `{drawdown_depth, τ_gauss_months, τ_median_fattail_months, 
 - Lot-size rounding in futures trading: practitioner reference (Bybit contract specs)
 - First-passage time in diffusion processes / Wald (1947): statistical sequential analysis
 - Expected drawdown recovery / Magdon-Ismail, Atiya et al. (2004, Finance Research Letters): practitioner-oriented drawdown analytics
+
+---
+
+## Study PPP — Parametric stress scenarios (custom forward shocks)
+
+### Why (research grounding)
+Study AA replays four *specific historical* flash-crash events. But risk managers
+also need to understand the strategy's behaviour under *parametric* scenarios —
+user-defined shocks that may not have historical precedents. Regulatory stress
+testing (Basel III, AIFMD) requires scenario analysis under extreme but plausible
+events, not just historical replay.
+
+The key parametric scenarios for the TSMOM crypto book:
+1. **Correlated crash:** all three assets drop X% simultaneously within 24h.
+2. **Liquidity drought:** bid-ask spreads widen to 5× normal for 48h while
+   price is flat (high cost, no trend).
+3. **Sustained vol spike:** realised vol doubles for 5 consecutive days, triggering
+   the vol-regime overlay repeatedly.
+4. **Signal flip lag:** the asset price reverses 15% in 48h but the signal does
+   not flip for 5 days (stuck at the wrong direction due to the 720h trailing
+   window).
+
+These scenarios are *mechanistically interpretable* — they directly test specific
+model assumptions — unlike the historical replays in Study AA. Combined, they
+form a **scenario-based P&L matrix** that complements Study FF's statistical
+Monte Carlo.
+
+### Mechanism
+For each scenario, define a 10-day synthetic return path that implements the
+shock (using deterministic path segments, not random simulation). Run the
+backtest engine on the synthetic path with all overlays (on/off). Record:
+per-day P&L, position sizes, overlay triggers fired, realised vs. target vol.
+
+For the correlated crash scenario: sweep crash magnitude `X ∈ {10%, 20%, 30%,
+40%, 50%}` and report the maximum 1-day drawdown and the circuit breaker trigger
+date. For the signal-flip-lag scenario: compute the maximum loss during the lag
+window and report how many bars pass before the circuit breaker fires.
+
+### Files (research only)
+- `analysis/research/research_stress_scenarios.py` — synthetic path constructor,
+  four scenario classes, overlay-on vs. overlay-off tables; writeup
+  `analysis/research_stress_scenarios.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — this is a scenario analysis. The acceptance bar is
+  completeness: all four scenario classes must be reported with at least 3
+  magnitude levels each.
+- **Circuit breaker test required:** each scenario must explicitly state whether
+  the circuit breakers would fire and at what magnitude they activate. If the
+  circuit breakers do not fire in the 50% correlated crash scenario, the
+  thresholds are miscalibrated — flag this.
+- **Deliverable:** a scenario matrix table `{scenario, magnitude, 1d_max_drawdown,
+  circuit_breaker_triggered_Y/N, circuit_breaker_lag_days}` for inclusion in
+  the deployment risk report.
+
+---
+
+## Study QQQ — Monthly Sharpe cohort stability
+
+### Why (research grounding)
+The annualised Sharpe of 1.35 is an average. But the operator experiences the
+strategy month by month, not as an annual aggregate. What is the distribution
+of the **monthly Sharpe ratio** (monthly return / monthly volatility)? More
+practically: what fraction of months have negative P&L, and what is the worst
+expected monthly drawdown at the 5th percentile?
+
+This is different from:
+- Study BB (bootstrap CI on the full-sample Sharpe): that gives uncertainty about
+  the mean; this gives the *distribution* of realised monthly outcomes.
+- Study FF (Monte Carlo forward simulation): that projects the cumulative P&L; this
+  profiles the *cross-sectional* distribution of individual months.
+- Study XX (profit factor): that's at the daily level; this is monthly.
+
+For operator planning and LP management, the monthly distribution is the most
+practically relevant risk metric: "How often will I have to explain a bad month?"
+
+### Hypothesis
+Approximately 30–35% of months are negative (consistent with a Sharpe of 1.35 and
+moderate fat tails); the worst 5th-percentile month is approximately −5% to −8%;
+the best 95th-percentile month is approximately +10% to +15%. These numbers set
+realistic expectations for a live deployment operator. **Prior:** for a 1.35-Sharpe
+strategy with 20% annual vol, the monthly vol is `0.20/√12 ≈ 5.8%`; a negative
+month has approximately `Φ(−Sharpe/√12) ≈ Φ(−0.39) ≈ 35%` probability under
+Gaussian. Fat tails will make the tails wider.
+
+### Mechanism
+From the backtest daily returns:
+1. Aggregate to monthly returns (product of daily returns).
+2. Compute the empirical distribution: mean, std, skewness, kurtosis of monthly
+   returns; 5th, 25th, 50th, 75th, 95th percentiles.
+3. Also compute the rolling monthly Sharpe ratio (monthly return / monthly vol)
+   and its distribution over time.
+4. Plot a histogram of monthly returns with the Gaussian approximation overlaid
+   to visualise fat-tail effects.
+5. Report the "negative month frequency" and the "worst 5th-percentile month"
+   as the primary operator-facing metrics.
+
+### Files (research only)
+- `analysis/research/research_monthly_distribution.py` — monthly P&L aggregation,
+  distribution analysis, Gaussian vs. empirical comparison, rolling monthly
+  Sharpe; writeup `analysis/research_monthly_distribution.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — this is a reporting study. Acceptance bar: report all
+  five quantiles and the negative-month frequency; cross-reference with Study FF
+  (the MC projection should produce similar monthly statistics if the distribution
+  fit is correct — assert this consistency).
+- **Operator communication deliverable:** "On average, the strategy has X% negative
+  months. The worst expected 1-in-20 month is approximately −Y%. Under the fat-
+  tailed fitted distribution, the worst expected 1-in-20 month is −Z% (compared
+  to −Y% under the Gaussian approximation)."
+
+## Sources (this round)
+- Scenario analysis in portfolio risk / Basel Committee on Banking Supervision: <https://www.bis.org/publ/bcbs128.htm>
+- Monthly return distributions in trend following / Hurst, Ooi & Pedersen (AQR): practitioner reference
+- Rolling Sharpe ratio and stability: practitioner reference (CFA level 3 risk management)
