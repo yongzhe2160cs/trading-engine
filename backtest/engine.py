@@ -699,7 +699,7 @@ def run_backtest(
                         size=size_exit,
                         sl=position["sl"],
                         tp=position["tp"],
-                        exit_reason=exit_reason,
+                        exit_reason=exit_reason or "unknown",
                         initial_sl=position["initial_sl"],
                         initial_tp=position["initial_tp"],
                         fee=leg_fee,

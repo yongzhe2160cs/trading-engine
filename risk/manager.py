@@ -14,7 +14,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Optional
 from config.settings import RISK as R, CORR_GROUP
+from config.settings import RiskParams
 from utils.logger import get_logger
 
 log = get_logger("risk")
@@ -62,11 +64,11 @@ class RiskManager:
     diverge between them.
     """
 
-    params: object = field(default_factory=lambda: R)
+    params: RiskParams = field(default_factory=lambda: R)
     equity: float = 10_000.0  # updated externally
     _peak_equity: float = field(init=False)
     _daily_start: float = field(init=False)
-    _day: date = field(init=False, default=None)
+    _day: Optional[date] = field(init=False, default=None)
     _halted: bool = field(init=False, default=False)
     open_positions: dict = field(default_factory=dict)  # symbol → Position
     # Per-symbol daily P&L tracking (dollar amounts)

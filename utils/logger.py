@@ -9,7 +9,7 @@ from rich.console import Console
 console = Console()
 
 
-def get_logger(name: str, log_dir: Path = None) -> logging.Logger:
+def get_logger(name: str, log_dir: "Path | None" = None) -> logging.Logger:
     logger = logging.getLogger(name)
     if logger.handlers:
         return logger
