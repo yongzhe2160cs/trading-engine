@@ -111,7 +111,7 @@ def test_deploy_gate_endpoint_returns_verdict(client):
     """The programmatic deploy go/no-go returns 200 with a boolean verdict plus
     the book-return-level and SOL-fold sub-results (small folds/n_boot to stay
     responsive on the seeded data)."""
-    r = client.get("/api/tsmom/deploy-gate?folds=3&n_boot=100")
+    r = client.get("/api/tsmom/gate?folds=3&n_boot=100")
     assert r.status_code == 200, r.text
     body = r.json()
     assert isinstance(body["passed"], bool)
