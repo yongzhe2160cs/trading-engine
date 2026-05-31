@@ -80,13 +80,13 @@ def test_normalize_price_uses_exchange_tick_size():
 
 def test_normalize_amount_rejects_non_finite_values():
     broker = _broker(FakeExchange())
-    assert broker.normalize_amount("BTC", float("inf")) == 0.0
-    assert broker.normalize_amount("BTC", float("nan")) == 0.0
+    for size in [float("inf"), float("nan"), "bad", True]:
+        assert broker.normalize_amount("BTC", size) == 0.0
 
 
 def test_normalize_price_rejects_non_finite_values():
     broker = _broker(FakeExchange())
-    for price in [0, -1, float("inf"), float("nan")]:
+    for price in [0, -1, float("inf"), float("nan"), "bad", True]:
         try:
             broker.normalize_price("BTC", price)
         except ValueError:

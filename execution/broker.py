@@ -55,7 +55,8 @@ class Broker:
 
     def normalize_amount(self, symbol: str, size: float) -> float:
         """Round an order amount with exchange metadata and reject dust orders."""
-        if not math.isfinite(size) or size <= 0:
+        if not isinstance(size, (int, float)) or isinstance(size, bool) \
+                or not math.isfinite(size) or size <= 0:
             return 0.0
         amount = float(self.ex.amount_to_precision(symbol, size))
         market = self.ex.market(symbol)
@@ -66,7 +67,8 @@ class Broker:
 
     def normalize_price(self, symbol: str, price: float) -> str:
         """Format an order price using exchange tick-size metadata."""
-        if not math.isfinite(price) or price <= 0:
+        if not isinstance(price, (int, float)) or isinstance(price, bool) \
+                or not math.isfinite(price) or price <= 0:
             raise ValueError(f"Invalid price {price} for {symbol}")
         formatted = str(self.ex.price_to_precision(symbol, price))
         normalized = float(formatted)
