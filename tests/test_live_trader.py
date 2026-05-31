@@ -130,6 +130,16 @@ class TestLiveEntrySizing:
         assert scaled > base
 
 
+@pytest.mark.parametrize("equity", [0, float("nan"), float("inf"), "bad"])
+def test_live_startup_halts_when_broker_equity_is_unavailable(monkeypatch, equity):
+    from live.state import clear_state
+    clear_state()
+    monkeypatch.setattr(lt, "STRATEGY", P)
+    trader = LiveTrader(symbols=["BTC/USDT:USDT"], broker=MockBroker(equity=equity))
+    assert trader.risk._halted is True
+    assert trader.risk.can_trade()[0] is False
+
+
 class TestLiveCloseRecordsResult:
     def test_loss_increments_consec_counter(self, trader, monkeypatch):
         """When the exchange closes a losing position, the live trader must

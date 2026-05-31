@@ -9,6 +9,7 @@ On each tick:
   4. Enter new positions if signal fires and risk checks pass
 """
 import time
+import math
 import signal as _signal
 import pandas as pd
 from datetime import datetime, timezone
@@ -61,7 +62,13 @@ class LiveTrader:
         # broker is injectable for testing (mock); defaults to the live Bybit broker
         self.broker    = broker if broker is not None else Broker(testnet=testnet)
         broker_equity  = self.broker.get_equity()
-        equity         = broker_equity or 10_000.0
+        broker_equity_ok = (
+            isinstance(broker_equity, (int, float))
+            and not isinstance(broker_equity, bool)
+            and math.isfinite(broker_equity)
+            and broker_equity > 0
+        )
+        equity         = broker_equity if broker_equity_ok else 10_000.0
         self.risk      = RiskManager(equity=equity)
         self.pending_entries: dict[str, dict] = {}
         self.pending_closes: dict[str, dict] = {}
@@ -77,8 +84,13 @@ class LiveTrader:
                    level="critical")
             log.error(f"Live state snapshot restore failed; trading halted: "
                       f"{saved.get('load_error', 'invalid risk values')}")
-        if broker_equity > 0:
+        if broker_equity_ok:
             self.risk.update_equity(broker_equity)
+        else:
+            self.risk._halted = True
+            notify("Exchange equity could not be read at startup. Trading halted until "
+                   "broker connectivity and account state are verified.", level="critical")
+            log.error(f"Invalid broker equity at startup: {broker_equity!r}; trading halted")
         self.pending_entries = saved.get("pending_entries", {})
         self.pending_closes = saved.get("pending_closes", {})
         saved_positions = saved.get("positions", {})
