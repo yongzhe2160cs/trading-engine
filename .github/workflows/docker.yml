@@ -30,6 +30,12 @@ concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: this workflow only builds and smoke-tests the image locally
+# (load: true, never push). It needs no write scopes — see docker-publish.yml
+# for the package-publishing path that requires packages:write.
+permissions:
+  contents: read
+
 jobs:
   # Fast static lint of the Dockerfile (no image build). Catches root USER,
   # ADD-vs-COPY misuse, missing --no-install-recommends, etc. DL3008 is ignored

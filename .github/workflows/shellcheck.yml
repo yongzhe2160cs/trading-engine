@@ -19,6 +19,10 @@ concurrency:
   group: shellcheck-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: lint-only, reads the repo and nothing else.
+permissions:
+  contents: read
+
 jobs:
   shellcheck:
     name: ShellCheck scripts
