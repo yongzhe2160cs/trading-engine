@@ -97,6 +97,7 @@ class FakeBroker:
         self._positions = dict(positions or {})
         self.market_orders: list = []
         self.closes: list = []
+        self.cancels: list = []
 
     # -- account ----------------------------------------------------------
     def get_equity(self) -> float:
@@ -111,6 +112,21 @@ class FakeBroker:
         if pos is None:
             return self._PQ(self._PS.CLOSED)
         return self._PQ(self._PS.OPEN, position=pos)
+
+    def get_position(self, symbol: str):
+        """ccxt-style position dict (``side``/``contracts``) or None if flat.
+
+        Used by the emergency-close and preflight paths (the daemon path uses
+        ``get_position_state`` instead)."""
+        pos = self._positions.get(symbol)
+        if pos is None:
+            return None
+        return {"symbol": symbol, "side": pos["side"], "contracts": pos["contracts"]}
+
+    def cancel_all(self, symbol: str):
+        """Record a cancel-all request (no resting orders in the double)."""
+        self.cancels.append(symbol)
+        return True
 
     def place_market_order(self, symbol: str, side: str, size: float, reduce_only: bool = False):
         self.market_orders.append((symbol, side, size))
