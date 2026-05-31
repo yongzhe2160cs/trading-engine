@@ -146,9 +146,7 @@ def test_load_state_failure_degrades_to_empty(monkeypatch):
 
 def test_position_query_failure_recorded_and_continues():
     broker = _QueryRaisesBroker(positions={"ETH/USDT:USDT": _live()})
-    results = emergency_close_all(
-        broker, symbols=["BTC/USDT:USDT", "ETH/USDT:USDT"], notify=None
-    )
+    results = emergency_close_all(broker, symbols=["BTC/USDT:USDT", "ETH/USDT:USDT"], notify=None)
     by_sym = {r.symbol: r for r in results}
     assert by_sym["BTC/USDT:USDT"].attempted is False
     assert "position query failed" in by_sym["BTC/USDT:USDT"].detail
