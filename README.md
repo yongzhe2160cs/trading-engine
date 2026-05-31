@@ -37,7 +37,11 @@ The headline result of all that machinery is deliberately small and honest:
   net of funding. (`analysis/edge_gate.py`, `analysis/tsmom_gate.py`.)
 - **Trades live.** A polling live loop (`live/trader.py`) executes on Bybit with
   position-state persistence, exchange reconciliation, circuit breakers, and
-  optional Telegram alerts.
+  optional Telegram alerts. The validated TSMOM book runs unattended through
+  `live/tsmom_daemon.py` — a daily-rebalance daemon that persists the RiskManager
+  references and halt flag, reconciles on startup, gates every rebalance behind
+  the breakers and a kill-switch file, and keeps a liveness heartbeat fresh even
+  while sleeping between daily windows.
 - **Surfaces it on a dashboard.** A FastAPI app (`app.py`) exposes EMA
   backtest/optimize, a live forward tester, and a **TSMOM Signal** tab showing
   today's target positions, the historical book equity curve, and the live
@@ -260,6 +264,7 @@ intervals on Sharpe / max-drawdown**, written into the HTML report.
 |--------|---------|
 | `app.py` | FastAPI dashboard — EMA backtest/optimize, live forward tester, TSMOM Signal tab. See [API.md](API.md). |
 | `run_live.py` | Start the live Bybit trading loop (EMA strategy). |
+| `run_tsmom_daemon.py` | Run the unattended TSMOM daily-rebalance daemon (`live/tsmom_daemon.py`) — breakers, kill-switch, startup reconciliation, persisted book. |
 | `run_forward_test.py` | Time-boxed forward test on Bybit testnet. |
 | `run_backtest.py` | EMA backtest via the live-fetcher path (synthetic or fetched). |
 | `run_backtest_csv.py` | EMA backtest on real CSV/Parquet; `--mc N` Monte Carlo, multi-symbol portfolio summary. |
