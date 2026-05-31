@@ -51,6 +51,10 @@ class TestObjectives:
         r = run_backtest(df, "X", params=BASE)
         assert _metric(r, "does_not_exist", default=-1.0) == -1.0
 
+    def test_metric_non_finite_value_returns_default(self):
+        result = type("Result", (), {"metrics": lambda self: {"sharpe": float("nan")}})()
+        assert _metric(result, "sharpe", default=-1.0) == -1.0
+
     def test_no_trades_returns_default(self):
         # ADX threshold so high nothing trades → metrics() has "error"
         empty = make_gbm_series(days=60, seed=1)
@@ -102,6 +106,19 @@ class TestGridSearch:
         assert best_p is not None
         assert not results.empty
 
+    @pytest.mark.parametrize(
+        "param_grid",
+        [
+            {},
+            {"does_not_exist": [1]},
+            {"ema_fast": []},
+            {"ema_fast": list(range(101)), "ema_slow": list(range(101))},
+        ],
+    )
+    def test_rejects_invalid_or_oversized_grids(self, df, param_grid):
+        with pytest.raises(ValueError, match="param_grid"):
+            grid_search(df, "X", base_params=BASE, param_grid=param_grid)
+
 
 class TestTrailOptimisation:
     def test_returns_trail_params(self, df):
@@ -117,3 +134,8 @@ class TestWalkForward:
         assert len(folds) >= 1
         for f in folds:
             assert "metrics" in f and "params" in f
+
+    @pytest.mark.parametrize("kwargs", [{"n_splits": 0}, {"n_splits": 53}, {"train_frac": 1.0}])
+    def test_rejects_invalid_window_controls(self, df, kwargs):
+        with pytest.raises(ValueError):
+            walk_forward(df, "X", **kwargs)

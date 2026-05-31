@@ -7,6 +7,7 @@ Repeats across rolling windows to avoid over-fitting.
 """
 import itertools
 import copy
+import math
 from dataclasses import replace
 from typing import Callable
 
@@ -18,6 +19,7 @@ from backtest.engine import run_backtest
 from utils.logger import get_logger
 
 log = get_logger("optimizer")
+MAX_GRID_COMBINATIONS = 10_000
 
 
 PARAM_GRID = {
@@ -42,7 +44,8 @@ def _metric(result, key: str, default: float = -999.0) -> float:
     if "error" in m or key not in m:
         return default
     try:
-        return float(str(m[key]).replace("%", "").replace("∞", "inf"))
+        value = float(str(m[key]).replace("%", "").replace("∞", "inf"))
+        return value if math.isfinite(value) else default
     except Exception:
         return default
 
@@ -83,6 +86,26 @@ def _results_frame(rows: list[dict], keys: list[str]) -> pd.DataFrame:
     )
 
 
+def _grid_combinations(grid: dict[str, list]) -> tuple[list[str], list[tuple]]:
+    """Validate and materialize a bounded Cartesian parameter grid."""
+    if not isinstance(grid, dict) or not grid:
+        raise ValueError("param_grid must be a non-empty mapping")
+    unknown = set(grid) - set(StrategyParams.__dataclass_fields__)
+    if unknown:
+        raise ValueError(f"param_grid contains unknown parameter(s): {sorted(unknown)}")
+    keys = list(grid)
+    values = []
+    for key in keys:
+        candidates = grid[key]
+        if not isinstance(candidates, (list, tuple)) or not candidates:
+            raise ValueError(f"param_grid[{key!r}] must be a non-empty list or tuple")
+        values.append(candidates)
+    count = math.prod(len(candidates) for candidates in values)
+    if count > MAX_GRID_COMBINATIONS:
+        raise ValueError(f"param_grid exceeds {MAX_GRID_COMBINATIONS} combinations")
+    return keys, list(itertools.product(*values))
+
+
 def grid_search(
     df: pd.DataFrame,
     symbol: str,
@@ -98,10 +121,8 @@ def grid_search(
     """
     from dataclasses import replace as dc_replace
     base   = base_params or StrategyParams()
-    grid = param_grid or PARAM_GRID
-    keys   = list(grid.keys())
-    values = list(grid.values())
-    combos = list(itertools.product(*values))
+    grid = PARAM_GRID if param_grid is None else param_grid
+    keys, combos = _grid_combinations(grid)
 
     rows = []
     best_score  = -np.inf
@@ -116,6 +137,8 @@ def grid_search(
         try:
             result = run_backtest(df, symbol, params=params)
             score  = score_fn(result)
+            if not isinstance(score, (int, float)) or not math.isfinite(score):
+                raise ValueError("objective score must be finite")
         except Exception as e:
             log.debug(f"Combo {kw} failed: {e}")
             continue
@@ -142,9 +165,7 @@ def optimize_trail_params(
     """
     from dataclasses import replace as dc_replace
     base = base_params or StrategyParams()
-    keys   = list(TRAIL_GRID.keys())
-    values = list(TRAIL_GRID.values())
-    combos = list(itertools.product(*values))
+    keys, combos = _grid_combinations(TRAIL_GRID)
 
     rows = []
     best_score  = -np.inf
@@ -156,6 +177,8 @@ def optimize_trail_params(
         try:
             result = run_backtest(df, symbol, params=params)
             score  = score_fn(result)
+            if not isinstance(score, (int, float)) or not math.isfinite(score):
+                raise ValueError("objective score must be finite")
         except Exception as e:
             log.debug(f"Trail combo {kw} failed: {e}")
             continue
@@ -180,6 +203,11 @@ def walk_forward(
     Split df into n_splits rolling windows, optimise in-sample,
     test out-of-sample. Returns list of OOS results.
     """
+    if not isinstance(n_splits, int) or isinstance(n_splits, bool) or not 1 <= n_splits <= 52:
+        raise ValueError("n_splits must be an integer between 1 and 52")
+    if not isinstance(train_frac, (int, float)) or isinstance(train_frac, bool) \
+            or not math.isfinite(train_frac) or not 0 < train_frac < 1:
+        raise ValueError("train_frac must be finite and in (0, 1)")
     total = len(df)
     window = total // n_splits
     oos_results = []
