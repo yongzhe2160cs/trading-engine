@@ -123,3 +123,20 @@ vol_window=336, daily rebalance, symmetric L/S, BTC/ETH/SOL) is confirmed robust
 and correctly specified; its one real edge is the shared crypto trend factor.
 Overfitting is isolated to the lookback choice (R17/R18) -> size live below
 backtest Sharpe (~0.6-0.8). No live-book changes recommended.
+
+## Frequency, seasonality & combination (R21-R23)
+
+| # | Study | Result | Key number |
+|---|---|---|---|
+| R21 | Multi-timeframe momentum | **1h confirmed** | 4h=1.05, 12h=1.24 both below 1h=1.36 |
+| R22 | Calendar seasonality | **REFUTED** | no sig-negative bucket; Wed/Sep fail multiple-testing |
+| R23 | Multi-factor composite (combination) | **REFUTED** | monotone degradation; FULL 1.36->1.17, OOS Δt -1.27 |
+
+**FINAL — 23 studies, 0 OOS integrations.** The mission's core "signal
+combinations" question is answered definitively: the available regime factors
+yield no alpha individually or combined (R23). The deployed unconditional
+equal-weight TSMOM book (sign x inverse-total-vol, lb=720, vw=336, daily, L/S,
+BTC/ETH/SOL) is robust and correctly specified; its edge is the shared crypto
+trend factor. Overfitting localised to the lookback choice (R17/R18) -> size live
+below backtest Sharpe (~0.6-0.8). 1h is the right frequency (R21). Recommend NO
+changes to the live book.
