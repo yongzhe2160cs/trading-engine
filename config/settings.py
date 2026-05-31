@@ -153,6 +153,43 @@ class RiskParams:
         25.0  # ADX reference for scaling (mirrors StrategyParams.adx_threshold)
     )
 
+    # ------------------------------------------------------------------
+    # Dynamic-risk overlays (feature/dynamic-risk). All OFF by default so
+    # the baseline engine behaviour is unchanged; enabled per-run to compare.
+    # ------------------------------------------------------------------
+    # 1. Portfolio Value-at-Risk constraint (historical simulation).
+    # If the estimated 1-day VaR of the book exceeds var_limit (as a fraction
+    # of equity), scale ALL new position sizes down proportionally so the
+    # projected VaR is brought back to the limit.
+    var_enable: bool = False
+    var_limit: float = 0.04  # max tolerated 1-day VaR (4% of equity)
+    var_confidence: float = 0.95  # historical-sim confidence level
+    var_window: int = 252  # rolling lookback in DAILY observations
+    # 2. Drawdown-based de-risking (graduated, with high-water-mark reset).
+    # >dd_soft drawdown → size × dd_soft_scale; >dd_hard → flat (size 0 and
+    # close open positions). Full size only resumes once equity reclaims its
+    # prior high-water mark (hysteresis — not on a partial bounce).
+    dd_scale_enable: bool = False
+    dd_soft: float = 0.10  # 10% drawdown → reduce
+    dd_soft_scale: float = 0.50  # …to half size
+    dd_hard: float = 0.15  # 15% drawdown → go flat
+    # 3. Volatility-regime sizing. Realized vol over vol_regime_window bars is
+    # ranked against its own vol_regime_hist history; top quartile → shrink,
+    # bottom quartile → grow (capped).
+    vol_regime_enable: bool = False
+    vol_regime_window: int = 20  # realized-vol lookback (bars)
+    vol_regime_hist: int = 252  # percentile history (bars)
+    vol_regime_hi_pct: float = 0.75  # ≥ this percentile → high-vol regime
+    vol_regime_lo_pct: float = 0.25  # ≤ this percentile → low-vol regime
+    vol_regime_hi_scale: float = 0.50  # halve size in high-vol regime
+    vol_regime_lo_scale: float = 1.50  # 1.5× size in low-vol regime
+    vol_regime_cap: float = 2.00  # never exceed 2× from this overlay
+    # 4. Correlation-aware combined sizing. When correlated symbols (CORR_GROUP)
+    # signal at the same time, the combined position is reduced because doubling
+    # up on correlated names does not double diversification.
+    corr_combined_enable: bool = False
+    corr_combined_scale: float = 0.50  # per additional correlated open position
+
 
 # Symbols treated as a single correlation cluster (all highly correlated to BTC)
 CORR_GROUP: frozenset = frozenset(
