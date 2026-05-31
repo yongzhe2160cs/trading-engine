@@ -2946,3 +2946,130 @@ estimated impact on the trailing-vol estimator if the bar is present vs. exclude
 - Engle-Granger cointegration test: <https://en.wikipedia.org/wiki/Cointegration>
 - Johansen cointegration procedure: <https://en.wikipedia.org/wiki/Johansen_test>
 - Data quality in financial backtesting / practitioner: <https://www.pm-research.com/content/iijfandd/33/3/7>
+
+---
+
+## Study RR — Cross-sectional skewness premium within the BTC/ETH/SOL universe
+
+### Why (research grounding)
+Study T (time-series skewness gate) tests whether an asset's *own* recent
+skewness predicts its *own* next-period return. A complementary **cross-sectional**
+question is: at any given rebalance, does the asset with the most negative recent
+skewness among {BTC, ETH, SOL} tend to *underperform* the others over the next
+24h–7d? If so, dynamically under-weighting the highest-negative-skewness asset
+relative to equal-weight could add cross-sectional alpha — a skewness-weighted
+tilt on top of the TSMOM signal direction.
+
+This is distinct from Study T in two ways:
+1. It is *cross-sectional* (ranking assets by skewness, not using each asset's
+   skewness in isolation).
+2. It is not a *gate* (it doesn't remove exposure; it tilts weights toward less-
+   skewed assets within the existing signal direction).
+
+Harvey & Siddique (2000) provide the theoretical grounding: assets with more
+negative co-skewness with the market earn a premium. In a 3-asset portfolio, the
+"market" is the equal-weight portfolio itself; the cross-sectional skewness spread
+between assets may predict the within-portfolio winner.
+
+### Hypothesis
+The asset with the most negative 48h realized skewness among the three assets
+underperforms the others by ≥0.5% over the next 24h, on average. **Prior:**
+in a 3-asset universe the cross-sectional variation is limited; the effect is
+likely to be weak and p > 0.10 after HAC correction. Refutation is the expected
+outcome, but the study disambiguates time-series (Study T) from cross-sectional
+skewness effects.
+
+### Mechanism
+At each rebalance bar, rank the three assets by their 48h realized skewness.
+Define: `signal_skew[t] = rank_skewness[t]` (1=most positive, 3=most negative).
+Regress `forward_24h_return[t] - equal_weight_mean_return[t]` (excess return
+vs. equal-weight) on `signal_skew[t]`, with Newey-West HAC correction (lag=24h).
+Significance standard: p < 0.10. If significant, backtest a tilt: weight the
+lowest-negative-skew asset 10% higher and highest-negative-skew asset 10% lower
+within the TSMOM portfolio.
+
+### Files (research only)
+- `analysis/research/research_xsec_skewness.py` — rank-skewness regression,
+  cross-sectional IC analysis, tilt backtest; writeup
+  `analysis/research_xsec_skewness.md`.
+
+### Falsification / acceptance bar
+- **HAC regression not significant:** if the skewness rank slope is not
+  significant at p < 0.10, refute as **no cross-sectional skewness premium
+  in this 3-asset universe**.
+- **Independence from Study T:** partial correlation of the cross-sectional
+  skewness rank with each asset's own skewness level (Study T's signal) must be
+  < 0.5; if higher, this is just a noisy version of Study T.
+- **Tilt backtest only if regression significant:** do not backtest the weight
+  tilt unless the regression is significant — avoid selecting on backtest
+  performance.
+
+---
+
+## Study SS — Transaction cost activation threshold: minimum edge per rebalance
+
+### Why (research grounding)
+The strategy rebalances daily regardless of the signal strength or the estimated
+round-trip cost for that particular rebalance. But on days when the signal is
+near zero (expected gross return ≈ 0) and the spread is wide (high round-trip
+cost), the strategy should not trade: `expected_gross_PnL_per_bar < round_trip_cost`
+makes rebalancing value-destroying. This is the economic foundation of the
+no-trade band (refuted as "no robust improvement" in R14), but framed differently:
+not as a *position dead zone* (R14's approach) but as a *rebalance economic test*.
+
+The key difference from R14: R14 filtered on position-deviation size; this study
+filters on the *forward-expected P&L* of executing the rebalance vs. its cost.
+The input is: `expected_edge = |signal_strength| × realized_vol × target_vol × notional`
+and `round_trip_cost = spread + fee × 2`. If `expected_edge < round_trip_cost`,
+skip the rebalance this bar.
+
+References: Grinold & Kahn (Active Portfolio Management, ch. 14) on the condition
+for profitable trading in the presence of costs; Almgren & Chriss (2001) on the
+optimal execution "reservation price" at which it becomes better to not trade.
+
+### Hypothesis
+On ≈ 15–25% of daily rebalance bars, the expected edge per rebalance does not
+cover the round-trip cost, and skipping these bars improves net Sharpe by
+reducing unnecessary cost. **Prior:** the no-trade band (R14) was refuted as
+"no robust improvement" — the mechanism here is different (economic threshold vs.
+position dead zone) but the result may be similar. If refuted, the study confirms
+that the daily calendar-driven rebalance is already near-optimal and the economic
+threshold does not improve it.
+
+### Mechanism
+For each daily bar in the backtest, compute:
+- `|signal_strength|` = absolute value of the mean signal across lookbacks (0 to 1).
+- `expected_vol` = trailing realised vol at that bar.
+- `expected_gross_return_bps = |signal_strength| × expected_vol × target_vol × 10_000 / √252`
+  (the expected one-bar contribution to the strategy's edge, in bps).
+- `round_trip_cost_bps` = 2 × fee_bps + 2 × half_spread_bps (estimated from
+  the market or from Study Q's live IS data).
+
+Activation threshold: skip rebalance if `expected_gross_return_bps < round_trip_cost_bps`.
+Sweep the threshold multiplier `k ∈ {0.5, 1.0, 1.5, 2.0}` (so `skip if edge < k × cost`).
+Compare net Sharpe, gross Sharpe, and turnover for each k.
+
+### Files (research only)
+- `analysis/research/research_activation_threshold.py` — edge/cost calculation,
+  threshold sweep, net Sharpe comparison, skip-rate analysis; writeup
+  `analysis/research_activation_threshold.md`.
+
+### Falsification / acceptance bar
+- **No-trade band prior:** this study should explicitly document that R14 (no-
+  trade band) was refuted and explain why this is a different test. The
+  independence must be stated in the writeup.
+- **Net Sharpe improvement required:** net-Sharpe at the selected k must be ≥
+  baseline + 0.03. If not, the cost saving from skipped bars is outweighed by
+  missing bars with genuine edge — refute.
+- **Skip rate bounded:** if the threshold skips > 30% of bars, the strategy is
+  effectively running at < 70% of its designed frequency; this may introduce
+  unacceptable tracking error vs. a consistent-rule strategy — flag if skip
+  rate > 30%.
+- **Adopt** only if the improvement is replicated on all three assets individually
+  and is robust to the cost assumption (report results for both 8 bps and 13 bps
+  round-trip costs).
+
+## Sources (this round)
+- Cross-sectional skewness pricing / Harvey & Siddique (2000, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00247>
+- Grinold & Kahn active portfolio management trading condition: practitioner reference
+- Optimal execution reservation price / Almgren & Chriss (2001): <https://www.math.nyu.edu/faculty/chriss/optliq_f.pdf>
