@@ -1,8 +1,9 @@
 # Next Improvements — Research & Implementation Plan
 
 > Maintained by Session 2 (Research & Planner). Always ahead of implementation.
-> Last refresh: 2026-05-30. Branch state at refresh: `main` @ `38ed1bb`
-> (TSMOM live daemon + portfolio sizing + heartbeat fixes all merged).
+> Last refresh: 2026-05-30. Branch state at refresh: `main` @ `6d02aef`
+> (TSMOM live daemon + portfolio sizing + heartbeat + **maker-first execution
+> (PR #120)** + daemon docs/tests all merged).
 >
 > **Audience:** Session 1 (implementation). Each item is specified to the point
 > where it can be built without guessing: files to touch, exact signatures,
@@ -26,15 +27,17 @@
 | Significance: Newey-West HAC t-stat, stationary-bootstrap Sharpe CI | ✅ | `analysis/significance.py` |
 | Walk-forward reoptimisation + param-drift guard | ✅ | `analysis/reopt.py` |
 | Execution: PostOnly maker entry + bounded market fallback, TWAP | ✅ | `execution/broker.py` |
+| Maker-first rebalance path: `best_quote`, re-quote unfilled remainder, taker fallback | ✅ PR #120, opt-in | `execution/broker.py`, `live/tsmom_trader.py` |
 | Live daemon: daily rebalance, state persistence, circuit breakers, reconciliation, heartbeat | ✅ | `live/tsmom_daemon.py` |
 | Live metrics + realised-funding tracking | ✅ | `live/metrics.py` |
 
 **Key gaps the items below close:** (1) no multiple-testing / overfitting
 correction despite a large search history — the single biggest robustness risk
 in this project; (2) per-asset vol-targeting but **no book-level** vol target,
-so realised portfolio vol drifts with cross-sleeve correlation; (3) the maker
-executor reposts at a fixed price and never chases the mid, leaving fills to
-adverse selection.
+so realised portfolio vol drifts with cross-sleeve correlation; (3) the shipped
+maker-first path (PR #120) re-quotes to the live near side but with **no chase
+cap, no early adverse-drift cross, and no slippage-vs-arrival logging**, so an
+unbounded chase in a fast adverse tape is still possible and uninstrumented.
 
 ---
 
@@ -253,97 +256,118 @@ reconstructed equity curve, so a daemon restart recomputes it identically.
 
 ---
 
-## Item 3 — Adaptive maker execution: mid-chasing repricing + adverse-selection-aware fallback
+## Item 3 — Adverse-selection guards + execution observability on the maker-first path
+
+> **Updated after PR #120.** The maker-first rebalance path now exists:
+> `Broker.best_quote()`, `place_limit_order()`, `filled_amount()`, and
+> `TsmomTrader._execute_maker_first` (rests a PostOnly limit on the near side,
+> cancels-then-measures the fill, **re-quotes the unfilled remainder** to the
+> *current* bid/ask up to `maker_attempts` times, then crosses the rest as a
+> taker). Because each re-quote re-reads `best_quote`, the passive price already
+> **tracks the quote** — the mid-chasing core of the original spec is shipped.
+> What is **still missing** are the two adverse-selection guards and the cost
+> observability that make the maker path *safe* and *measurable* in fast tapes.
 
 ### Why (research grounding)
-`PostOnlyExecutor` today reposts a passive limit at the *same* price each
-bar/tick for `fallback_bars` attempts, then crosses as a taker. Two problems
-the microstructure literature flags: (1) a static passive price that the market
-walks away from never fills and then pays full taker cost + accumulated drift —
-**adverse selection on the fills you miss**; (2) a passive order that *does* fill
-in a fast market is precisely the one the move ran *through*, so naive maker
-fills are adversely selected too. The 2026 crypto-microstructure work shows
-maker strategies out-earn takers for majors **only when the passive price tracks
-the quote and the fallback is conditioned on realised drift**, not a fixed
-attempt count. The fix is cheap: re-peg to the *current* best maker price each
-retry (chase the mid up to a bounded distance), and trigger the taker fallback
-*early* when adverse drift exceeds a threshold (cut the loss) rather than waiting
-out the full bar budget.
+Re-quoting to the live near side without bounds has a failure mode the
+microstructure literature flags directly: in a fast adverse tape the re-quote
+*chases price away from you* — each attempt re-pegs to a worse bid (for a buy),
+so you either (a) fill at progressively worse maker prices having effectively
+abandoned price discipline, or (b) never fill and finally cross as a taker after
+the price has already run, paying spread + accumulated drift. The
+adverse-selection-of-meta-orders work shows medium-frequency passive flow is
+systematically picked off this way; the crypto-microstructure study finds maker
+strategies only beat takers for majors when the **fallback is conditioned on
+realised drift, not a fixed attempt count**. Two cheap guards fix this:
+**(1) a chase cap** — never re-quote further than `max_chase_bps` from the
+*arrival mid*; beyond that, stop improving and let the taker fallback handle it;
+**(2) an early adverse-drift cross** — if the mid moves `adverse_drift_bps`
+*against* the order, cross *now* instead of waiting out `maker_attempts`. Both
+turn an unbounded chase into a bounded, measurable cost.
 
-- Explainable crypto microstructure (maker vs taker IR): <https://arxiv.org/html/2602.00776v1>
-- Adverse selection of meta-orders (why static passive prices bleed): <https://arxiv.org/pdf/2510.27334>
-- Project's own execution baseline + costs: `docs/EXECUTION_FINDINGS.md`
+Separately, the path records only the maker/taker *contract split* (`last_fills`).
+To know whether maker-first is actually paying off live we need **slippage
+vs. the arrival mid** and **realised maker-fill-rate** persisted as a
+time-series — the `EXECUTION_FINDINGS.md` breakeven was ~10.5% maker-fill, so we
+must be able to confirm we clear it in production.
+
+- Adverse selection of meta-orders (why an unbounded chase bleeds): <https://arxiv.org/pdf/2510.27334>
+- Explainable crypto microstructure (maker/taker IR, drift-conditioned fallback): <https://arxiv.org/html/2602.00776v1>
+- Project's own execution baseline + ~10.5% breakeven maker-fill: `docs/EXECUTION_FINDINGS.md`
 
 ### What to build
-Upgrade `PostOnlyExecutor` (and the `Broker` it wraps) to **re-peg** the passive
-order to the live best-bid/ask each retry and to fall back **early** on adverse
-drift. Keep the current behaviour reachable via defaults so nothing regresses.
+Add two bounds and a cost report to the **existing** `_execute_maker_first`
+loop — no new execution mode, no change to the `maker_first=False` default path.
 
 ### Files to modify
-- **Modify** `execution/broker.py`:
-  - Add to `Broker`:
-    ```python
-    def best_quote(self, symbol: str) -> tuple[float, float] | None:
-        """(best_bid, best_ask) from the order book top; None on failure.
-        ccxt: self.ex.fetch_order_book(symbol, limit=1)."""
-
-    def amend_order(self, symbol: str, order_id: str, price: float,
-                    amount: float | None = None) -> dict | None:
-        """Re-price a resting order in place (ccxt edit_order). Falls back to
-        cancel+replace when the exchange/ccxt lacks amend. Returns the live
-        order or None."""
-    ```
-  - Extend `PostOnlyExecutor.__init__` with:
-    ```python
-    reprice: bool = False            # re-peg to live quote each retry
-    max_chase_bps: float = 8.0       # cap cumulative distance chased from the
-                                     # arrival mid before forcing the fallback
-    adverse_drift_bps: float = 12.0  # if mid moves this far *against* us, cross
-                                     # immediately (early taker, cut the loss)
-    ```
-  - Rework the execute loop:
-    1. Record `arrival_mid` on first attempt.
-    2. Each retry: fetch `best_quote`; desired maker price = best_bid (for buys)
-       / best_ask (for sells); if `reprice`, `amend_order` to that price.
-    3. Compute signed drift from `arrival_mid`. If chasing further than
-       `max_chase_bps` from arrival → stop chasing, hold last price. If adverse
-       drift > `adverse_drift_bps` → cancel and `place_market_order` *now*.
-    4. After `fallback_bars` with no fill → existing market fallback.
-  - Return value gains an `exec_report` dict: `{"mode": "maker"|"taker_fallback"|
-    "taker_adverse", "attempts": int, "chased_bps": float,
-    "slippage_vs_arrival_bps": float, "fee_bps": float}` so cost can be logged.
-- **Modify** `live/metrics.py`: persist `exec_report` per fill (new optional
-  columns / a small `executions` table) so realised maker-fill-rate and
-  slippage-vs-arrival are tracked alongside the existing funding/equity series.
-- **Modify** the execution backtest study `analysis/execution_study.py` +
-  `run_execution_study.py`: add a simulated re-pegging fill model (fill if the
-  re-pegged passive price is touched by the bar's low/high; charge taker on the
-  early-cross branch) to A/B static-vs-adaptive over historical bars.
+- **Modify** `live/tsmom_trader.py` — extend `TsmomTrader.__init__` and
+  `_execute_maker_first`:
+  ```python
+  # new __init__ kwargs (all default to "off"/no-op so PR #120 behaviour is unchanged):
+  maker_max_chase_bps: float | None = None    # None = unbounded (today's behaviour)
+  maker_adverse_drift_bps: float | None = None # None = never early-cross
+  ```
+  In `_execute_maker_first`, capture `arrival_mid = (bid+ask)/2` on the **first**
+  attempt. On each re-quote:
+  - compute signed `drift_bps = 1e4 * (mid_now - arrival_mid)/arrival_mid`,
+    signed so positive = adverse for the order's side (for a buy, mid rising is
+    adverse; for a sell, mid falling is adverse);
+  - if `maker_adverse_drift_bps is not None and adverse_drift_bps >=
+    maker_adverse_drift_bps` → break the re-quote loop and cross the remainder
+    as a taker **immediately** (record `crossed_reason="adverse_drift"`);
+  - if `maker_max_chase_bps is not None` and re-quoting would price the passive
+    leg more than `maker_max_chase_bps` from `arrival_mid` → **clamp** the limit
+    price to `arrival_mid ± max_chase_bps` and stop improving further (the order
+    rests at the cap; the taker fallback still fires after `maker_attempts`).
+- **Modify** `last_fills` (already populated by PR #120) to additionally carry,
+  per leg: `arrival_mid`, `avg_fill_price`, `slippage_vs_arrival_bps`,
+  `maker_filled` / `taker_filled` contracts, `attempts`, `crossed_reason`
+  (`"budget_exhausted"` | `"adverse_drift"` | `"none"`).
+- **Modify** `live/tsmom_daemon.py` — already surfaces `last_fills` in the
+  heartbeat; no change needed beyond the richer dict flowing through.
+- **Modify** `live/metrics.py` — add an `executions` table (one row per leg per
+  rebalance): `ts, symbol, side, target_contracts, maker_filled, taker_filled,
+  slippage_vs_arrival_bps, attempts, crossed_reason`. Expose an aggregate on the
+  metrics endpoint: rolling **maker-fill-rate** and **mean slippage-vs-arrival**
+  so the dashboard can show whether live execution clears the ~10.5% breakeven.
+- **Modify** `analysis/execution_study.py` + `run_execution_study.py` — extend
+  the simulated fill model to A/B the *guarded* re-quote (with chase cap + early
+  adverse cross) against the *unbounded* PR #120 re-quote over historical bars:
+  fill if the (possibly clamped) passive price is touched by the bar
+  low/high; charge taker on the early-cross and budget-exhausted branches;
+  report maker-fill-rate, mean & p95 slippage-vs-arrival, net Sharpe.
 
 ### Data structures
-`exec_report` is ephemeral (returned + logged). No new persisted *trading*
-state, so daemon reconciliation is unaffected.
+`last_fills` becomes the richer per-leg dict above (ephemeral, already flows to
+the heartbeat). The new `executions` metrics table is the only persisted
+addition — it is observability, **not** trading state, so daemon reconciliation
+and restart logic are unaffected.
 
 ### Expected impact
-- **Cost / net Sharpe.** Current adopted post-only path added +0.20–0.36 Sharpe
-  at a ~10.5% breakeven maker-fill rate (`EXECUTION_FINDINGS.md`). Re-pegging
-  should **raise the maker-fill rate** (passive orders that track the quote fill
-  more often) and the early-adverse cross should **cut the tail cost** of the
-  fills that run away. Target: +5–10pp maker-fill-rate and a reduction in
-  mean slippage-vs-arrival, for an incremental **+0.05–0.15 net Sharpe** on the
-  daily-rebalance daemon's order flow.
-- **Robustness.** Early adverse-drift cross removes the pathological "limit sits
-  while price gaps 1%+ away, then we finally cross at the worst price" case that
-  a fixed attempt budget allows today.
+- **Robustness (primary).** The chase cap + early adverse-drift cross remove the
+  unbounded-chase tail: a leg can no longer fill at an arbitrarily worse maker
+  price or wait out the full attempt budget while price gaps away. Bounds the
+  worst-case execution cost per leg to ≈ `max(max_chase_bps, adverse_drift_bps)`
+  + the taker spread.
+- **Cost / net Sharpe (secondary).** Expect the *distribution* of
+  slippage-vs-arrival to tighten (lower p95) rather than the mean to move much;
+  net-Sharpe effect small but positive on adverse days, and — crucially — now
+  **measured** in production via the `executions` table so the maker-first
+  opt-in can be turned on with evidence rather than faith.
 
 ### Acceptance bar
-- `reprice=False` → execute loop behaves identically to today (regression).
-- With `reprice=True` on a synthetic rising tape, a buy order re-pegs upward but
-  never chases past `max_chase_bps` from arrival.
-- An adverse gap beyond `adverse_drift_bps` triggers an immediate market order
-  (mode `"taker_adverse"`), not a wait-out.
-- Backtest A/B shows adaptive maker-fill-rate ≥ static and mean
-  slippage-vs-arrival ≤ static on the historical SOL/ETH/BTC bars.
+- `maker_max_chase_bps=None` and `maker_adverse_drift_bps=None` → byte-for-byte
+  identical to the PR #120 maker-first path (regression guard).
+- Synthetic rising tape, buy order, `maker_max_chase_bps=8` → the passive limit
+  is never priced more than 8 bps above arrival mid.
+- Synthetic adverse gap > `maker_adverse_drift_bps` on attempt 1 → remainder
+  crosses as a taker on attempt 1 (`crossed_reason="adverse_drift"`), not after
+  `maker_attempts`.
+- `slippage_vs_arrival_bps` in `last_fills` equals
+  `1e4·(avg_fill_price−arrival_mid)/arrival_mid` signed by side, and the
+  `executions` table row count == number of legs moved that rebalance.
+- Backtest A/B: guarded re-quote has **p95 slippage-vs-arrival ≤** unbounded
+  re-quote on historical SOL/ETH/BTC bars, with maker-fill-rate within a few pp.
 
 ---
 
