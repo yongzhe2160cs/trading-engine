@@ -251,6 +251,13 @@ class TestSnapshotRestore:
         }) is True
         assert rm._peak_equity == 12_000
 
+    @pytest.mark.parametrize("consec_losses", [1.5, True, -1])
+    def test_rejects_invalid_consecutive_loss_snapshot_transactionally(self, consec_losses):
+        rm = RiskManager(equity=10_000)
+        rm._consec_losses = 2
+        assert rm.restore_snapshot({"consec_losses": consec_losses}) is False
+        assert rm._consec_losses == 2
+
 
 # ── check_rrr ─────────────────────────────────────────────────────────────────
 

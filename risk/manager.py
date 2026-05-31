@@ -266,9 +266,10 @@ class RiskManager:
             }
             if not all(math.isfinite(pnl) for pnl in symbol_daily_pnl.values()):
                 raise ValueError("symbol PnL values must be finite")
-            consec_losses = int(snapshot.get("consec_losses", 0))
-            if consec_losses < 0:
-                raise ValueError("consec_losses must not be negative")
+            consec_losses = snapshot.get("consec_losses", 0)
+            if not isinstance(consec_losses, int) or isinstance(consec_losses, bool) \
+                    or consec_losses < 0:
+                raise ValueError("consec_losses must be a non-negative integer")
         except (TypeError, ValueError, OverflowError) as e:
             log.error(f"Risk snapshot rejected: {e}")
             return False
