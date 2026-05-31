@@ -19,6 +19,7 @@ so the improvement (or lack of it) is unambiguous and OOS-checked.
 
 Run: python3 run_sentiment_overlay_compare.py --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -36,8 +37,7 @@ from strategy.sentiment_overlay import tsmom_net_returns_sentiment
 from analysis.significance import significance_report, annualised_sharpe
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
 
 
 def load_fng():
@@ -54,9 +54,9 @@ def book_returns(data, fng, mode, strength, fee_bps, slippage_bps, funding_bps):
     nets = {}
     for s, df in data.items():
         if mode != "none" and fng is not None:
-            nets[s] = tsmom_net_returns_sentiment(df, fng, DEPLOY, mode, fee_bps,
-                                                  slippage_bps, funding_bps,
-                                                  strength=strength)
+            nets[s] = tsmom_net_returns_sentiment(
+                df, fng, DEPLOY, mode, fee_bps, slippage_bps, funding_bps, strength=strength
+            )
         else:
             nets[s] = tsmom_net_returns(df, DEPLOY, fee_bps, slippage_bps, funding_bps)
     return pd.DataFrame(nets).dropna(how="any").mean(axis=1)
@@ -85,8 +85,9 @@ def main():
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=MAJORS)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--strength", type=float, default=0.25,
-                    help="overlay strength (tilt and scale)")
+    ap.add_argument(
+        "--strength", type=float, default=0.25, help="overlay strength (tilt and scale)"
+    )
     ap.add_argument("--holdout-months", type=int, default=12)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
@@ -100,30 +101,38 @@ def main():
         return 1
     fng = load_fng()
 
-    print(f"\nFEAR & GREED OVERLAY vs BASELINE TSMOM — book="
-          f"{'+'.join(s.split('_')[0] for s in data)}, strength={args.strength}\n"
-          f"funding {args.funding_bps} bp/8h, {args.holdout_months}mo holdout\n" + "=" * 100)
-    print(f"  {'mode':<8}{'Sharpe':>7}{'HAC p':>8}{'boot CI':>16}{'full ret':>10}"
-          f"{'maxDD':>8}   {'holdout ret':>12}{'hold Sharpe':>12}")
+    print(
+        f"\nFEAR & GREED OVERLAY vs BASELINE TSMOM — book="
+        f"{'+'.join(s.split('_')[0] for s in data)}, strength={args.strength}\n"
+        f"funding {args.funding_bps} bp/8h, {args.holdout_months}mo holdout\n" + "=" * 100
+    )
+    print(
+        f"  {'mode':<8}{'Sharpe':>7}{'HAC p':>8}{'boot CI':>16}{'full ret':>10}"
+        f"{'maxDD':>8}   {'holdout ret':>12}{'hold Sharpe':>12}"
+    )
     baseline_sh = None
     for mode in ("none", "tilt", "scale"):
-        book = book_returns(data, fng, mode, args.strength,
-                            args.fee_bps, args.slippage_bps, args.funding_bps)
-        rep, full_ret, max_dd, h_ret, h_sh = stats(
-            book, mode, args.holdout_months, args.n_boot)
+        book = book_returns(
+            data, fng, mode, args.strength, args.fee_bps, args.slippage_bps, args.funding_bps
+        )
+        rep, full_ret, max_dd, h_ret, h_sh = stats(book, mode, args.holdout_months, args.n_boot)
         if mode == "none":
             baseline_sh = rep["sharpe_ann"]
         ci = f"[{rep['boot_ci_low']:+.2f},{rep['boot_ci_high']:+.2f}]"
         tag = "" if mode == "none" else f"  (Δsh {rep['sharpe_ann']-baseline_sh:+.2f})"
-        print(f"  {mode:<8}{rep['sharpe_ann']:>+7.2f}{rep['nw_p']:>8.3f}{ci:>16}"
-              f"{full_ret*100:>+9.1f}%{max_dd*100:>+7.1f}%   {h_ret*100:>+11.1f}%"
-              f"{h_sh:>+12.2f}{tag}")
+        print(
+            f"  {mode:<8}{rep['sharpe_ann']:>+7.2f}{rep['nw_p']:>8.3f}{ci:>16}"
+            f"{full_ret*100:>+9.1f}%{max_dd*100:>+7.1f}%   {h_ret*100:>+11.1f}%"
+            f"{h_sh:>+12.2f}{tag}"
+        )
 
     print("=" * 100)
-    print("F&G is market-wide → overlay touches all 3 legs (incl. SOL). 'tilt' = trade "
-          "the predictor\ndirectly (greed→long, fear→short); 'scale' = boost exposure "
-          "when sentiment confirms the\nheld momentum direction, cut when it conflicts. "
-          "Judge by Sharpe/HAC-p/holdout vs 'none'.")
+    print(
+        "F&G is market-wide → overlay touches all 3 legs (incl. SOL). 'tilt' = trade "
+        "the predictor\ndirectly (greed→long, fear→short); 'scale' = boost exposure "
+        "when sentiment confirms the\nheld momentum direction, cut when it conflicts. "
+        "Judge by Sharpe/HAC-p/holdout vs 'none'."
+    )
     return 0
 
 

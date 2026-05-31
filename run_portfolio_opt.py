@@ -15,6 +15,7 @@ prior bars). See analysis/portfolio_opt.py for the construction + cost model.
 
 Run: python3 run_portfolio_opt.py --dir data/cache --window 720 --rebalance 24
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -26,8 +27,12 @@ from config.settings import SYMBOLS, TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams
 from analysis.portfolio_opt import (
-    sleeve_returns, build_weights, backtest_weighted,
-    kelly_fraction, kelly_leverage_series, book_metrics,
+    sleeve_returns,
+    build_weights,
+    backtest_weighted,
+    kelly_fraction,
+    kelly_leverage_series,
+    book_metrics,
 )
 from analysis.edge_gate import verdict_from_sharpes
 
@@ -38,7 +43,7 @@ def _fold_sharpes(net, folds: int):
     b = [int(n * k / folds) for k in range(folds + 1)]
     out = []
     for i in range(folds):
-        seg = net.iloc[b[i]:b[i + 1]]
+        seg = net.iloc[b[i] : b[i + 1]]
         if len(seg) < 2:
             continue
         out.append(book_metrics(seg)["sharpe"])
@@ -47,9 +52,11 @@ def _fold_sharpes(net, folds: int):
 
 def _row(name, m, base_sharpe):
     delta = m["sharpe"] - base_sharpe
-    return (f"  {name:<22} Sharpe={m['sharpe']:+.2f} ({delta:+.2f})  "
-            f"maxDD={m['max_drawdown']*100:5.1f}%  ret={m['total_return']*100:+7.1f}%  "
-            f"turnover={m.get('avg_weight_turnover', 0.0):.4f}")
+    return (
+        f"  {name:<22} Sharpe={m['sharpe']:+.2f} ({delta:+.2f})  "
+        f"maxDD={m['max_drawdown']*100:5.1f}%  ret={m['total_return']*100:+7.1f}%  "
+        f"turnover={m.get('avg_weight_turnover', 0.0):.4f}"
+    )
 
 
 def main():
@@ -74,16 +81,20 @@ def main():
         print("Need >= 2 symbols of data.")
         return 1
 
-    params = TsmomParams(lookback=args.lookback, vol_window=args.vol_window,
-                         rebalance=args.rebalance)
+    params = TsmomParams(
+        lookback=args.lookback, vol_window=args.vol_window, rebalance=args.rebalance
+    )
     rets = sleeve_returns(data, params, args.fee_bps, args.slippage_bps, args.funding_bps)
     cost_bps = args.fee_bps + args.slippage_bps
     syms = list(rets.columns)
 
-    print(f"\nPORTFOLIO CONSTRUCTION — TSMOM sleeves "
-          f"(lb={args.lookback} vw={args.vol_window} rebal={args.rebalance}h)")
-    print(f"{len(syms)} assets, {len(rets)} common bars, cost={cost_bps:.1f}bps/turnover\n"
-          + "=" * 90)
+    print(
+        f"\nPORTFOLIO CONSTRUCTION — TSMOM sleeves "
+        f"(lb={args.lookback} vw={args.vol_window} rebal={args.rebalance}h)"
+    )
+    print(
+        f"{len(syms)} assets, {len(rets)} common bars, cost={cost_bps:.1f}bps/turnover\n" + "=" * 90
+    )
 
     # ── baseline: equal capital ──────────────────────────────────────────────
     w_eq = build_weights(rets, "equal", args.window, args.rebalance)
@@ -93,8 +104,14 @@ def main():
     # ── 2 & 3: min-variance, risk parity ─────────────────────────────────────
     w_iv = build_weights(rets, "inverse_vol", args.window, args.rebalance, w_max=args.w_max)
     w_mv = build_weights(rets, "min_variance", args.window, args.rebalance, w_max=args.w_max)
-    w_to = build_weights(rets, "min_variance", args.window, args.rebalance,
-                         w_max=args.w_max, turnover_lambda=args.turnover_lambda)
+    w_to = build_weights(
+        rets,
+        "min_variance",
+        args.window,
+        args.rebalance,
+        w_max=args.w_max,
+        turnover_lambda=args.turnover_lambda,
+    )
     rp = backtest_weighted(rets, w_iv, cost_bps)
     mv = backtest_weighted(rets, w_mv, cost_bps)
     to = backtest_weighted(rets, w_to, cost_bps)
@@ -104,14 +121,23 @@ def main():
     print(_row("risk parity (1/vol)", rp, base_sh))
     print(_row("min-variance (MVO)", mv, base_sh))
     print(_row("MVO + turnover pen.", to, base_sh))
-    print("\n  avg capital weights:  " + "  ".join(
-        f"{s[:3]}: eq={w_eq[s].mean():.2f} rp={w_iv[s].mean():.2f} "
-        f"mvo={w_mv[s].mean():.2f}" for s in syms))
-    chg = (to["avg_weight_turnover"] / mv["avg_weight_turnover"] - 1) * 100 \
-        if mv["avg_weight_turnover"] > 0 else 0.0
-    print(f"  TURNOVER PENALTY: MVO turnover {mv['avg_weight_turnover']:.4f} → "
-          f"{to['avg_weight_turnover']:.4f}/bar ({chg:+.0f}% turnover), "
-          f"Sharpe {mv['sharpe']:+.2f} → {to['sharpe']:+.2f}")
+    print(
+        "\n  avg capital weights:  "
+        + "  ".join(
+            f"{s[:3]}: eq={w_eq[s].mean():.2f} rp={w_iv[s].mean():.2f} " f"mvo={w_mv[s].mean():.2f}"
+            for s in syms
+        )
+    )
+    chg = (
+        (to["avg_weight_turnover"] / mv["avg_weight_turnover"] - 1) * 100
+        if mv["avg_weight_turnover"] > 0
+        else 0.0
+    )
+    print(
+        f"  TURNOVER PENALTY: MVO turnover {mv['avg_weight_turnover']:.4f} → "
+        f"{to['avg_weight_turnover']:.4f}/bar ({chg:+.0f}% turnover), "
+        f"Sharpe {mv['sharpe']:+.2f} → {to['sharpe']:+.2f}"
+    )
 
     # ── 1: fractional Kelly on the equal-weight book ─────────────────────────
     print("\n" + "=" * 90)
@@ -121,29 +147,39 @@ def main():
         k = kelly_fraction(rets[s])
         pr = k["payoff_ratio"]
         pr_s = f"{pr:.2f}" if pr != float("inf") else "inf"
-        print(f"    {s[:3]:<4} win={k['win_rate']*100:4.1f}%  payoff={pr_s:>5}  "
-              f"f*_bernoulli={k['kelly_bernoulli']:+.3f}  "
-              f"Kelly-lev={k['kelly_leverage']:.2f}  half={k['half_kelly_leverage']:.2f}")
+        print(
+            f"    {s[:3]:<4} win={k['win_rate']*100:4.1f}%  payoff={pr_s:>5}  "
+            f"f*_bernoulli={k['kelly_bernoulli']:+.3f}  "
+            f"Kelly-lev={k['kelly_leverage']:.2f}  half={k['half_kelly_leverage']:.2f}"
+        )
 
     base_net = base["net_returns"]
     L = kelly_leverage_series(base_net, args.window, args.rebalance, fraction=0.5)
     kelly_net = (L * base_net).fillna(0.0)
     km = book_metrics(kelly_net)
     print("\n  fixed vol-target (base): " + _row("", base, base_sh).strip())
-    print(f"  half-Kelly scaled      : Sharpe={km['sharpe']:+.2f} "
-          f"({km['sharpe']-base_sh:+.2f})  maxDD={km['max_drawdown']*100:5.1f}%  "
-          f"ret={km['total_return']*100:+7.1f}%  avg-lev={L.mean():.2f}")
+    print(
+        f"  half-Kelly scaled      : Sharpe={km['sharpe']:+.2f} "
+        f"({km['sharpe']-base_sh:+.2f})  maxDD={km['max_drawdown']*100:5.1f}%  "
+        f"ret={km['total_return']*100:+7.1f}%  avg-lev={L.mean():.2f}"
+    )
 
     # ── walk-forward significance per scheme ─────────────────────────────────
     print("\n" + "=" * 90)
     print(f"WALK-FORWARD ({args.folds} folds, edge_gate t-ratio, bar |t|>=2)")
-    for name, m in [("equal-weight", base), ("risk parity", rp),
-                    ("min-variance", mv), ("MVO+turnover", to),
-                    ("half-Kelly", {"net_returns": kelly_net})]:
+    for name, m in [
+        ("equal-weight", base),
+        ("risk parity", rp),
+        ("min-variance", mv),
+        ("MVO+turnover", to),
+        ("half-Kelly", {"net_returns": kelly_net}),
+    ]:
         sh = _fold_sharpes(m["net_returns"], args.folds)
         v = verdict_from_sharpes(sh, name)
-        print(f"  {name:<16} verdict={v['verdict']:<12} "
-              f"mean={v.get('mean')}  t={v.get('t')}  folds={v.get('n_folds')}")
+        print(
+            f"  {name:<16} verdict={v['verdict']:<12} "
+            f"mean={v.get('mean')}  t={v.get('t')}  folds={v.get('n_folds')}"
+        )
 
     print("\n" + "=" * 90)
     print("Read: equal-weight is the honest baseline. Risk parity / MVO only win")

@@ -5,15 +5,16 @@ Points the module-level alerter singleton at a temp DB, seeds a couple of
 alerts, and verifies the endpoint returns them newest-first. fastapi/httpx are
 optional deps, so the module skips cleanly when they're absent.
 """
+
 import pytest
 
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
 
-import app as appmod                        # noqa: E402
-import live.alerter as alerter_mod          # noqa: E402
-from live.alerter import Alerter            # noqa: E402
+import app as appmod  # noqa: E402
+import live.alerter as alerter_mod  # noqa: E402
+from live.alerter import Alerter  # noqa: E402
 
 client = TestClient(appmod.app)
 

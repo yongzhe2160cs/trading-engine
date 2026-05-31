@@ -3,6 +3,7 @@ Unit tests for analysis/dashboard_analytics.py — the pure number-crunching beh
 the dashboard's Signals / Analytics tabs and the CSV export. These build small
 synthetic series so they run fast and need no cached data.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -19,8 +20,7 @@ def _series(values, start="2021-01-01", freq="h"):
 def _ohlcv(close, start="2021-01-01"):
     idx = pd.date_range(start, periods=len(close), freq="h", tz="UTC")
     c = pd.Series(close, index=idx, dtype=float)
-    return pd.DataFrame({"open": c, "high": c, "low": c, "close": c,
-                         "volume": 1.0}, index=idx)
+    return pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": 1.0}, index=idx)
 
 
 def _synthetic_data(n=900, seed=0):
@@ -35,11 +35,18 @@ def _synthetic_data(n=900, seed=0):
     return out
 
 
-SMALL = TsmomParams(lookback=48, vol_window=48, target_vol=0.20,
-                    max_leverage=1.0, rebalance=24, bars_per_year=24 * 365)
+SMALL = TsmomParams(
+    lookback=48,
+    vol_window=48,
+    target_vol=0.20,
+    max_leverage=1.0,
+    rebalance=24,
+    bars_per_year=24 * 365,
+)
 
 
 # ── drawdown_periods ────────────────────────────────────────────────────────────
+
 
 def test_drawdown_periods_identifies_peak_trough_recovery():
     # Up to 120, down to 90 (−25%), back up above 120, then a small dip.
@@ -48,7 +55,7 @@ def test_drawdown_periods_identifies_peak_trough_recovery():
     assert len(periods) >= 1
     deepest = periods[0]
     assert deepest["depth"] == pytest.approx(-0.25, abs=1e-9)  # (90-120)/120
-    assert deepest["start"].startswith("2021-01-01 02")   # the 120 peak bar
+    assert deepest["start"].startswith("2021-01-01 02")  # the 120 peak bar
     assert deepest["trough"].startswith("2021-01-01 05")  # the 90 trough bar
     assert deepest["recovery"] is not None
     assert deepest["ongoing"] is False
@@ -77,6 +84,7 @@ def test_drawdown_periods_min_depth_filters_noise():
 
 # ── benchmark_stats ─────────────────────────────────────────────────────────────
 
+
 def test_benchmark_stats_identical_series_beta_one_alpha_zero():
     rng = np.random.default_rng(1)
     r = _series(rng.normal(0, 0.01, 500))
@@ -101,8 +109,9 @@ def test_benchmark_stats_needs_two_observations():
 
 # ── efficiency ratio / regime ───────────────────────────────────────────────────
 
+
 def test_efficiency_ratio_trend_vs_chop():
-    trend = _series(np.linspace(100, 200, 200))      # clean monotonic trend
+    trend = _series(np.linspace(100, 200, 200))  # clean monotonic trend
     chop = _series(100 + 5 * np.sin(np.arange(200)))  # oscillating, round-trips
     er_trend = da.efficiency_ratio(trend, window=48).iloc[-1]
     er_chop = da.efficiency_ratio(chop, window=48).iloc[-1]
@@ -112,11 +121,18 @@ def test_efficiency_ratio_trend_vs_chop():
 
 # ── attribution ─────────────────────────────────────────────────────────────────
 
+
 def test_attribution_buckets_present_and_shares_sum_to_one():
     data = _synthetic_data()
     res = da.attribution(data, SMALL)
-    assert set(res) >= {"by_asset", "by_direction", "by_year", "by_regime",
-                        "total_return_additive", "total_return_compound"}
+    assert set(res) >= {
+        "by_asset",
+        "by_direction",
+        "by_year",
+        "by_regime",
+        "total_return_additive",
+        "total_return_compound",
+    }
     # Each breakdown's shares sum to 1 (additive decomposition of the same total).
     for key in ("by_asset", "by_direction", "by_year", "by_regime"):
         shares = sum(r["pct_of_total"] for r in res[key])
@@ -136,12 +152,22 @@ def test_attribution_by_asset_contributions_sum_to_additive_total():
 
 # ── trade ledger ────────────────────────────────────────────────────────────────
 
+
 def test_trade_ledger_rows_have_required_fields_and_signed_returns():
     data = _synthetic_data(seed=4)
     led = da.trade_ledger(data, SMALL)
     assert led, "expected at least one round-trip trade"
-    cols = {"symbol", "side", "entry_time", "exit_time", "entry_price",
-            "exit_price", "bars_held", "avg_target", "return_pct"}
+    cols = {
+        "symbol",
+        "side",
+        "entry_time",
+        "exit_time",
+        "entry_price",
+        "exit_price",
+        "bars_held",
+        "avg_target",
+        "return_pct",
+    }
     for row in led:
         assert cols <= set(row)
         assert row["side"] in ("LONG", "SHORT")
@@ -166,4 +192,6 @@ def test_signal_strengths_shape_and_bounds():
         assert 0.0 <= r["strength"] <= 100.0
         # strength is |position| as a % of the leverage cap, rounded to 1 decimal
         # in the API output — tolerate that rounding granularity.
-        assert r["strength"] == pytest.approx(min(abs(r["position"]) / SMALL.max_leverage, 1) * 100, abs=0.05)
+        assert r["strength"] == pytest.approx(
+            min(abs(r["position"]) / SMALL.max_leverage, 1) * 100, abs=0.05
+        )

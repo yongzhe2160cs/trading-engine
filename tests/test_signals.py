@@ -1,6 +1,7 @@
 """
 Tests for strategy/signals.py
 """
+
 import pytest
 
 from strategy.indicators import add_indicators
@@ -56,9 +57,9 @@ class TestGenerateSignals:
 
     def test_adx_filter_reduces_signals(self, bull_ohlcv):
         """Enabling ADX filter should produce fewer or equal signals."""
-        sig_on,  _ = _enriched(bull_ohlcv, adx_filter=True,  adx_threshold=25.0)
+        sig_on, _ = _enriched(bull_ohlcv, adx_filter=True, adx_threshold=25.0)
         sig_off, _ = _enriched(bull_ohlcv, adx_filter=False)
-        n_on  = (sig_on["signal"]  != 0).sum()
+        n_on = (sig_on["signal"] != 0).sum()
         n_off = (sig_off["signal"] != 0).sum()
         assert n_on <= n_off
 
@@ -73,9 +74,9 @@ class TestGenerateSignals:
         trades = sig[sig["signal"] != 0].copy()
         if trades.empty:
             pytest.skip("No signals on this dataset")
-        risk   = (trades["close"] - trades["sl_price"]).abs()
+        risk = (trades["close"] - trades["sl_price"]).abs()
         reward = (trades["tp_price"] - trades["close"]).abs()
-        rrr    = reward / risk.replace(0, float("nan"))
+        rrr = reward / risk.replace(0, float("nan"))
         assert (rrr.dropna() >= p.atr_tp_mult / p.atr_sl_mult - 0.01).all()
 
     def test_bull_ohlcv_produces_long_signals(self, bull_ohlcv):

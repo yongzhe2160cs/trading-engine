@@ -1,6 +1,7 @@
 """
 Tests for risk/manager.py — position sizing, circuit breakers, per-symbol limits.
 """
+
 import pytest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -11,12 +12,20 @@ from config.settings import RiskParams
 
 def _pos(symbol="BTC/USDT:USDT", side="long", entry=100.0, sl=98.0, tp=104.0, size=1.0):
     return Position(
-        symbol=symbol, side=side, entry=entry, sl=sl, tp=tp, size=size,
-        sl_dist=abs(entry - sl), best_price=entry, be_triggered=False,
+        symbol=symbol,
+        side=side,
+        entry=entry,
+        sl=sl,
+        tp=tp,
+        size=size,
+        sl_dist=abs(entry - sl),
+        best_price=entry,
+        be_triggered=False,
     )
 
 
 # ── size_position ──────────────────────────────────────────────────────────────
+
 
 class TestSizePosition:
     def test_basic_sizing(self):
@@ -80,6 +89,7 @@ class TestSizePosition:
 
 # ── can_trade ──────────────────────────────────────────────────────────────────
 
+
 class TestCanTrade:
     def test_fresh_manager_allows_trade(self):
         rm = RiskManager(equity=10_000)
@@ -91,7 +101,7 @@ class TestCanTrade:
         rp = RiskParams(max_daily_loss=0.03)
         rm = RiskManager(params=rp, equity=10_000)
         rm.update_equity(10_000)  # warm up _day so next call doesn't reset daily_start
-        rm.update_equity(9_600)   # -4% → exceeds 3% limit
+        rm.update_equity(9_600)  # -4% → exceeds 3% limit
         ok, reason = rm.can_trade()
         assert not ok
         assert "daily" in reason
@@ -99,7 +109,7 @@ class TestCanTrade:
     def test_blocks_after_max_drawdown(self):
         rp = RiskParams(max_total_dd=0.10)
         rm = RiskManager(params=rp, equity=10_000)
-        rm.update_equity(8_900)   # -11% drawdown
+        rm.update_equity(8_900)  # -11% drawdown
         ok, reason = rm.can_trade()
         assert not ok
         assert "drawdown" in reason
@@ -154,6 +164,7 @@ class TestCanTrade:
 
 # ── update_equity / daily stats ────────────────────────────────────────────────
 
+
 class TestUpdateEquity:
     def test_peak_equity_tracks_maximum(self):
         rm = RiskManager(equity=10_000)
@@ -168,7 +179,7 @@ class TestUpdateEquity:
 
     def test_daily_pnl_pct_property(self):
         rm = RiskManager(equity=10_000)
-        rm.update_equity(10_000)   # warm up _day
+        rm.update_equity(10_000)  # warm up _day
         rm.update_equity(10_500)
         assert rm.daily_pnl_pct == pytest.approx(0.05, rel=1e-3)
 
@@ -195,6 +206,7 @@ class TestUpdateEquity:
 
 
 # ── check_rrr ─────────────────────────────────────────────────────────────────
+
 
 class TestCheckRRR:
     def test_accepts_good_rrr(self):

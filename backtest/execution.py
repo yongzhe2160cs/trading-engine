@@ -23,11 +23,11 @@ backtests. All costs are in **basis points** (1 bp = 0.01%) and use the
 signed-cost convention: *positive = cost to the trader* (a maker rebate is a
 negative cost).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional
-
 
 # ---------------------------------------------------------------------------
 # Bybit fee tiers (USDT perpetuals)
@@ -39,12 +39,12 @@ from typing import Optional
 # pay less taker and eventually earn a maker rebate.
 #   (min_30d_volume_usd, taker_bps, maker_bps, label)
 BYBIT_FEE_TIERS = [
-    (0,             5.50,  2.00, "Non-VIP"),
-    (10_000_000,    4.50,  1.50, "VIP 1"),
-    (50_000_000,    4.00,  1.00, "VIP 2"),
-    (100_000_000,   3.50,  0.50, "VIP 3"),
-    (250_000_000,   3.20,  0.00, "VIP 4"),
-    (500_000_000,   3.00, -0.50, "VIP 5"),
+    (0, 5.50, 2.00, "Non-VIP"),
+    (10_000_000, 4.50, 1.50, "VIP 1"),
+    (50_000_000, 4.00, 1.00, "VIP 2"),
+    (100_000_000, 3.50, 0.50, "VIP 3"),
+    (250_000_000, 3.20, 0.00, "VIP 4"),
+    (500_000_000, 3.00, -0.50, "VIP 5"),
     (1_000_000_000, 2.50, -1.50, "Supreme"),
 ]
 
@@ -118,9 +118,13 @@ class CostModel:
         return self.impact_coef * (notional / bar_volume_notional) * 1e4
 
     # ---- passive (limit / post-only) execution ---------------------------
-    def expected_limit_bps(self, *, notional: float = 0.0,
-                           bar_volume_notional: float = 0.0,
-                           fill_prob: Optional[float] = None) -> float:
+    def expected_limit_bps(
+        self,
+        *,
+        notional: float = 0.0,
+        bar_volume_notional: float = 0.0,
+        fill_prob: Optional[float] = None,
+    ) -> float:
         """Expected signed cost (bps) of posting a passive limit at mid.
 
         With probability ``p`` the order rests and fills as a maker (paying the
@@ -156,9 +160,14 @@ class CostModel:
 # ---------------------------------------------------------------------------
 # TWAP / order-splitting cost model
 # ---------------------------------------------------------------------------
-def twap_cost_bps(notional: float, bar_volume_notional: float, *,
-                  n_children: int, cost_model: CostModel,
-                  per_bar_drift_bps: float = 0.0) -> dict:
+def twap_cost_bps(
+    notional: float,
+    bar_volume_notional: float,
+    *,
+    n_children: int,
+    cost_model: CostModel,
+    per_bar_drift_bps: float = 0.0,
+) -> dict:
     """Decompose the cost of executing ``notional`` as a TWAP of ``n_children``.
 
     Splitting a parent order into ``N`` equal clips over ``N`` consecutive bars

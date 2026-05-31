@@ -1,6 +1,7 @@
 """
 Tests for analysis/export.py — trade-journal export.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -51,7 +52,10 @@ def test_save_csv_roundtrip(result, tmp_path):
 
 
 def test_empty_result_empty_df():
-    empty = run_backtest(make_gbm_series(days=40, seed=1), "X",
-                         params=STRATEGY.__class__(adx_filter=True, adx_threshold=100))
+    empty = run_backtest(
+        make_gbm_series(days=40, seed=1),
+        "X",
+        params=STRATEGY.__class__(adx_filter=True, adx_threshold=100),
+    )
     df = trades_to_df(empty)
     assert len(df) == 0

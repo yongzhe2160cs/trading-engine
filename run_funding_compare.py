@@ -10,6 +10,7 @@ risk-adjusted return is pure carry.
 
 Run: python3 run_funding_compare.py --symbols BTC ETH SOL
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -19,23 +20,28 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from data.download_funding import load_funding_csv
 from strategy.funding_arb import (
-    FundingArbParams, backtest_funding_arb, funding_apr,
+    FundingArbParams,
+    backtest_funding_arb,
+    funding_apr,
 )
 
 CONFIGS = {
-    "entry=0.5bp":      FundingArbParams(entry_rate=0.00005, exit_rate=0.00001, smooth=3),
-    "entry=1bp":        FundingArbParams(entry_rate=0.0001,  exit_rate=0.00002, smooth=3),
-    "entry=2bp":        FundingArbParams(entry_rate=0.0002,  exit_rate=0.00004, smooth=3),
-    "1bp +10% borrow":  FundingArbParams(entry_rate=0.0001,  exit_rate=0.00002,
-                                         smooth=3, spot_borrow_apr=0.10),
+    "entry=0.5bp": FundingArbParams(entry_rate=0.00005, exit_rate=0.00001, smooth=3),
+    "entry=1bp": FundingArbParams(entry_rate=0.0001, exit_rate=0.00002, smooth=3),
+    "entry=2bp": FundingArbParams(entry_rate=0.0002, exit_rate=0.00004, smooth=3),
+    "1bp +10% borrow": FundingArbParams(
+        entry_rate=0.0001, exit_rate=0.00002, smooth=3, spot_borrow_apr=0.10
+    ),
 }
 
 
 def _fmt(m: dict) -> str:
-    return (f"apr={m['apr']*100:>7.2f}% sharpe={m['sharpe']:>7.2f} "
-            f"ret={m['total_return']*100:>7.2f}% maxDD={m['max_drawdown']*100:>6.2f}% "
-            f"expo={m['exposure']*100:>4.0f}% cyc={m['n_cycles']:>3} "
-            f"gross={m['gross_funding']*100:>5.2f}% tcost={m['total_tcost']*100:>5.2f}%")
+    return (
+        f"apr={m['apr']*100:>7.2f}% sharpe={m['sharpe']:>7.2f} "
+        f"ret={m['total_return']*100:>7.2f}% maxDD={m['max_drawdown']*100:>6.2f}% "
+        f"expo={m['exposure']*100:>4.0f}% cyc={m['n_cycles']:>3} "
+        f"gross={m['gross_funding']*100:>5.2f}% tcost={m['total_tcost']*100:>5.2f}%"
+    )
 
 
 def main():
@@ -50,9 +56,11 @@ def main():
         except FileNotFoundError:
             print(f"{base}: no funding CSV — run data/download_funding.py first")
             continue
-        print(f"\n{'='*120}\n{base}USDT funding | {f.index[0].date()}→{f.index[-1].date()} "
-              f"({len(f)} settlements) | mean ≈ {funding_apr(f).mean()*100:.1f}% APR | "
-              f"%>0: {(f > 0).mean()*100:.0f}%\n{'='*120}")
+        print(
+            f"\n{'='*120}\n{base}USDT funding | {f.index[0].date()}→{f.index[-1].date()} "
+            f"({len(f)} settlements) | mean ≈ {funding_apr(f).mean()*100:.1f}% APR | "
+            f"%>0: {(f > 0).mean()*100:.0f}%\n{'='*120}"
+        )
         for name, p in CONFIGS.items():
             m = backtest_funding_arb(f, p, initial_equity=args.equity)
             print(f"  {name:<16} {_fmt(m)}")

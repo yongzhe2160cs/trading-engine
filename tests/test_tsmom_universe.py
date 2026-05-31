@@ -12,8 +12,8 @@ import pytest
 
 import run_tsmom_universe as U
 
-
 # ── sign test ────────────────────────────────────────────────────────────────
+
 
 def test_sign_test_all_positive():
     k, n, p = U.sign_test([0.1] * 6)
@@ -33,6 +33,7 @@ def test_sign_test_empty():
 
 # ── across-fold t-ratio ──────────────────────────────────────────────────────
 
+
 def test_tstat_zero_variance_is_zero():
     mean, t = U.tstat([0.5, 0.5, 0.5])
     assert mean == pytest.approx(0.5)
@@ -50,6 +51,7 @@ def test_tstat_empty():
 
 # ── annualised Sharpe ────────────────────────────────────────────────────────
 
+
 def test_sharpe_ignores_flat_bars_and_is_positive_on_drift():
     # Steady positive returns with a few flat (zero) bars interleaved.
     net = pd.Series([0.0, 0.01, 0.0, 0.012, 0.011, 0.0, 0.009])
@@ -61,6 +63,7 @@ def test_sharpe_zero_when_all_flat():
 
 
 # ── leak-free walk-forward ───────────────────────────────────────────────────
+
 
 def _toy_nets(n=1200):
     idx = pd.date_range("2024-01-01", periods=n, freq="1h", tz="UTC")
@@ -101,6 +104,5 @@ def test_book_walkforward_empty_selection_falls_back_to_full():
 
 def test_book_walkforward_returns_one_entry_per_fold():
     nets, idx = _toy_nets()
-    sh, rets, sizes = U.book_walkforward(nets, idx, 5, 24 * 365,
-                                         lambda past: list(nets.keys()))
+    sh, rets, sizes = U.book_walkforward(nets, idx, 5, 24 * 365, lambda past: list(nets.keys()))
     assert len(sh) == len(rets) == len(sizes) == 5

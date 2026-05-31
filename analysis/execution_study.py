@@ -19,6 +19,7 @@ first-order (unlike the ~1%-exposure EMA-cross book). ``run_full_study`` wires t
 four together over one symbol; ``run_execution_study.py`` drives it over the real
 BTC/ETH/SOL cache.
 """
+
 from __future__ import annotations
 
 from typing import Optional
@@ -50,8 +51,9 @@ def _tsmom_components(df: pd.DataFrame, params: TsmomParams):
     return pos, fwd_ret, turnover, sig["direction"]
 
 
-def _book_metrics(net: pd.Series, direction: pd.Series, params: TsmomParams,
-                  initial_equity: float = 10_000.0) -> dict:
+def _book_metrics(
+    net: pd.Series, direction: pd.Series, params: TsmomParams, initial_equity: float = 10_000.0
+) -> dict:
     """Sharpe / return / drawdown for a per-bar net-return series."""
     net = net.fillna(0.0)
     equity = initial_equity * (1.0 + net).cumprod()
@@ -73,11 +75,14 @@ def _book_metrics(net: pd.Series, direction: pd.Series, params: TsmomParams,
 # ---------------------------------------------------------------------------
 # Study 1 — limit (maker) vs market (taker) entry on the TSMOM book
 # ---------------------------------------------------------------------------
-def limit_vs_market_tsmom(df: pd.DataFrame, *,
-                          params: Optional[TsmomParams] = None,
-                          cost_model: Optional[CostModel] = None,
-                          maker_fill_prob: float = 0.70,
-                          initial_equity: float = 10_000.0) -> dict:
+def limit_vs_market_tsmom(
+    df: pd.DataFrame,
+    *,
+    params: Optional[TsmomParams] = None,
+    cost_model: Optional[CostModel] = None,
+    maker_fill_prob: float = 0.70,
+    initial_equity: float = 10_000.0,
+) -> dict:
     """Compare market-order vs passive-limit execution of the same TSMOM path.
 
     Both regimes trade the identical position schedule; only the per-turnover cost
@@ -117,9 +122,13 @@ def limit_vs_market_tsmom(df: pd.DataFrame, *,
     }
 
 
-def fill_prob_sweep(df: pd.DataFrame, *, params: Optional[TsmomParams] = None,
-                    cost_model: Optional[CostModel] = None,
-                    probs=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0)) -> list:
+def fill_prob_sweep(
+    df: pd.DataFrame,
+    *,
+    params: Optional[TsmomParams] = None,
+    cost_model: Optional[CostModel] = None,
+    probs=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0),
+) -> list:
     """Return-uplift of limit vs market across a range of assumed fill rates.
 
     The 70% assumption is one point; this shows how sensitive the conclusion is to
@@ -130,12 +139,14 @@ def fill_prob_sweep(df: pd.DataFrame, *, params: Optional[TsmomParams] = None,
     rows = []
     for q in probs:
         r = limit_vs_market_tsmom(df, params=params, cost_model=cm, maker_fill_prob=q)
-        rows.append({
-            "fill_prob": q,
-            "limit_cost_bps": r["limit_expected_cost_bps"],
-            "return_uplift": r["return_uplift"],
-            "sharpe_uplift": r["sharpe_uplift"],
-        })
+        rows.append(
+            {
+                "fill_prob": q,
+                "limit_cost_bps": r["limit_expected_cost_bps"],
+                "return_uplift": r["return_uplift"],
+                "sharpe_uplift": r["sharpe_uplift"],
+            }
+        )
     return rows
 
 
@@ -162,17 +173,21 @@ def entry_timing(ohlcv: pd.DataFrame) -> dict:
             "mean_abs_gap_bps": float(gap.abs().mean()),
         }
     out["intrabar_range_bps"] = float(
-        ((h - l) / o * 1e4).replace([np.inf, -np.inf], np.nan).dropna().mean())
+        ((h - l) / o * 1e4).replace([np.inf, -np.inf], np.nan).dropna().mean()
+    )
     return out
 
 
 # ---------------------------------------------------------------------------
 # Study 3 — TWAP / order splitting
 # ---------------------------------------------------------------------------
-def twap_split_study(ohlcv: pd.DataFrame, *,
-                     order_pct_of_daily_volume: float = 0.01,
-                     n_children: int = 3,
-                     impact_coef: float = 0.1) -> dict:
+def twap_split_study(
+    ohlcv: pd.DataFrame,
+    *,
+    order_pct_of_daily_volume: float = 0.01,
+    n_children: int = 3,
+    impact_coef: float = 0.1,
+) -> dict:
     """Model TWAP splitting of a large order: impact reduction vs timing risk.
 
     A parent order sized at ``order_pct_of_daily_volume`` of median daily volume is
@@ -189,29 +204,38 @@ def twap_split_study(ohlcv: pd.DataFrame, *,
 
     per_bar_drift_bps = float(ohlcv["close"].pct_change().dropna().std() * 1e4)
 
-    decomp = twap_cost_bps(parent_notional, bar_vol_med,
-                           n_children=n_children, cost_model=cm,
-                           per_bar_drift_bps=per_bar_drift_bps)
-    decomp.update({
-        "parent_notional": parent_notional,
-        "bar_volume_notional": bar_vol_med,
-        "participation_oneshot": (parent_notional / bar_vol_med) if bar_vol_med else 0.0,
-        "per_bar_drift_bps": per_bar_drift_bps,
-        "order_pct_of_daily_volume": order_pct_of_daily_volume,
-        "impact_coef": impact_coef,
-    })
+    decomp = twap_cost_bps(
+        parent_notional,
+        bar_vol_med,
+        n_children=n_children,
+        cost_model=cm,
+        per_bar_drift_bps=per_bar_drift_bps,
+    )
+    decomp.update(
+        {
+            "parent_notional": parent_notional,
+            "bar_volume_notional": bar_vol_med,
+            "participation_oneshot": (parent_notional / bar_vol_med) if bar_vol_med else 0.0,
+            "per_bar_drift_bps": per_bar_drift_bps,
+            "order_pct_of_daily_volume": order_pct_of_daily_volume,
+            "impact_coef": impact_coef,
+        }
+    )
     return decomp
 
 
 # ---------------------------------------------------------------------------
 # Study 4 — fee tiers by account size
 # ---------------------------------------------------------------------------
-def fee_tier_study(df: pd.DataFrame, *,
-                   params: Optional[TsmomParams] = None,
-                   account_sizes_usd: Optional[list] = None,
-                   daily_turnover_multiple: float = 0.5,
-                   slippage_bps: float = 5.0,
-                   initial_equity: float = 10_000.0) -> dict:
+def fee_tier_study(
+    df: pd.DataFrame,
+    *,
+    params: Optional[TsmomParams] = None,
+    account_sizes_usd: Optional[list] = None,
+    daily_turnover_multiple: float = 0.5,
+    slippage_bps: float = 5.0,
+    initial_equity: float = 10_000.0,
+) -> dict:
     """Net TSMOM returns under each Bybit fee tier implied by account size.
 
     30-day volume is estimated as ``account_equity × daily_turnover_multiple × 30``
@@ -221,8 +245,7 @@ def fee_tier_study(df: pd.DataFrame, *,
     the maker path.) Larger accounts both pay less taker and unlock maker rebates.
     """
     p = params or TsmomParams()
-    sizes = account_sizes_usd or [10_000, 1_000_000, 25_000_000,
-                                  150_000_000, 1_500_000_000]
+    sizes = account_sizes_usd or [10_000, 1_000_000, 25_000_000, 150_000_000, 1_500_000_000]
     pos, fwd_ret, turnover, direction = _tsmom_components(df, p)
     gross = pos * fwd_ret
 
@@ -234,20 +257,22 @@ def fee_tier_study(df: pd.DataFrame, *,
         cost_series = turnover * (cost_bps / 10_000.0)
         net = gross - cost_series
         stats = _book_metrics(net, direction, p, initial_equity)
-        rows.append({
-            "account_size_usd": equity,
-            "est_30d_volume_usd": vol_30d,
-            "tier": tier["tier"],
-            "label": tier["label"],
-            "taker_bps": tier["taker_bps"],
-            "maker_bps": tier["maker_bps"],
-            "round_trip_cost_bps": cost_bps,
-            # Additive total cost paid as a fraction of equity (Σ turnover·cost).
-            # Unlike compounded total_return this is strictly monotonic in the fee
-            # tier, so it's the rigorous "lower tier = cheaper" measure.
-            "total_cost_drag": float(cost_series.sum()),
-            **stats,
-        })
+        rows.append(
+            {
+                "account_size_usd": equity,
+                "est_30d_volume_usd": vol_30d,
+                "tier": tier["tier"],
+                "label": tier["label"],
+                "taker_bps": tier["taker_bps"],
+                "maker_bps": tier["maker_bps"],
+                "round_trip_cost_bps": cost_bps,
+                # Additive total cost paid as a fraction of equity (Σ turnover·cost).
+                # Unlike compounded total_return this is strictly monotonic in the fee
+                # tier, so it's the rigorous "lower tier = cheaper" measure.
+                "total_cost_drag": float(cost_series.sum()),
+                **stats,
+            }
+        )
     base = rows[0]["total_return"]
     base_drag = rows[0]["total_cost_drag"]
     for r in rows:
@@ -259,9 +284,13 @@ def fee_tier_study(df: pd.DataFrame, *,
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
-def run_full_study(ohlcv: pd.DataFrame, symbol: str, *,
-                   params: Optional[TsmomParams] = None,
-                   maker_fill_prob: float = 0.70) -> dict:
+def run_full_study(
+    ohlcv: pd.DataFrame,
+    symbol: str,
+    *,
+    params: Optional[TsmomParams] = None,
+    maker_fill_prob: float = 0.70,
+) -> dict:
     """Run all four studies on one symbol's OHLCV."""
     p = params or TsmomParams()
     cm = CostModel()
@@ -270,7 +299,8 @@ def run_full_study(ohlcv: pd.DataFrame, symbol: str, *,
         "n_bars": len(ohlcv),
         "tsmom_lookback": p.lookback,
         "limit_vs_market": limit_vs_market_tsmom(
-            ohlcv, params=p, cost_model=cm, maker_fill_prob=maker_fill_prob),
+            ohlcv, params=p, cost_model=cm, maker_fill_prob=maker_fill_prob
+        ),
         "fill_prob_sweep": fill_prob_sweep(ohlcv, params=p, cost_model=cm),
         "entry_timing": entry_timing(ohlcv),
         "twap_split": twap_split_study(ohlcv),

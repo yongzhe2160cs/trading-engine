@@ -8,6 +8,7 @@ config, the >20% drift alert, history round-tripping, and — most importantly �
 the in-place rewrite of config/settings.py being byte-faithful everywhere except
 the params block (so an automated commit can never corrupt the file).
 """
+
 import sys
 from pathlib import Path
 
@@ -26,9 +27,16 @@ def _series(n, trend, vol, seed, end="2026-05-01"):
     log_ret = trend + vol * rng.standard_normal(n)
     close = 100.0 * np.exp(np.cumsum(log_ret))
     idx = pd.date_range(end=end, periods=n, freq="1h", tz="UTC")
-    return pd.DataFrame({"open": close, "high": close * 1.001,
-                         "low": close * 0.999, "close": close,
-                         "volume": np.ones(n)}, index=idx)
+    return pd.DataFrame(
+        {
+            "open": close,
+            "high": close * 1.001,
+            "low": close * 0.999,
+            "close": close,
+            "volume": np.ones(n),
+        },
+        index=idx,
+    )
 
 
 @pytest.fixture
@@ -108,8 +116,13 @@ def test_grid_iter_deterministic_and_complete():
 
 
 def test_optimize_is_picks_best_and_is_deterministic(book):
-    base = {"lookback": 720, "vol_window": 336, "target_vol": 0.20,
-            "max_leverage": 1.0, "rebalance": 24}
+    base = {
+        "lookback": 720,
+        "vol_window": 336,
+        "target_vol": 0.20,
+        "max_leverage": 1.0,
+        "rebalance": 24,
+    }
     last = reopt.book_last_timestamp(book)
     w = reopt.walk_forward_windows(last)
     is_book = reopt.slice_book(book, w["is_start"], w["is_end"])
@@ -128,17 +141,35 @@ def test_optimize_is_picks_best_and_is_deterministic(book):
 
 
 def test_score_book_handles_empty():
-    assert reopt.score_book({}, {"lookback": 720, "vol_window": 336,
-                                 "target_vol": 0.20, "max_leverage": 1.0,
-                                 "rebalance": 24}, 5.5, 5.0, 1.0) == float("-inf")
+    assert reopt.score_book(
+        {},
+        {
+            "lookback": 720,
+            "vol_window": 336,
+            "target_vol": 0.20,
+            "max_leverage": 1.0,
+            "rebalance": 24,
+        },
+        5.5,
+        5.0,
+        1.0,
+    ) == float("-inf")
 
 
 # ── history ───────────────────────────────────────────────────────────────────
 def test_history_round_trip(tmp_path):
     path = tmp_path / "reopt_history.csv"
-    row = {"run_date": "2026-05", "lookback": 720, "target_vol": 0.20,
-           "is_sharpe": 1.1, "oos_sharpe": 0.7, "gate_passed": True,
-           "flagged": False, "applied": True, "note": "ok"}
+    row = {
+        "run_date": "2026-05",
+        "lookback": 720,
+        "target_vol": 0.20,
+        "is_sharpe": 1.1,
+        "oos_sharpe": 0.7,
+        "gate_passed": True,
+        "flagged": False,
+        "applied": True,
+        "note": "ok",
+    }
     reopt.append_history(path, row)
     reopt.append_history(path, {**row, "run_date": "2026-06"})
     rows = reopt.load_history(path)
@@ -176,15 +207,25 @@ def test_read_deploy_params(tmp_path):
     p = tmp_path / "settings.py"
     p.write_text(SETTINGS_FIXTURE)
     params = reopt.read_deploy_params(p)
-    assert params == {"lookback": 720, "vol_window": 336, "target_vol": 0.20,
-                      "max_leverage": 1.0, "rebalance": 24}
+    assert params == {
+        "lookback": 720,
+        "vol_window": 336,
+        "target_vol": 0.20,
+        "max_leverage": 1.0,
+        "rebalance": 24,
+    }
 
 
 def test_write_deploy_params_round_trip_and_preserves_rest(tmp_path):
     p = tmp_path / "settings.py"
     p.write_text(SETTINGS_FIXTURE)
-    new = {"lookback": 504, "vol_window": 336, "target_vol": 0.25,
-           "max_leverage": 1.0, "rebalance": 24}
+    new = {
+        "lookback": 504,
+        "vol_window": 336,
+        "target_vol": 0.25,
+        "max_leverage": 1.0,
+        "rebalance": 24,
+    }
     old = reopt.write_deploy_params(p, new)
     assert old["lookback"] == 720
     # Re-reading yields exactly the new params.
@@ -221,6 +262,7 @@ def test_real_settings_file_is_parseable():
     """The shipped config/settings.py must expose a readable params block so the
     live re-optimiser can round-trip it."""
     import config.settings as settings
+
     params = reopt.read_deploy_params(Path(settings.__file__))
     assert params == settings.TSMOM_DEPLOY_PARAMS
     assert set(params.keys()) == set(reopt.PARAM_KEYS)

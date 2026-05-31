@@ -1,6 +1,7 @@
 """
 Tests for delta-neutral funding-rate arbitrage.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -54,7 +55,9 @@ def test_harvests_negative_funding_via_reversed_book():
 
 def test_negative_funding_ignored_when_disallowed():
     f = _series([-0.0005] * 20)
-    sig = funding_arb_signals(f, FundingArbParams(entry_rate=0.0001, allow_negative=False, smooth=1))
+    sig = funding_arb_signals(
+        f, FundingArbParams(entry_rate=0.0001, allow_negative=False, smooth=1)
+    )
     assert not sig["holding"].any()
 
 
@@ -93,14 +96,28 @@ def test_choppy_funding_erodes_to_costs():
 
 def test_borrow_cost_reduces_return():
     f = _series([0.0005] * 200)
-    free = backtest_funding_arb(f, FundingArbParams(entry_rate=0.0001, smooth=1, spot_borrow_apr=0.0))
-    costed = backtest_funding_arb(f, FundingArbParams(entry_rate=0.0001, smooth=1, spot_borrow_apr=0.10))
+    free = backtest_funding_arb(
+        f, FundingArbParams(entry_rate=0.0001, smooth=1, spot_borrow_apr=0.0)
+    )
+    costed = backtest_funding_arb(
+        f, FundingArbParams(entry_rate=0.0001, smooth=1, spot_borrow_apr=0.10)
+    )
     assert costed["total_return"] < free["total_return"]
 
 
 def test_metrics_keys_present():
     f = _series(np.random.default_rng(0).normal(0.0001, 0.0002, 300))
     m = backtest_funding_arb(f)
-    for k in ["total_return", "apr", "sharpe", "max_drawdown", "exposure",
-              "n_cycles", "gross_funding", "total_tcost", "final_equity", "equity_curve"]:
+    for k in [
+        "total_return",
+        "apr",
+        "sharpe",
+        "max_drawdown",
+        "exposure",
+        "n_cycles",
+        "gross_funding",
+        "total_tcost",
+        "final_equity",
+        "equity_curve",
+    ]:
         assert k in m

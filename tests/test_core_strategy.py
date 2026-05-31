@@ -3,6 +3,7 @@
 Focus: the look-ahead bug in calculate_indicators, which used to backfill
 (`df.bfill`) the warmup NaNs with FUTURE indicator values.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -59,16 +60,23 @@ def test_indicators_are_causal():
         a = full[col].iloc[:cut_at].dropna()
         b = prefix[col].dropna()
         common = a.index.intersection(b.index)
-        pd.testing.assert_series_equal(
-            a.loc[common], b.loc[common], check_names=False, atol=1e-9
-        )
+        pd.testing.assert_series_equal(a.loc[common], b.loc[common], check_names=False, atol=1e-9)
 
 
 def test_indicators_columns_present():
     strat = VATFMRStrategy()
     out = strat.calculate_indicators(make_ohlcv(120))
-    for col in ("ema_long", "ema_fast", "ema_slow", "rsi", "bb_mid",
-                "bb_upper", "bb_lower", "bb_bandwidth", "atr"):
+    for col in (
+        "ema_long",
+        "ema_fast",
+        "ema_slow",
+        "rsi",
+        "bb_mid",
+        "bb_upper",
+        "bb_lower",
+        "bb_bandwidth",
+        "atr",
+    ):
         assert col in out.columns
     # temp TR columns must have been dropped
     for tmp in ("tr1", "tr2", "tr3", "tr"):

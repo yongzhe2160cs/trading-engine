@@ -8,6 +8,7 @@ Usage:
   from backtest.forward_sim import run_forward_sim
   run_forward_sim(df, symbol)
 """
+
 import pandas as pd
 from backtest.engine import run_backtest
 from backtest.optimizer import grid_search
@@ -29,11 +30,15 @@ def run_forward_sim(
     """
     split = int(len(df) * train_end_pct)
     train = df.iloc[:split]
-    test  = df.iloc[split:]
+    test = df.iloc[split:]
 
     log.info("\nForward-test split:")
-    log.info(f"  IN-SAMPLE  : {train.index[0].date()} → {train.index[-1].date()} ({len(train)} bars)")
-    log.info(f"  OUT-SAMPLE : {test.index[0].date()}  → {test.index[-1].date()}  ({len(test)} bars)")
+    log.info(
+        f"  IN-SAMPLE  : {train.index[0].date()} → {train.index[-1].date()} ({len(train)} bars)"
+    )
+    log.info(
+        f"  OUT-SAMPLE : {test.index[0].date()}  → {test.index[-1].date()}  ({len(test)} bars)"
+    )
 
     # Optimise on training data
     best_p, best_s, _ = grid_search(train, symbol)
@@ -41,22 +46,26 @@ def run_forward_sim(
         log.warning("No valid params found — using defaults")
         best_p = StrategyParams()
 
-    log.info(f"  Best IS params: ema={best_p.ema_fast}/{best_p.ema_slow} "
-             f"rsi_ob={best_p.rsi_ob} rsi_os={best_p.rsi_os} "
-             f"atr_sl={best_p.atr_sl_mult} atr_tp={best_p.atr_tp_mult} "
-             f"(Sharpe={best_s:.2f})")
+    log.info(
+        f"  Best IS params: ema={best_p.ema_fast}/{best_p.ema_slow} "
+        f"rsi_ob={best_p.rsi_ob} rsi_os={best_p.rsi_os} "
+        f"atr_sl={best_p.atr_sl_mult} atr_tp={best_p.atr_tp_mult} "
+        f"(Sharpe={best_s:.2f})"
+    )
 
-    is_result  = run_backtest(train, f"{symbol} [IS]",  best_p, RiskParams(), initial_equity)
-    oos_result = run_backtest(test,  f"{symbol} [OOS]", best_p, RiskParams(), initial_equity)
+    is_result = run_backtest(train, f"{symbol} [IS]", best_p, RiskParams(), initial_equity)
+    oos_result = run_backtest(test, f"{symbol} [OOS]", best_p, RiskParams(), initial_equity)
 
-    is_m  = is_result.metrics()
+    is_m = is_result.metrics()
     oos_m = oos_result.metrics()
 
     # Consistency check: OOS must have positive PF and return
     def _float(m, key):
-        v = m.get(key, "0%").replace("%","")
-        try: return float(v)
-        except: return 0.0
+        v = m.get(key, "0%").replace("%", "")
+        try:
+            return float(v)
+        except:
+            return 0.0
 
     is_consistent = (
         oos_m.get("n_trades", 0) >= 1
@@ -69,10 +78,10 @@ def run_forward_sim(
     log.info(f"  [{'✓ CONSISTENT' if is_consistent else '✗ INCONSISTENT'}]")
 
     return {
-        "params":       best_p,
-        "in_sample":    is_m,
-        "out_sample":   oos_m,
+        "params": best_p,
+        "in_sample": is_m,
+        "out_sample": oos_m,
         "is_consistent": is_consistent,
-        "is_result":    is_result,
-        "oos_result":   oos_result,
+        "is_result": is_result,
+        "oos_result": oos_result,
     }

@@ -11,6 +11,7 @@ The universal correctness property we pin down: when the account is flat at
 the end of the run, final equity must equal initial capital plus the sum of
 realised per-trade net PnL. The double-count violates this.
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -56,8 +57,7 @@ class OneShotLongStrategy(BaseStrategy):
 def flat_market(n=40, price=100.0):
     idx = pd.date_range("2021-01-01", periods=n, freq="1h")
     return pd.DataFrame(
-        {"open": price, "high": price, "low": price, "close": price,
-         "volume": 1.0},
+        {"open": price, "high": price, "low": price, "close": price, "volume": 1.0},
         index=idx,
     )
 
@@ -97,6 +97,7 @@ def test_equity_history_length_and_finiteness():
 
 def test_no_trades_preserves_capital():
     """A strategy that never signals leaves equity exactly at initial capital."""
+
     class Flat(OneShotLongStrategy):
         def generate_signal(self, df, current_idx):
             return 0

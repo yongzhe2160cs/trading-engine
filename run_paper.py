@@ -15,6 +15,7 @@ Usage:
   python run_paper.py --equity 5000
   python run_paper.py --testnet        # use testnet public data instead
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -32,10 +33,17 @@ log = get_logger("run_paper")
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Paper trading on live public data (no orders)")
-    ap.add_argument("--equity", type=float, default=10_000.0,
-                    help="starting paper equity in USDT (default 10000)")
-    ap.add_argument("--testnet", action="store_true",
-                    help="use Bybit testnet public data (default: mainnet public)")
+    ap.add_argument(
+        "--equity",
+        type=float,
+        default=10_000.0,
+        help="starting paper equity in USDT (default 10000)",
+    )
+    ap.add_argument(
+        "--testnet",
+        action="store_true",
+        help="use Bybit testnet public data (default: mainnet public)",
+    )
     args = ap.parse_args(argv)
 
     broker = PaperBroker(initial_equity=args.equity, testnet=args.testnet)
@@ -48,18 +56,24 @@ def main(argv=None) -> int:
         symbol, timeframe, since_days, exchange=public_ex
     )
 
-    log.info("[bold magenta]── PAPER TRADING — live data, simulated fills, no real orders ──[/bold magenta]")
-    log.info(f"Starting paper equity: {args.equity:.2f} USDT | "
-             f"data: {'testnet' if args.testnet else 'mainnet'} public")
+    log.info(
+        "[bold magenta]── PAPER TRADING — live data, simulated fills, no real orders ──[/bold magenta]"
+    )
+    log.info(
+        f"Starting paper equity: {args.equity:.2f} USDT | "
+        f"data: {'testnet' if args.testnet else 'mainnet'} public"
+    )
 
     trader = LiveTrader(broker=broker, mode="paper")
     trader.run()
 
     # Final paper-trading summary.
     n = len(broker.fills)
-    log.info(f"[bold]Paper session ended[/bold] | fills: {n} | "
-             f"realised PnL: {broker.realized_pnl:+.2f} USDT | "
-             f"final equity: {broker.equity:.2f} USDT")
+    log.info(
+        f"[bold]Paper session ended[/bold] | fills: {n} | "
+        f"realised PnL: {broker.realized_pnl:+.2f} USDT | "
+        f"final equity: {broker.equity:.2f} USDT"
+    )
     return 0
 
 

@@ -8,6 +8,7 @@ validates on out-of-sample, and prints a ranked heat-map of all combinations.
 Usage:
     python run_trail_optimize.py [--days 365] [--folds 4] [--seed 42]
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -31,48 +32,56 @@ def walk_forward_trail(
     n_folds: int = 4,
     train_frac: float = 0.70,
 ) -> pd.DataFrame:
-    total  = len(df)
+    total = len(df)
     window = total // n_folds
     oos_rows = []
 
     for i in range(n_folds):
-        start     = i * window
-        end       = min(start + window, total)
+        start = i * window
+        end = min(start + window, total)
         train_end = start + int((end - start) * train_frac)
 
         train_df = df.iloc[start:train_end]
-        test_df  = df.iloc[train_end:end]
+        test_df = df.iloc[train_end:end]
 
         if len(train_df) < 200 or len(test_df) < 50:
             continue
 
-        log.info(f"Fold {i+1}/{n_folds}: "
-                 f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
-                 f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}")
+        log.info(
+            f"Fold {i+1}/{n_folds}: "
+            f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
+            f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}"
+        )
 
         best_p, best_s, _ = optimize_trail_params(train_df, symbol)
         if best_p is None:
             log.warning(f"  No valid params in fold {i+1}")
             continue
 
-        log.info(f"  IS best: trail_be_r={best_p.trail_be_r}, "
-                 f"trail_atr_mult={best_p.trail_atr_mult}  (Sharpe={best_s:.2f})")
+        log.info(
+            f"  IS best: trail_be_r={best_p.trail_be_r}, "
+            f"trail_atr_mult={best_p.trail_atr_mult}  (Sharpe={best_s:.2f})"
+        )
 
         oos = run_backtest(test_df, symbol, params=best_p)
-        m   = oos.metrics()
-        log.info(f"  OOS: return={m['total_return']}  sharpe={m['sharpe_daily']}  "
-                 f"win={m['win_rate']}  trades={m['n_trades']}")
+        m = oos.metrics()
+        log.info(
+            f"  OOS: return={m['total_return']}  sharpe={m['sharpe_daily']}  "
+            f"win={m['win_rate']}  trades={m['n_trades']}"
+        )
 
-        oos_rows.append({
-            "fold":           i + 1,
-            "trail_be_r":     best_p.trail_be_r,
-            "trail_atr_mult": best_p.trail_atr_mult,
-            "is_sharpe":      best_s,
-            "oos_return":     m["total_return"],
-            "oos_sharpe":     m["sharpe_daily"],
-            "oos_win_rate":   m["win_rate"],
-            "oos_trades":     m["n_trades"],
-        })
+        oos_rows.append(
+            {
+                "fold": i + 1,
+                "trail_be_r": best_p.trail_be_r,
+                "trail_atr_mult": best_p.trail_atr_mult,
+                "is_sharpe": best_s,
+                "oos_return": m["total_return"],
+                "oos_sharpe": m["sharpe_daily"],
+                "oos_win_rate": m["win_rate"],
+                "oos_trades": m["n_trades"],
+            }
+        )
 
     return pd.DataFrame(oos_rows)
 
@@ -86,15 +95,17 @@ def full_grid_heatmap(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
             try:
                 r = run_backtest(df, symbol, params=p)
                 m = r.metrics()
-                rows.append({
-                    "trail_be_r":     be_r,
-                    "trail_atr_mult": atr_m,
-                    "sharpe":         float(m["sharpe_daily"]),
-                    "total_return":   m["total_return"],
-                    "win_rate":       m["win_rate"],
-                    "max_drawdown":   m["max_drawdown"],
-                    "n_trades":       m["n_trades"],
-                })
+                rows.append(
+                    {
+                        "trail_be_r": be_r,
+                        "trail_atr_mult": atr_m,
+                        "sharpe": float(m["sharpe_daily"]),
+                        "total_return": m["total_return"],
+                        "win_rate": m["win_rate"],
+                        "max_drawdown": m["max_drawdown"],
+                        "n_trades": m["n_trades"],
+                    }
+                )
             except Exception as e:
                 log.debug(f"  ({be_r},{atr_m}) failed: {e}")
 
@@ -103,9 +114,9 @@ def full_grid_heatmap(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--days",  type=int, default=365)
+    ap.add_argument("--days", type=int, default=365)
     ap.add_argument("--folds", type=int, default=4)
-    ap.add_argument("--seed",  type=int, default=42)
+    ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
     symbol = "BTC/USDT (synthetic)"
@@ -122,13 +133,15 @@ def main():
     heatmap.to_csv(RESULTS_DIR / "trail_grid_heatmap.csv", index=False)
 
     best_row = heatmap.iloc[0]
-    best_p   = StrategyParams(
-        trail_be_r    = best_row["trail_be_r"],
-        trail_atr_mult= best_row["trail_atr_mult"],
+    best_p = StrategyParams(
+        trail_be_r=best_row["trail_be_r"],
+        trail_atr_mult=best_row["trail_atr_mult"],
     )
-    print(f"\n  → Best combo: trail_be_r={best_row['trail_be_r']}  "
-          f"trail_atr_mult={best_row['trail_atr_mult']}  "
-          f"Sharpe={best_row['sharpe']:.2f}")
+    print(
+        f"\n  → Best combo: trail_be_r={best_row['trail_be_r']}  "
+        f"trail_atr_mult={best_row['trail_atr_mult']}  "
+        f"Sharpe={best_row['sharpe']:.2f}"
+    )
 
     # ── Walk-forward validation ───────────────────────────────────────────
     log.info(f"\n── Walk-forward validation ({args.folds} folds) ──")
@@ -142,16 +155,14 @@ def main():
         wf_df.to_csv(RESULTS_DIR / "trail_wfo_results.csv", index=False)
 
         sharpes = wf_df["oos_sharpe"].astype(float)
-        print(f"\n  OOS Sharpe: mean={sharpes.mean():.2f}  "
-              f"std={sharpes.std():.2f}  "
-              f"positive={( sharpes > 0).sum()}/{len(sharpes)} folds")
+        print(
+            f"\n  OOS Sharpe: mean={sharpes.mean():.2f}  "
+            f"std={sharpes.std():.2f}  "
+            f"positive={( sharpes > 0).sum()}/{len(sharpes)} folds"
+        )
 
         # Frequency of best params across folds
-        freq = (
-            wf_df.groupby(["trail_be_r", "trail_atr_mult"])
-            .size()
-            .sort_values(ascending=False)
-        )
+        freq = wf_df.groupby(["trail_be_r", "trail_atr_mult"]).size().sort_values(ascending=False)
         print("\n  Most-selected trail params across folds:")
         print(freq.head(5).to_string())
 

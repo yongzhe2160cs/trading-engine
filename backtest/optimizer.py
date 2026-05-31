@@ -5,6 +5,7 @@ Splits history into IN-SAMPLE (train) and OUT-OF-SAMPLE (test) windows,
 finds the best StrategyParams in-sample, validates on out-of-sample.
 Repeats across rolling windows to avoid over-fitting.
 """
+
 import itertools
 from typing import Callable
 
@@ -19,17 +20,17 @@ log = get_logger("optimizer")
 
 
 PARAM_GRID = {
-    "ema_fast":    [15, 20, 25],
-    "ema_slow":    [40, 50, 60],
-    "rsi_ob":      [60, 70],
-    "rsi_os":      [30, 40],
+    "ema_fast": [15, 20, 25],
+    "ema_slow": [40, 50, 60],
+    "rsi_ob": [60, 70],
+    "rsi_os": [30, 40],
     "atr_sl_mult": [1.5, 2.0],
     "atr_tp_mult": [2.5, 3.0],
 }
 
 # Focused grid for trailing-stop parameters
 TRAIL_GRID = {
-    "trail_be_r":     [0.5, 1.0, 1.5, 2.0],
+    "trail_be_r": [0.5, 1.0, 1.5, 2.0],
     "trail_atr_mult": [1.0, 1.5, 2.0, 2.5, 3.0],
 }
 
@@ -51,31 +52,36 @@ def _metric(result, key: str, default: float = -999.0) -> float:
 # it selects params that look great on a handful of lucky trades. All metrics
 # are already net of fees + funding.
 
+
 def sharpe_daily_obj(result) -> float:
     """Objective: calendar-daily Sharpe (the honest default). Higher is better."""
     return _metric(result, "sharpe_daily")
+
 
 def sharpe_obj(result) -> float:
     """Objective: per-trade annualised Sharpe (overstates at low exposure)."""
     return _metric(result, "sharpe")
 
+
 def calmar_obj(result) -> float:
     """Objective: Calmar ratio (return / abs max drawdown). Higher is better."""
     return _metric(result, "calmar")
+
 
 def return_obj(result) -> float:
     """Objective: total return over the test window. Higher is better."""
     return _metric(result, "total_return")
 
+
 OBJECTIVES = {
     "sharpe_daily": sharpe_daily_obj,
-    "sharpe":       sharpe_obj,
-    "calmar":       calmar_obj,
-    "return":       return_obj,
+    "sharpe": sharpe_obj,
+    "calmar": calmar_obj,
+    "return": return_obj,
 }
 
 # Default objective used throughout the optimiser.
-_sharpe = sharpe_daily_obj   # name kept for backward compatibility
+_sharpe = sharpe_daily_obj  # name kept for backward compatibility
 
 
 def grid_search(
@@ -91,13 +97,14 @@ def grid_search(
     Returns (best_params, best_score, results_df).
     """
     from dataclasses import replace as dc_replace
-    base   = base_params or StrategyParams()
-    keys   = list(PARAM_GRID.keys())
+
+    base = base_params or StrategyParams()
+    keys = list(PARAM_GRID.keys())
     values = list(PARAM_GRID.values())
     combos = list(itertools.product(*values))
 
     rows = []
-    best_score  = -np.inf
+    best_score = -np.inf
     best_params = None
 
     for combo in combos:
@@ -108,14 +115,14 @@ def grid_search(
         params = dc_replace(base, **kw)
         try:
             result = run_backtest(df, symbol, params=params)
-            score  = score_fn(result)
+            score = score_fn(result)
         except Exception as e:
             log.debug(f"Combo {kw} failed: {e}")
             continue
 
         rows.append({**kw, "score": score, "n_trades": len(result.trades)})
         if score > best_score and len(result.trades) >= 5:
-            best_score  = score
+            best_score = score
             best_params = params
 
     results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
@@ -134,13 +141,14 @@ def optimize_trail_params(
     Returns (best_params, best_score, results_df).
     """
     from dataclasses import replace as dc_replace
+
     base = base_params or StrategyParams()
-    keys   = list(TRAIL_GRID.keys())
+    keys = list(TRAIL_GRID.keys())
     values = list(TRAIL_GRID.values())
     combos = list(itertools.product(*values))
 
     rows = []
-    best_score  = -np.inf
+    best_score = -np.inf
     best_params = None
 
     for combo in combos:
@@ -148,13 +156,13 @@ def optimize_trail_params(
         params = dc_replace(base, **kw)
         try:
             result = run_backtest(df, symbol, params=params)
-            score  = score_fn(result)
+            score = score_fn(result)
         except Exception as e:
             log.debug(f"Trail combo {kw} failed: {e}")
             continue
         rows.append({**kw, "score": score, "n_trades": len(result.trades)})
         if score > best_score and len(result.trades) >= 3:
-            best_score  = score
+            best_score = score
             best_params = params
 
     results_df = pd.DataFrame(rows).sort_values("score", ascending=False)
@@ -179,18 +187,20 @@ def walk_forward(
 
     for i in range(n_splits):
         start = i * window
-        end   = min(start + window, total)
+        end = min(start + window, total)
         train_end = start + int((end - start) * train_frac)
 
         train_df = df.iloc[start:train_end]
-        test_df  = df.iloc[train_end:end]
+        test_df = df.iloc[train_end:end]
 
         if len(train_df) < 300 or len(test_df) < 50:
             continue
 
-        log.info(f"Walk-forward fold {i+1}/{n_splits}: "
-                 f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
-                 f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}")
+        log.info(
+            f"Walk-forward fold {i+1}/{n_splits}: "
+            f"train {train_df.index[0].date()}→{train_df.index[-1].date()}, "
+            f"test  {test_df.index[0].date()}→{test_df.index[-1].date()}"
+        )
 
         best_p, best_s, _ = grid_search(train_df, symbol, base_params=base_params)
         if best_p is None:
@@ -198,7 +208,7 @@ def walk_forward(
             continue
 
         oos = run_backtest(test_df, symbol, params=best_p)
-        m   = oos.metrics()
+        m = oos.metrics()
         log.info(f"  OOS → {m}")
         oos_results.append({"fold": i + 1, "params": best_p, "metrics": m, "result": oos})
 

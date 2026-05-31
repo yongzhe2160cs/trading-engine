@@ -15,6 +15,7 @@ Positions are held for `holding` bars (default: rebalance every bar). All signal
 use only past data (lookback return ends at the current close; the position is
 applied to the *next* bar's return), so the backtest is causal / leak-free.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -51,25 +52,26 @@ class TsmomParams:
             e.g. ``(1, 4, 24)`` = 1h/4h/daily) and average — multi-scale vol
             targeting. None = single-scale (1h) baseline.
     """
-    lookback: int = 168          # trailing return window (bars). 168h = 7d on 1h.
+
+    lookback: int = 168  # trailing return window (bars). 168h = 7d on 1h.
     lookbacks: tuple[int, ...] | None = None  # if set, blend these horizons
-    vol_window: int = 168        # realised-vol estimation window (bars).
-    target_vol: float = 0.20     # annualised vol target for the position.
-    max_leverage: float = 2.0    # cap on |position weight|.
-    rebalance: int = 1           # bars between position updates (1 = every bar).
+    vol_window: int = 168  # realised-vol estimation window (bars).
+    target_vol: float = 0.20  # annualised vol target for the position.
+    max_leverage: float = 2.0  # cap on |position weight|.
+    rebalance: int = 1  # bars between position updates (1 = every bar).
     bars_per_year: int = 24 * 365  # 1h bars per year, for annualising vol.
     min_periods: int | None = None  # require this many bars before trading.
     # ── signal-enhancement knobs (all default to baseline-equivalent) ──────────
-    skip: int = 0                # skip the most recent `skip` bars before measuring
-                                 #   momentum (12-1 style: avoids short-term reversal).
+    skip: int = 0  # skip the most recent `skip` bars before measuring
+    #   momentum (12-1 style: avoids short-term reversal).
     decay_halflife: float | None = None  # if set, weight the per-bar returns in the
-                                 #   lookback window by an exp decay of this halflife
-                                 #   (recent weighted more) instead of a uniform
-                                 #   endpoint-to-endpoint return.
+    #   lookback window by an exp decay of this halflife
+    #   (recent weighted more) instead of a uniform
+    #   endpoint-to-endpoint return.
     vol_scales: tuple[int, ...] | None = None  # if set, estimate realised vol at
-                                 #   these sampling steps (in bars, e.g. (1,4,24) =
-                                 #   1h/4h/daily) and average — multi-scale vol
-                                 #   targeting. None = single-scale (1h) baseline.
+    #   these sampling steps (in bars, e.g. (1,4,24) =
+    #   1h/4h/daily) and average — multi-scale vol
+    #   targeting. None = single-scale (1h) baseline.
 
     def horizons(self) -> tuple[int, ...]:
         """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
@@ -84,8 +86,9 @@ def realised_vol(close: pd.Series, window: int, bars_per_year: int) -> pd.Series
     return log_ret.rolling(window).std(ddof=0) * np.sqrt(bars_per_year)
 
 
-def multiscale_vol(close: pd.Series, window: int, scales: tuple[int, ...],
-                   bars_per_year: int) -> pd.Series:
+def multiscale_vol(
+    close: pd.Series, window: int, scales: tuple[int, ...], bars_per_year: int
+) -> pd.Series:
     """Annualised realised vol combined across several sampling frequencies.
 
     For each scale ``s`` (in bars) we form the s-bar overlapping log return
@@ -102,14 +105,15 @@ def multiscale_vol(close: pd.Series, window: int, scales: tuple[int, ...],
     log_close = np.log(close)
     vols = []
     for s in scales:
-        ret_s = log_close - log_close.shift(s)            # s-bar log return
+        ret_s = log_close - log_close.shift(s)  # s-bar log return
         sd = ret_s.rolling(window).std(ddof=0)
         vols.append(sd * np.sqrt(bars_per_year / s))
     return sum(vols) / len(vols)
 
 
-def _trailing_momentum(close: pd.Series, lookback: int, skip: int,
-                       decay_halflife: float | None) -> pd.Series:
+def _trailing_momentum(
+    close: pd.Series, lookback: int, skip: int, decay_halflife: float | None
+) -> pd.Series:
     """Signed momentum *strength* over the trailing ``lookback`` bars, the window
     ending ``skip`` bars before the current bar.
 
@@ -126,17 +130,18 @@ def _trailing_momentum(close: pd.Series, lookback: int, skip: int,
     log_close = np.log(close)
     if decay_halflife is None:
         return log_close.shift(skip) - log_close.shift(skip + lookback)
-    lr = (log_close - log_close.shift(1)).shift(skip)     # per-bar log ret, ended `skip` back
+    lr = (log_close - log_close.shift(1)).shift(skip)  # per-bar log ret, ended `skip` back
     w = np.exp(-np.log(2.0) * np.arange(lookback) / float(decay_halflife))
-    w = w / w.sum()                                       # normalise → weighted mean
+    w = w / w.sum()  # normalise → weighted mean
     arr = np.nan_to_num(lr.to_numpy(), nan=0.0)
     # convolve[n] = Σ_k w[k]·arr[n-k] — w[0] weights the most recent return arr[n].
-    wm = np.convolve(arr, w)[:len(arr)]
+    wm = np.convolve(arr, w)[: len(arr)]
     return pd.Series(wm, index=close.index)
 
 
-def funding_drag(index, position: pd.Series, funding_bps: float,
-                 funding_hours: tuple[int, ...] = (0, 8, 16)) -> pd.Series:
+def funding_drag(
+    index, position: pd.Series, funding_bps: float, funding_hours: tuple[int, ...] = (0, 8, 16)
+) -> pd.Series:
     """Conservative two-sided funding cost charged on |position| (notional
     fraction) at each 8h settlement bar (00:00/08:00/16:00 UTC by default).
 
@@ -174,12 +179,17 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
     close = df["close"].astype(float)
 
     horizons = p.horizons()
-    signs = [np.sign(_trailing_momentum(close, lb, p.skip, p.decay_halflife)).fillna(0.0)
-             for lb in horizons]
+    signs = [
+        np.sign(_trailing_momentum(close, lb, p.skip, p.decay_halflife)).fillna(0.0)
+        for lb in horizons
+    ]
     direction = sum(signs) / len(signs)  # mean sign across horizons, in [-1, 1]
 
-    vol = (multiscale_vol(close, p.vol_window, p.vol_scales, p.bars_per_year)
-           if p.vol_scales else realised_vol(close, p.vol_window, p.bars_per_year))
+    vol = (
+        multiscale_vol(close, p.vol_window, p.vol_scales, p.bars_per_year)
+        if p.vol_scales
+        else realised_vol(close, p.vol_window, p.bars_per_year)
+    )
     weight = (p.target_vol / vol).clip(upper=p.max_leverage)
     weight = weight.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
@@ -202,8 +212,7 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
     # max(max(horizons), vol_window).
     mom_need = max(horizons) + p.skip + (1 if p.decay_halflife is not None else 0)
     vol_need = p.vol_window + (max(p.vol_scales) - 1 if p.vol_scales else 0)
-    warmup = (max(mom_need, vol_need)
-              if p.min_periods is None else p.min_periods)
+    warmup = max(mom_need, vol_need) if p.min_periods is None else p.min_periods
     position.iloc[:warmup] = 0.0
     direction.iloc[:warmup] = 0.0
 
@@ -285,9 +294,13 @@ def backtest_tsmom(
     }
 
 
-def tsmom_net_returns(df: pd.DataFrame, params: TsmomParams | None = None,
-                      fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                      funding_bps: float = 0.0) -> pd.Series:
+def tsmom_net_returns(
+    df: pd.DataFrame,
+    params: TsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+) -> pd.Series:
     """
     Per-bar net return series of a single-asset TSMOM book (gross − costs),
     indexed by df.index. This is the building block for a pooled portfolio:
@@ -341,10 +354,14 @@ def latest_target_positions(data: dict, params: TsmomParams | None = None) -> di
     return {sym: latest_target_position(df, params) for sym, df in data.items()}
 
 
-def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
-                             fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                             funding_bps: float = 0.0,
-                             initial_equity: float = 10_000.0) -> dict:
+def backtest_tsmom_portfolio(
+    data: dict,
+    params: TsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+    initial_equity: float = 10_000.0,
+) -> dict:
     """
     Diversified, equal-capital TSMOM portfolio across several assets.
 
@@ -360,8 +377,10 @@ def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
     portfolio metrics plus the per-asset net-return frame.
     """
     p = params or TsmomParams()
-    rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
-            for sym, df in data.items()}
+    rets = {
+        sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
+        for sym, df in data.items()
+    }
     frame = pd.DataFrame(rets).dropna(how="all")
     # Common index: average only bars where every leg has a value, so the weight
     # per asset is constant (avoids a leg silently dropping in/out of the mix).
@@ -369,7 +388,7 @@ def backtest_tsmom_portfolio(data: dict, params: TsmomParams | None = None,
     if frame.empty:
         return {"error": "no overlapping bars across assets"}
 
-    port = frame.mean(axis=1)   # equal-capital split -> mean of per-asset returns
+    port = frame.mean(axis=1)  # equal-capital split -> mean of per-asset returns
     equity = initial_equity * (1.0 + port).cumprod()
 
     ann = p.bars_per_year

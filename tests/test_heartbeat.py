@@ -1,10 +1,14 @@
 """Tests for live/heartbeat.py — liveness stamp round-trip + age math."""
+
 import json
 
 import pytest
 
 from live.heartbeat import (
-    write_heartbeat, read_heartbeat, heartbeat_age_seconds, clear_heartbeat,
+    write_heartbeat,
+    read_heartbeat,
+    heartbeat_age_seconds,
+    clear_heartbeat,
 )
 
 
@@ -44,8 +48,12 @@ def test_age_none_when_no_timestamp():
 
 def test_age_falls_back_to_iso_when_no_epoch():
     hb = {"ts": "2026-05-30T00:00:00+00:00"}
-    age = heartbeat_age_seconds(hb, now_epoch=__import__("datetime").datetime.fromisoformat(
-        "2026-05-30T00:01:00+00:00").timestamp())
+    age = heartbeat_age_seconds(
+        hb,
+        now_epoch=__import__("datetime")
+        .datetime.fromisoformat("2026-05-30T00:01:00+00:00")
+        .timestamp(),
+    )
     assert age == pytest.approx(60.0, abs=0.01)
 
 
@@ -60,5 +68,5 @@ def test_clear_removes_file(tmp_path):
 def test_atomic_write_leaves_valid_json(tmp_path):
     p = tmp_path / "hb.json"
     write_heartbeat({"x": 1}, path=p)
-    json.loads(p.read_text())   # must not raise
+    json.loads(p.read_text())  # must not raise
     assert not p.with_suffix(".tmp").exists()

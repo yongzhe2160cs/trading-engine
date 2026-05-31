@@ -13,6 +13,7 @@ Usage:
     python -m live.emergency_close --yes      # no prompt (for scripts / cron)
     python -m live.emergency_close --mainnet  # mainnet (default follows TESTNET)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -63,11 +64,14 @@ def emergency_close_all(
         try:
             live = broker.get_position(sym)
         except Exception as e:
-            results.append(CloseResult(sym, attempted=False, closed=False,
-                                       detail=f"position query failed: {e}"))
+            results.append(
+                CloseResult(
+                    sym, attempted=False, closed=False, detail=f"position query failed: {e}"
+                )
+            )
             continue
         if live is None:
-            continue   # nothing open
+            continue  # nothing open
 
         side = _exchange_side(live)
         size = _exchange_size(live)
@@ -83,14 +87,30 @@ def emergency_close_all(
         try:
             order = broker.close_position(sym, side, size)
             ok = order is not None
-            results.append(CloseResult(sym, attempted=True, closed=ok, side=side, size=size,
-                                       detail="closed" if ok else "close_position returned None"))
+            results.append(
+                CloseResult(
+                    sym,
+                    attempted=True,
+                    closed=ok,
+                    side=side,
+                    size=size,
+                    detail="closed" if ok else "close_position returned None",
+                )
+            )
             if ok:
                 closed_symbols.append(sym)
                 log.info(f"[cyan]Emergency-closed {sym} {side} {size}[/cyan]")
         except Exception as e:
-            results.append(CloseResult(sym, attempted=True, closed=False, side=side, size=size,
-                                       detail=f"close failed: {e}"))
+            results.append(
+                CloseResult(
+                    sym,
+                    attempted=True,
+                    closed=False,
+                    side=side,
+                    size=size,
+                    detail=f"close failed: {e}",
+                )
+            )
             log.error(f"[red]Emergency close failed for {sym}: {e}[/red]")
 
     # Update local state: drop everything we successfully closed.
@@ -101,15 +121,17 @@ def emergency_close_all(
             rm.close_position(sym)
         try:
             save_state(rm)
-        except Exception as e:   # pragma: no cover - defensive
+        except Exception as e:  # pragma: no cover - defensive
             log.error(f"failed to persist state after emergency close: {e}")
 
     n_closed = sum(1 for r in results if r.closed)
     n_failed = sum(1 for r in results if r.attempted and not r.closed)
     if notify:
         if results:
-            notify(f"🛑 EMERGENCY CLOSE: {n_closed} position(s) closed, "
-                   f"{n_failed} failed", level="critical")
+            notify(
+                f"🛑 EMERGENCY CLOSE: {n_closed} position(s) closed, " f"{n_failed} failed",
+                level="critical",
+            )
         else:
             notify("🛑 EMERGENCY CLOSE: no open positions found", level="warning")
 
@@ -118,22 +140,27 @@ def emergency_close_all(
 
 def _build_broker(testnet: bool):
     from execution.broker import Broker
+
     return Broker(testnet=testnet)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Emergency close all open positions (kill switch)")
     ap.add_argument("--yes", action="store_true", help="skip confirmation prompt")
-    ap.add_argument("--mainnet", action="store_true",
-                    help="use mainnet broker (default follows TESTNET env)")
-    ap.add_argument("--no-cancel", action="store_true",
-                    help="do not cancel resting orders before closing")
+    ap.add_argument(
+        "--mainnet", action="store_true", help="use mainnet broker (default follows TESTNET env)"
+    )
+    ap.add_argument(
+        "--no-cancel", action="store_true", help="do not cancel resting orders before closing"
+    )
     args = ap.parse_args(argv)
 
     testnet = TESTNET and not args.mainnet
     net = "TESTNET" if testnet else "MAINNET"
     if not args.yes:
-        log.warning(f"[bold red]EMERGENCY CLOSE on {net} — this will market-close ALL positions.[/bold red]")
+        log.warning(
+            f"[bold red]EMERGENCY CLOSE on {net} — this will market-close ALL positions.[/bold red]"
+        )
         confirm = input("Type 'CLOSE' to confirm: ")
         if confirm.strip() != "CLOSE":
             log.info("Aborted.")
@@ -154,4 +181,5 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(main())

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Plan or execute one guarded TSMOM daily rebalance."""
+
 from __future__ import annotations
 
 import argparse
@@ -16,11 +17,11 @@ from live.tsmom_trader import TsmomTrader
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="data/cache")
-    ap.add_argument("--execute", action="store_true",
-                    help="submit orders; default is a dry-run plan")
+    ap.add_argument(
+        "--execute", action="store_true", help="submit orders; default is a dry-run plan"
+    )
     ap.add_argument("--mainnet", action="store_true")
-    ap.add_argument("--confirm-live", default="",
-                    help="required value YES for mainnet execution")
+    ap.add_argument("--confirm-live", default="", help="required value YES for mainnet execution")
     ap.add_argument("--n-boot", type=int, default=1000)
     ap.add_argument("--max-data-age-hours", type=float, default=2.0)
     args = ap.parse_args()
@@ -34,8 +35,11 @@ def main() -> int:
         print("Need cached 1h OHLCV for BTC, ETH, and SOL.")
         return 1
     now = pd.Timestamp.now(tz="UTC")
-    stale = [symbol for symbol, df in data.items()
-             if (now - df.index[-1]).total_seconds() > args.max_data_age_hours * 3600]
+    stale = [
+        symbol
+        for symbol, df in data.items()
+        if (now - df.index[-1]).total_seconds() > args.max_data_age_hours * 3600
+    ]
     if stale:
         print(f"Refusing stale OHLCV data for: {', '.join(stale)}")
         return 1
@@ -53,8 +57,10 @@ def main() -> int:
     mode = "EXECUTED" if args.execute else "DRY RUN"
     print(f"TSMOM {mode}: {len(orders)} rebalance order(s)")
     for order in orders:
-        print(f"  {order.side.upper():4} {order.size:.4f} {order.symbol} "
-              f"(current={order.current_contracts:+.4f}, target={order.target_contracts:+.4f})")
+        print(
+            f"  {order.side.upper():4} {order.size:.4f} {order.symbol} "
+            f"(current={order.current_contracts:+.4f}, target={order.target_contracts:+.4f})"
+        )
     return 0
 
 

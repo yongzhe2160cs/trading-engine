@@ -1,6 +1,7 @@
 """
 Tests for analysis/montecarlo.py — bootstrap distribution of outcomes.
 """
+
 import pytest
 
 from dataclasses import dataclass
@@ -11,22 +12,34 @@ from config.settings import StrategyParams
 from backtest.engine import run_backtest, Trade
 from analysis.montecarlo import bootstrap, format_report
 
-
 P = StrategyParams(adx_filter=False)
 
 
 def _result_with_pnls(pnls, init=10_000.0):
     """Build a minimal stand-in result object with given net PnLs."""
+
     @dataclass
     class _R:
         trades: list
         equity_curve: pd.Series
+
     trades = []
     for x in pnls:
         # entry/exit chosen so net_pnl == x (long, size 1): fee/funding 0
-        trades.append(Trade(symbol="X", side="long", entry_time=0, entry_price=100.0,
-                            exit_time=1, exit_price=100.0 + x, size=1.0,
-                            sl=90.0, tp=110.0, exit_reason="tp"))
+        trades.append(
+            Trade(
+                symbol="X",
+                side="long",
+                entry_time=0,
+                entry_price=100.0,
+                exit_time=1,
+                exit_price=100.0 + x,
+                size=1.0,
+                sl=90.0,
+                tp=110.0,
+                exit_reason="tp",
+            )
+        )
     eq = pd.Series([init, init], index=pd.to_datetime(["2024-01-01", "2024-01-02"], utc=True))
     return _R(trades=trades, equity_curve=eq)
 

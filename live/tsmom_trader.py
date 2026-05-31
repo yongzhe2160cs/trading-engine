@@ -1,4 +1,5 @@
 """Guarded daily-rebalance executor for the validated TSMOM strategy."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,9 +7,7 @@ from dataclasses import dataclass
 from execution.broker import Broker, PositionStatus
 from strategy.tsmom import TsmomParams, latest_target_positions
 
-
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
 
 
 @dataclass
@@ -22,6 +21,7 @@ class RebalanceOrder:
 
 class TsmomTrader:
     """Diff live contracts against TSMOM targets and optionally submit market orders."""
+
     def __init__(self, broker: Broker, execute: bool = False):
         self.broker = broker
         self.execute = execute
@@ -44,10 +44,15 @@ class TsmomTrader:
             delta = desired - current
             if abs(delta) < 0.0001:
                 continue
-            orders.append(RebalanceOrder(
-                symbol=symbol, side="buy" if delta > 0 else "sell", size=abs(delta),
-                target_contracts=desired, current_contracts=current,
-            ))
+            orders.append(
+                RebalanceOrder(
+                    symbol=symbol,
+                    side="buy" if delta > 0 else "sell",
+                    size=abs(delta),
+                    target_contracts=desired,
+                    current_contracts=current,
+                )
+            )
         return orders
 
     @staticmethod

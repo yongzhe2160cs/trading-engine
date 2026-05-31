@@ -5,11 +5,11 @@ Run full backtest + walk-forward optimisation for all symbols.
 Usage:
   python run_backtest.py [--symbols BTC/USDT:USDT ETH/USDT:USDT] [--no-wfo]
 """
+
 import argparse
 import json
 import sys
 from pathlib import Path
-
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -57,25 +57,28 @@ def main():
         if not args.no_wfo:
             log.info(f"\nRunning walk-forward optimisation for {symbol}…")
             wfo_results = walk_forward(df, symbol, n_splits=5)
-            oos_sharpes = [float(r["metrics"]["sharpe"]) for r in wfo_results if "sharpe" in r["metrics"]]
+            oos_sharpes = [
+                float(r["metrics"]["sharpe"]) for r in wfo_results if "sharpe" in r["metrics"]
+            ]
             if oos_sharpes:
                 log.info(f"WFO OOS Sharpe (mean): {sum(oos_sharpes)/len(oos_sharpes):.2f}")
                 log.info(f"WFO OOS Sharpe (all):  {[round(s,2) for s in oos_sharpes]}")
             wfo_file = RESULTS_DIR / f"{symbol.replace('/', '_').replace(':','_')}_wfo.json"
             with open(wfo_file, "w") as f:
                 json.dump(
-                    [{"fold": r["fold"], "metrics": r["metrics"]} for r in wfo_results],
-                    f, indent=2
+                    [{"fold": r["fold"], "metrics": r["metrics"]} for r in wfo_results], f, indent=2
                 )
             log.info(f"WFO results saved → {wfo_file}")
 
     # ── Summary ───────────────────────────────────────────────────────
-    log.info("\n" + "="*60)
+    log.info("\n" + "=" * 60)
     log.info("SUMMARY")
-    log.info("="*60)
+    log.info("=" * 60)
     for sym, m in all_metrics.items():
-        log.info(f"{sym:30s} | return={m['total_return']:>8} | sharpe={m['sharpe']:>6} | "
-                 f"maxDD={m['max_drawdown']:>8} | trades={m['n_trades']}")
+        log.info(
+            f"{sym:30s} | return={m['total_return']:>8} | sharpe={m['sharpe']:>6} | "
+            f"maxDD={m['max_drawdown']:>8} | trades={m['n_trades']}"
+        )
 
 
 if __name__ == "__main__":

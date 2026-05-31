@@ -6,6 +6,7 @@ These hit the FastAPI app via TestClient. They depend on the cached real OHLCV
 so they SKIP cleanly when the cache is absent (e.g. fresh CI checkout) rather
 than failing. fastapi/httpx are optional deps; the whole module skips if missing.
 """
+
 import os
 
 import pytest
@@ -16,14 +17,12 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import app as appmod  # noqa: E402
 
-CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "data", "cache")
+CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "cache")
 HAVE_CACHE = all(
     os.path.exists(os.path.join(CACHE, f"{s}_1h.csv"))
     for s in ("BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT")
 )
-needs_cache = pytest.mark.skipif(not HAVE_CACHE,
-                                 reason="real OHLCV cache not present")
+needs_cache = pytest.mark.skipif(not HAVE_CACHE, reason="real OHLCV cache not present")
 
 client = TestClient(appmod.app)
 

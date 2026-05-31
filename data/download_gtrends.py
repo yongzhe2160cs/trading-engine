@@ -29,6 +29,7 @@ Saves CSV: data/cache/gtrends.csv with columns [timestamp, <kw1>, <kw2>, ...]
 Usage:  python3 data/download_gtrends.py --keywords bitcoin ethereum "crypto crash"
 Exits non-zero if nothing downloaded (offline / rate-limited).
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -68,8 +69,7 @@ def download(keywords: list[str], start: str, end: str, out_dir: Path) -> int:
                 break
             except Exception as e:  # pytrends raises ResponseError / 429 here
                 wait = 5 * (attempt + 1)
-                print(f"  '{kw}' retry {attempt+1}/6 after {wait}s ({e})",
-                      file=sys.stderr)
+                print(f"  '{kw}' retry {attempt+1}/6 after {wait}s ({e})", file=sys.stderr)
                 time.sleep(wait)
         if df is None or df.empty or kw not in df.columns:
             print(f"  '{kw}': no data (blocked/empty)", file=sys.stderr)
@@ -81,6 +81,7 @@ def download(keywords: list[str], start: str, end: str, out_dir: Path) -> int:
         return 0
 
     import pandas as pd
+
     merged = pd.concat(frames, axis=1).sort_index()
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "gtrends.csv"
@@ -88,11 +89,16 @@ def download(keywords: list[str], start: str, end: str, out_dir: Path) -> int:
         w = csv.writer(f)
         w.writerow(["timestamp"] + list(merged.columns))
         for ts, row in merged.iterrows():
-            ts_ms = int(pd.Timestamp(ts).tz_localize("UTC").timestamp() * 1000) \
-                if ts.tzinfo is None else int(ts.timestamp() * 1000)
+            ts_ms = (
+                int(pd.Timestamp(ts).tz_localize("UTC").timestamp() * 1000)
+                if ts.tzinfo is None
+                else int(ts.timestamp() * 1000)
+            )
             w.writerow([ts_ms] + [("" if pd.isna(v) else int(v)) for v in row])
-    print(f"Google Trends: wrote {len(merged)} weekly rows for "
-          f"{list(merged.columns)} -> {out.name}")
+    print(
+        f"Google Trends: wrote {len(merged)} weekly rows for "
+        f"{list(merged.columns)} -> {out.name}"
+    )
     return len(merged)
 
 
@@ -100,6 +106,7 @@ def load_gtrends():
     """Load the saved Google Trends CSV → DataFrame indexed by UTC timestamp.
     Columns are the (underscored) keywords; values are 0–100 relative interest."""
     import pandas as pd
+
     path = CACHE / "gtrends.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
@@ -110,6 +117,7 @@ def load_gtrends():
 
 def main():
     from datetime import datetime, timezone
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--keywords", nargs="+", default=DEFAULT_KEYWORDS)
     ap.add_argument("--start", default="2019-01-01")
@@ -117,8 +125,7 @@ def main():
     args = ap.parse_args()
     end = args.end or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if download(args.keywords, args.start, end, CACHE) == 0:
-        print("No Google Trends data downloaded (offline / rate-limited).",
-              file=sys.stderr)
+        print("No Google Trends data downloaded (offline / rate-limited).", file=sys.stderr)
         sys.exit(1)
 
 

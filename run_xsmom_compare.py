@@ -19,6 +19,7 @@ selection alpha survives the toxic crypto short leg.
 
 Run: python3 run_xsmom_compare.py --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -34,9 +35,17 @@ from strategy.xsmom import XsmomParams, backtest_xsmom
 from analysis.significance import significance_report
 
 UNIVERSE = [
-    "BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT", "BNB_USDT_USDT",
-    "XRP_USDT_USDT", "ADA_USDT_USDT", "DOGE_USDT_USDT", "LTC_USDT_USDT",
-    "LINK_USDT_USDT", "DOT_USDT_USDT", "AVAX_USDT_USDT",
+    "BTC_USDT_USDT",
+    "ETH_USDT_USDT",
+    "SOL_USDT_USDT",
+    "BNB_USDT_USDT",
+    "XRP_USDT_USDT",
+    "ADA_USDT_USDT",
+    "DOGE_USDT_USDT",
+    "LTC_USDT_USDT",
+    "LINK_USDT_USDT",
+    "DOT_USDT_USDT",
+    "AVAX_USDT_USDT",
 ]
 LOOKBACKS = [336, 720, 1440]
 
@@ -48,10 +57,12 @@ def to_daily(net: pd.Series) -> pd.Series:
 def screen(label, daily, n_boot):
     rep = significance_report(daily.to_numpy(), 365, label=label, n_boot=n_boot, seed=0)
     sig = "SIG" if rep["significant_5pct"] else "   "
-    print(f"  {label:<22} Sharpe={rep['sharpe_ann']:+.2f}  "
-          f"HAC t={rep['nw_t']:+.2f} p={rep['nw_p']:.3f}  "
-          f"boot CI=[{rep['boot_ci_low']:+.2f},{rep['boot_ci_high']:+.2f}]  "
-          f"P(SR<=0)={rep['boot_p_sharpe_le_0']:.3f}  [{sig}]")
+    print(
+        f"  {label:<22} Sharpe={rep['sharpe_ann']:+.2f}  "
+        f"HAC t={rep['nw_t']:+.2f} p={rep['nw_p']:.3f}  "
+        f"boot CI=[{rep['boot_ci_low']:+.2f},{rep['boot_ci_high']:+.2f}]  "
+        f"P(SR<=0)={rep['boot_p_sharpe_le_0']:.3f}  [{sig}]"
+    )
     return rep
 
 
@@ -72,37 +83,47 @@ def main():
         print("Need the wider universe — download it first (see README).")
         return 1
 
-    print(f"\nXSMOM SCREEN — {len(data)} assets, daily rebalance, funding "
-          f"{args.funding_bps} bps/8h, {args.n_boot} bootstraps\n" + "=" * 104)
+    print(
+        f"\nXSMOM SCREEN — {len(data)} assets, daily rebalance, funding "
+        f"{args.funding_bps} bps/8h, {args.n_boot} bootstraps\n" + "=" * 104
+    )
 
     for kind, n_short in (("dollar-neutral", None), ("long-only", 0)):
         print(f"\n{kind} (long top-N{'' if n_short == 0 else ' / short bottom-N'})")
         print("-" * 104)
         for lb in LOOKBACKS:
             for nl in (2, 3):
-                p = XsmomParams(lookback=lb, n_long=nl,
-                                n_short=(nl if n_short is None else 0),
-                                rebalance=args.rebalance)
-                m = backtest_xsmom(data, p, args.fee_bps, args.slippage_bps,
-                                   args.funding_bps)
+                p = XsmomParams(
+                    lookback=lb,
+                    n_long=nl,
+                    n_short=(nl if n_short is None else 0),
+                    rebalance=args.rebalance,
+                )
+                m = backtest_xsmom(data, p, args.fee_bps, args.slippage_bps, args.funding_bps)
                 daily = to_daily(m["net_returns"])
                 tag = f"lb={lb} {nl}L/{nl}S" if n_short is None else f"lb={lb} top{nl}"
                 rep = screen(tag, daily, args.n_boot)
-                print(f"      full-period: ret={m['total_return']*100:+.0f}%  "
-                      f"maxDD={m['max_drawdown']*100:.0f}%  "
-                      f"turnover/bar={m['avg_turnover']:.3f}")
+                print(
+                    f"      full-period: ret={m['total_return']*100:+.0f}%  "
+                    f"maxDD={m['max_drawdown']*100:.0f}%  "
+                    f"turnover/bar={m['avg_turnover']:.3f}"
+                )
 
     # Beta baseline: equal-weight buy & hold of the whole basket.
     print("\nbeta baseline")
     print("-" * 104)
-    closes = pd.DataFrame({s: df["close"].astype(float) for s, df in data.items()}).dropna(how="any")
+    closes = pd.DataFrame({s: df["close"].astype(float) for s, df in data.items()}).dropna(
+        how="any"
+    )
     bh = closes.pct_change().mean(axis=1)
     screen("EW buy & hold", to_daily(bh.fillna(0.0)), args.n_boot)
 
     print("\n" + "=" * 104)
-    print("Read: if long-only XSMOM is not clearly stronger than EW buy & hold, its\n"
-          "'significance' is just long-crypto beta, not a selection edge — and the\n"
-          "dollar-neutral book is the real test of momentum SELECTION alpha.")
+    print(
+        "Read: if long-only XSMOM is not clearly stronger than EW buy & hold, its\n"
+        "'significance' is just long-crypto beta, not a selection edge — and the\n"
+        "dollar-neutral book is the real test of momentum SELECTION alpha."
+    )
     return 0
 
 
