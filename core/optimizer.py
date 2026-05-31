@@ -1,3 +1,9 @@
+"""LEGACY / STANDALONE — grid-search over the legacy ``core`` spot engine.
+
+Not used by the dashboard (which optimises via ``backtest.optimizer.grid_search``
+over the validated engine) or the live trader. See ``ENGINE_PARITY.md``.
+"""
+
 import itertools
 from core.backtester import Backtester
 from core.strategy import VATFMRStrategy
