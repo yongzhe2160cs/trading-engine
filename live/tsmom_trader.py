@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, cast
@@ -391,11 +392,25 @@ class TsmomTrader:
         for data_symbol, target in targets.items():
             symbol = self._exchange_symbol(data_symbol)
             price = float(data[data_symbol]["close"].iloc[-1])
-            if flat:
-                desired = 0.0
-            else:
-                capital = equity * weights.get(data_symbol, 0.0) * book_lev_scale * risk_scale
-                desired = capital * float(target["position"]) / price
+            # A corrupt/zero/NaN/inf close would otherwise ZeroDivisionError — or
+            # silently size against garbage — on the live-money path. Treat a
+            # non-positive/non-finite price as "cannot size this sleeve" and hold
+            # it flat, matching the price guards on the execution path below.
+            # Crucially we also zero its *notional* here: ``abs(0.0) * nan`` is
+            # ``nan``, which would poison the gross-exposure sum and scale the
+            # whole book (healthy legs included) to NaN in ``_cap_gross``.
+            if flat or not math.isfinite(price) or price <= 0:
+                if not flat:
+                    log.warning(
+                        "skipping %s: bad close price %r — holding sleeve flat",
+                        data_symbol,
+                        price,
+                    )
+                book[symbol] = 0.0
+                notional[symbol] = 0.0
+                continue
+            capital = equity * weights.get(data_symbol, 0.0) * book_lev_scale * risk_scale
+            desired = capital * float(target["position"]) / price
             book[symbol] = desired
             notional[symbol] = abs(desired) * price
 
@@ -414,6 +429,11 @@ class TsmomTrader:
         gross = sum(notional.values())
         self.last_gross_leverage = gross / equity if equity > 0 else 0.0
         cap = self.max_gross_leverage
+        # A non-finite gross (e.g. a NaN/inf leaking through despite the per-leg
+        # price guard) must never reach the scale step — ``x / nan`` would scale
+        # every leg to NaN. Leave the book untouched rather than poison it.
+        if not math.isfinite(gross):
+            return book
         # 1e-9 slack so float noise at the boundary (normal books sit exactly at
         # the cap) never trips a spurious scale-down.
         if equity <= 0 or cap <= 0 or gross <= equity * cap * (1.0 + 1e-9):
