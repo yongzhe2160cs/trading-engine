@@ -43,6 +43,8 @@ import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
+from data.atomic_io import atomic_write
+
 API = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
 CACHE = Path(__file__).parent / "cache"
 _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
@@ -104,7 +106,7 @@ def download(asset: str, start: str, end: str, out_dir: Path) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{asset}_onchain.csv"
     cols = ["mvrv", "flow_in", "flow_out", "net_flow", "active_addr", "tx_cnt"]
-    with out.open("w", newline="") as f:
+    with atomic_write(out, mode="w") as f:
         w = csv.writer(f)
         w.writerow(["timestamp"] + cols)
         for t in sorted(records):

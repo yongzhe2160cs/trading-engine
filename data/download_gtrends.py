@@ -37,6 +37,8 @@ import sys
 import time
 from pathlib import Path
 
+from data.atomic_io import atomic_write
+
 CACHE = Path(__file__).parent / "cache"
 DEFAULT_KEYWORDS = ["bitcoin", "ethereum", "crypto crash"]
 # Google Trends keyword -> the asset whose returns it should predict.
@@ -85,7 +87,7 @@ def download(keywords: list[str], start: str, end: str, out_dir: Path) -> int:
     merged = pd.concat(frames, axis=1).sort_index()
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "gtrends.csv"
-    with out.open("w", newline="") as f:
+    with atomic_write(out, mode="w") as f:
         w = csv.writer(f)
         w.writerow(["timestamp"] + list(merged.columns))
         for ts, row in merged.iterrows():

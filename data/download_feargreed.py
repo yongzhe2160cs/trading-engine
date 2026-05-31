@@ -37,6 +37,8 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
+from data.atomic_io import atomic_write
+
 API = "https://api.alternative.me/fng/"
 CACHE = Path(__file__).parent / "cache"
 _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
@@ -75,7 +77,7 @@ def download(out_dir: Path) -> int:
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / "feargreed.csv"
-    with out.open("w", newline="") as f:
+    with atomic_write(out, mode="w") as f:
         w = csv.writer(f)
         w.writerow(["timestamp", "fng", "classification"])
         for r in rows:

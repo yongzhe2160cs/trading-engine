@@ -36,6 +36,8 @@ import urllib.error
 import zipfile
 from pathlib import Path
 
+from data.atomic_io import atomic_write
+
 BUCKET = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 DL = "https://data.binance.vision"
 CACHE = Path(__file__).parent / "cache"
@@ -102,7 +104,7 @@ def download_symbol(base: str) -> int:
         return 0
     CACHE.mkdir(parents=True, exist_ok=True)
     out = CACHE / f"{base}_USDT_funding_full.csv"
-    with out.open("w", newline="") as f:
+    with atomic_write(out, mode="w") as f:
         w = csv.writer(f)
         w.writerow(["timestamp", "funding_rate"])
         for ts in sorted(rows):
