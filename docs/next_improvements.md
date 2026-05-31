@@ -1294,3 +1294,191 @@ sub-sample.
 - Alpha decay & transaction costs, multi-period (arXiv 2502.04284): <https://arxiv.org/abs/2502.04284>
 - Trade strategy & execution / implementation shortfall (CFA Institute): <https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/trade-strategy-execution>
 - Alpha decay (practitioner): <https://markrbest.github.io/alpha-decay/>
+
+---
+
+## Study S — Spread-adjusted volatility scaling
+
+### Why (research grounding)
+The vol-targeting path (`strategy/tsmom.py:83`, `live/tsmom_trader.py`) sizes
+positions as `weight = target_vol / realized_vol`. This correctly shrinks in
+high-volatility regimes, but **ignores the bid-ask spread dimension of risk**: in
+crypto, spreads can widen 3–10× during stress *at the same time* as vol spikes,
+making the true round-trip cost 2–4× the backtest assumption while sizing *stays
+flat* (or even *increases* slightly as realised vol mean-reverts faster than
+spreads normalise).
+
+The Amihud (2002) illiquidity ratio and Kyle (1985) price-impact model both treat
+normalised spread (`(ask−bid)/mid`) as an illiquidity proxy that is independently
+predictive of intraday returns and costs. Grinold & Kahn (Active Portfolio
+Management, ch. 14) derive that the optimal holding in the presence of transaction
+costs is proportional to `α / (λ · cost²)` — bid-ask spread enters the denominator
+*alongside* vol. Ignoring it systematically over-trades in illiquid windows.
+
+### Hypothesis
+Augmenting the vol-target denominator with a normalised spread term,
+`weight = target_vol / (realized_vol + λ · spread_bps / 100)`, where `λ` is
+calibrated to equalise the marginal contribution of one unit of vol-risk with one
+unit of spread-risk, will reduce unnecessary churn in wide-spread regimes and
+improve **net** (post-cost) Sharpe without materially reducing gross Sharpe.
+**Prior:** the vol signal already captures most stress regimes; spread is
+correlated with vol at low frequency but leads at the sub-hour horizon — the
+incremental gain is expected to be modest (0.05–0.15 net Sharpe) but the
+direction should be unambiguous.
+
+### Mechanism
+At each hourly bar, record `spread_bps = (ask − bid) / mid × 10_000` from the
+best-quote response (already available in `execution/broker.py`). Compute a 4h
+EWMA of spread to smooth microstructure noise. Calibrate `λ` by setting it so
+that `λ · median_spread / 100 = 0.10 × median_realized_vol` (spread contributes
+10% of the denominator at median liquidity; this preserves the vol-targeting
+behaviour on ordinary days). Sweep `λ ∈ {0.05, 0.10, 0.20, 0.30, 0.50}` relative
+to the above calibration point.
+
+### Files (research only)
+- `analysis/research/research_spread_sizing.py` — attach the spread series from
+  the OHLCV cache (use high−low as a daily spread proxy where tick-level data is
+  unavailable; flag the approximation clearly), run the sweep with purged CV;
+  writeup `analysis/research_spread_sizing.md`.
+
+### Falsification / acceptance bar
+- **Correlation check first:** if `corr(spread_bps_ewma, realized_vol)` > 0.85
+  over the full history, spread adds no independent information and the study is
+  refuted as *redundant with vol* before sizing.
+- **Net Sharpe must improve:** compare gross-Sharpe and net-Sharpe (with realistic
+  fee + impact model) for spread-adjusted vs. vol-only sizing under purged OOS.
+  If net Sharpe does not improve at the 68% bootstrap CI level, refute.
+- **No artificial look-ahead:** the spread used at rebalance time `t` must be
+  available at `t` (i.e., last known best-quote, not the bar's high−low which
+  spans the future). Flag clearly if using high−low proxy.
+- **Adopt:** only if improvement is replicated across all three assets (SOL/ETH/BTC)
+  individually — a single-asset win is insufficient.
+
+---
+
+## Study T — Realised-skewness cascade gate
+
+### Why (research grounding)
+The Session-12 quant deep-dive (memory `quant_deepdive_session12`) found the
+deployed TSMOM book has excess kurtosis ≈ 25 — extreme fat tails — and the 2026-YTD
+Sharpe is −0.26, consistent with a leftward tail-clustering episode. Harvey &
+Siddique (2000, *Journal of Finance*) show that **conditional skewness** predicts
+next-period returns after controlling for mean and variance; assets with negative
+skewness carry a premium *precisely because* investors dislike left-tail clustering.
+In crypto, negative intraday skewness frequently precedes liquidation cascades that
+amplify drawdowns across BTC/ETH/SOL simultaneously.
+
+The existing risk overlays (VaR, drawdown de-risk, vol-regime, corr — `risk/manager.py`,
+off by default) respond *after* drawdown has occurred. A realised-skewness gate
+would respond to distributional shape *before* the loss event, as the distribution
+begins to skew left.
+
+### Hypothesis
+Rolling short-window (24h, 48h) realised skewness of 1h log-returns, when it drops
+below a threshold (e.g. −1.5 σ), is a *leading* indicator of the next 24–48h
+drawdown and warrants reducing gross exposure to 50%. The gate should close
+(restore sizing) when skewness normalises above −0.5. **Prior:** skewness is noisy
+at short windows; the test may find p > 0.1 for predictive power after adjusting
+for autocorrelation — refutation is the expected baseline.
+
+### Mechanism
+Compute `skew_24h[t]` = Fisher skewness of the last 24 × 1h log-returns; apply
+scipy `stats.skew` or the unbiased estimator. Gate: if `skew_24h < −1.5`,
+`gross_exposure_scalar *= 0.50`; if `skew_24h > −0.5`, restore to 1.0 (with a
+1-bar cooldown to prevent flip-flopping). Sweep thresholds
+`{−1.0, −1.5, −2.0, −2.5}` in combination with window lengths `{12h, 24h, 48h}`.
+
+Back-test the gate's conditional-return predictive power separately (a gate is
+only defensible if the post-gate regime truly has lower expected return or higher
+downside, not just higher vol — the vol-regime overlay already handles vol).
+
+### Files (research only)
+- `analysis/research/research_skew_gate.py` — produce: (a) a scatter of
+  `skew_24h[t]` vs `next_24h_return[t]` with a lowess fit; (b) conditional
+  return distribution (gated vs non-gated bars); (c) full backtest comparison
+  with and without the gate; writeup `analysis/research_skew_gate.md`.
+
+### Falsification / acceptance bar
+- **Predictive-power test first:** regress `next_24h_return` on `skew_24h` with
+  Newey-West standard errors (lag=24). If the slope is not significant at p < 0.10,
+  refute — do not proceed to the backtest.
+- **Gate must not just be a vol surrogate:** partial-correlation after removing
+  `realized_vol` must remain significant; otherwise the vol-regime overlay is
+  sufficient.
+- **Drawdown improvement required:** max drawdown during gated periods must be
+  materially (>10%) shallower than an equal-time-window control sample matched on
+  vol level.
+- **No in-sample threshold fitting:** hold the last 20% of the sample strictly
+  out-of-sample; choose thresholds on the first 80% only.
+
+---
+
+## Study U — Bayesian lookback re-weighting (live parameter adaptation)
+
+### Why (research grounding)
+The overfitting audit (memory `overfitting_audit`, PR #162) found that the SOL
+lookback=720h is the primary source of edge (PBO=0.004) but that **no config
+clears DSR>0.95** due to fat tails + 36-trial selection pressure. The production
+system is therefore committed to a single lookback (720h) that was optimal on
+historical data but may shift as market structure evolves (e.g., the 2025–2026
+regime shift visible in Session 12). The current walk-forward reopt (`analysis/reopt.py`)
+picks a *single winner* per window — it is a frequentist MAP estimator.
+
+Bayesian model averaging (BMA) over the lookback grid maintains a posterior
+`p(lb | data)` that is updated sequentially as new OOS bars arrive. If 720h
+continues to dominate, the posterior collapses there and BMA = fixed-720h
+(no harm done). If a regime shift makes a different lookback better, the posterior
+re-weights adaptively *without a full refit*, keeping selection pressure bounded
+(no new trial budget is consumed). This is the parametric equivalent of the
+ensemble approach — "ensemble over the lookback axis" — and is more principled
+than the winner-takes-all reopt.
+
+References: Lo (2002) "The Statistics of Sharpe Ratios"; Hoeting et al. (1999)
+"Bayesian Model Averaging"; the AFML chapter on feature importance ensemble
+(López de Prado, ch. 8).
+
+### Hypothesis
+A BMA signal `signal_bma[t] = Σ_lb p(lb|data_{<t}) · signal(lb)[t]` has lower
+realised parameter risk than the fixed-720h signal (lower variance of OOS Sharpe
+across sub-periods) while retaining ≥ 95% of the peak-lb Sharpe. The posterior
+should converge: if 720h is truly dominant, `p(720h | data)` > 0.8 within 30 days
+of new data — this convergence test is itself a robustness check on the lookback
+selection.
+
+### Mechanism
+Grid: `lb ∈ {168, 336, 504, 720, 1008}` hours (same as existing reopt). Prior:
+uniform (non-informative). Likelihood update at each new OOS bar: for each `lb`,
+compute the signed P&L attribution (1-bar log-return × prior-bar signal sign);
+update the log-posterior as `log p(lb) += β · log_likelihood(lb)`, renormalise.
+`β` is a **forgetting factor** (≈ 0.995) to down-weight stale observations.
+The BMA signal is the posterior-weighted average of the five lookback signals at
+each bar.
+
+Run in research-mode replay: treat the last 6 months of backtest data as a live
+stream; initialise uniform prior; compare BMA vs fixed-720h vs. MAP-reopt on
+Sharpe, max-DD, and rolling Sharpe variance.
+
+### Files (research only)
+- `analysis/research/research_bma_lookback.py` — implement the sequential
+  Bayesian update loop (pure-numpy, no probabilistic-programming dependency);
+  produce posterior-trace plots, BMA vs baselines table, convergence test;
+  writeup `analysis/research_bma_lookback.md`.
+
+### Falsification / acceptance bar
+- **Posterior convergence test:** run on 2022–2024 data; report `p(720h)` at
+  6-month, 12-month, 24-month marks. If `p(720h) < 0.5` at 24 months, the 720h
+  selection itself is questionable — escalate as a finding.
+- **OOS Sharpe parity:** BMA net Sharpe must be ≥ 95% of fixed-720h on the OOS
+  period; if it is lower, the averaging dilutes edge and the study is refuted as
+  *harmfully diffuse*.
+- **Complexity budget:** the BMA update is O(N_lb) per bar, trivially cheap; if
+  the implementation requires any offline fitting step, it violates the spirit
+  (online update only — flag and redesign).
+- **Adopt** only if rolling-Sharpe std-dev across 6-month sub-periods is
+  statistically lower for BMA than fixed-720h (F-test on variance, p < 0.10).
+
+## Sources (this round)
+- Amihud illiquidity ratio (2002): <https://www.sciencedirect.com/science/article/pii/S0304405X02002070>
+- Conditional skewness in asset pricing / Harvey & Siddique (2000, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00247>
+- Bayesian model averaging overview / Hoeting et al. (1999): <https://www.tandfonline.com/doi/abs/10.1080/01621459.1999.10473853>
+- The Statistics of Sharpe Ratios / Lo (2002): <https://www.pm-research.com/content/iijfandd/18/4/36>
