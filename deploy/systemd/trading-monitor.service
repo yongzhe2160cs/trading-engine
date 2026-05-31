@@ -1,0 +1,30 @@
+# The out-of-process health monitor. Reads the heartbeat the trader writes and
+# alerts (log/Telegram/webhook) if the loop goes stale. Keyless (--no-broker)
+# so it needs no exchange credentials.
+[Unit]
+Description=Antigravity trading loop health monitor
+After=network-online.target trading-trader.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trader
+Group=trader
+WorkingDirectory=/opt/trading-engine
+EnvironmentFile=-/opt/trading-engine/.env
+ExecStart=/opt/trading-engine/.venv/bin/python -m live.monitor --interval 60 --no-broker
+Restart=always
+RestartSec=15
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=trading-monitor
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/trading-engine/data /opt/trading-engine/logs
+
+[Install]
+WantedBy=trading-engine.target
