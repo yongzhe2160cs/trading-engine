@@ -5008,3 +5008,113 @@ Bonus: test whether the optimal ρ varies with the correlation regime (high-corr
 - Adjusted Sharpe Ratio / Pézier & White (2006): <https://link.springer.com/article/10.1057/palgrave.jam.2240217>
 - Shrinkage toward equal-weight / Jagannathan & Ma (2003): <https://onlinelibrary.wiley.com/doi/abs/10.1111/1540-6261.00580>
 - HRP allocator / López de Prado (2016): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2708678>
+
+---
+
+## Study AAAA — Rolling lookback parameter stability (is 720h still optimal recently?)
+
+### Why (research grounding)
+The lookback=720h was validated via DSR+PBO on the full backtest sample (memory
+`overfitting_audit`, PR #162). Study U (BMA) proposed a Bayesian posterior-weighted
+blend of lookbacks to handle the case where the optimal lookback drifts over time.
+But before implementing BMA (which adds complexity), a simpler diagnostic is needed:
+**Is the 720h lookback still optimal when evaluated on only the most recent 12 months
+of data?**
+
+The `analysis/reopt.py` walk-forward reoptimizer picks the best lookback in each
+walk-forward window. Running this specifically on rolling 12-month trailing windows
+would reveal whether the optimal lookback is stable (consistently 720h across all
+windows) or drifting (sometimes 504h, sometimes 1008h). This is the empirical
+basis for Study U's BMA: if the optimal lookback is stable, BMA reduces to fixed-
+720h (no value); if it drifts, BMA provides genuine protection.
+
+### Hypothesis
+The rolling optimal lookback is 720h in ≥ 70% of trailing 12-month windows,
+confirming that BMA would degenerate to fixed-720h in most periods. The 2026-YTD
+period may be an exception (the current drawdown could be better explained by
+a different lookback). **Prior:** the 720h lookback was validated with PBO=0.004
+(very low overfitting probability); high stability is expected.
+
+### Mechanism
+For each trailing 12-month window ending at date `t`, evaluate all lookbacks in
+`{168, 336, 504, 720, 1008}` on the window and pick the best by OOS Sharpe
+(using an 80/20 split within the window). Record `lb*(t)`. Plot `lb*(t)` over
+time. Compute the fraction of windows where `lb*(t) = 720`. Report the correlation
+between `lb*(t)` and the current TSMOM Sharpe (does the optimal lookback change
+when the strategy is in a drawdown?).
+
+### Files (research only)
+- `analysis/research/research_rolling_lb.py` — rolling walk-forward optimal
+  lookback, stability fraction, drawdown correlation; writeup
+  `analysis/research_rolling_lb.md`.
+
+### Falsification / acceptance bar
+- **Stability fraction ≥ 70% validates fixed-720h:** if `lb*(t) = 720h` in
+  ≥ 70% of windows, the BMA approach (Study U) is unlikely to add value and
+  the fixed-720h configuration is validated.
+- **If stability fraction < 50%:** the lookback is unstable and Study U's BMA
+  is strongly justified — escalate to high priority.
+- **Dependency note:** the `analysis/reopt.py` walk-forward infrastructure should
+  be reused directly; do not re-implement.
+
+---
+
+## Study BBBB — Optimal threshold calibration for the composite regime health score
+
+### Why (research grounding)
+Study BBB specified the composite regime health score (`{0,1,2,3,4}` flags) and
+used a fixed threshold of `≥ 2 flags → reduce exposure`. This threshold was chosen
+heuristically. The optimal threshold should minimise a loss function that weights
+false alarms (reducing exposure when the market is fine = forfeited alpha) against
+missed alarms (not reducing exposure before a drawdown = realised loss).
+
+The Neyman-Pearson lemma provides the optimal binary threshold: maximise true
+positive rate (detecting real drawdowns) subject to a false positive rate constraint
+(e.g., ≤ 20% of bars are flagged as "warning"). For the composite health score,
+this translates to finding the threshold `k*` that maximises the fraction of
+drawdown depth covered by the gate while limiting the fraction of non-drawdown
+bars affected.
+
+This is the precision-recall tradeoff applied to the composite health score. It
+requires Study BBB's implementation to be completed first.
+
+### Hypothesis
+The optimal threshold is `k* = 2` (consistent with the Study BBB heuristic),
+yielding a precision-recall tradeoff that is approximately optimal under a 20%
+false-positive constraint. **Prior:** a threshold of 1 would fire too often (near
+the false-positive constraint); a threshold of 3 would miss too many genuine risk
+events. 2 is the natural midpoint.
+
+### Mechanism
+**Depends on Study BBB's output.** Using the four-flag composite score time series
+from Study BBB:
+1. Define "true events" as drawdown periods where portfolio drawdown > 5% (from
+   Study UU's event definition).
+2. For each threshold `k ∈ {1, 2, 3, 4}`:
+   - Compute precision = fraction of flagged periods that are true events.
+   - Compute recall = fraction of true-event bars captured by the flag.
+   - Compute the F1 score (`2 × precision × recall / (precision + recall)`).
+3. Find `k*` = threshold with maximum F1 score.
+4. Also compute the net Sharpe with the gate at each threshold (cost of false
+   alarms must be factored in).
+
+### Files (research only)
+- **Depends on Study BBB.** `analysis/research/research_health_threshold.py` —
+  precision/recall/F1 table, net Sharpe at each threshold; writeup
+  `analysis/research_health_threshold.md`.
+
+### Falsification / acceptance bar
+- **F1 improvement vs. no gate:** the composite gate at `k*` must have F1 > the
+  F1 of any individual flag component (Study BBB requirement reiterated). If not,
+  the composite adds no value — refute as redundant with the best single indicator.
+- **Net Sharpe at k* ≥ no-gate baseline:** even at the optimal threshold, the gate
+  must not reduce net Sharpe by > 0.05. If it does, the false-alarm cost exceeds
+  the drawdown-prevention benefit — refute.
+- **Adopt:** if k* = 2 (the Study BBB heuristic), confirm the heuristic was correct
+  and enable the composite gate with threshold 2 by default. If k* ≠ 2, update
+  the Study BBB recommendation to the empirically optimal threshold.
+
+## Sources (this round)
+- Neyman-Pearson lemma / hypothesis testing: <https://en.wikipedia.org/wiki/Neyman%E2%80%93Pearson_lemma>
+- Walk-forward reoptimisation (this project) / `analysis/reopt.py`: internal reference
+- Precision-recall tradeoff for regime detection: practitioner reference
