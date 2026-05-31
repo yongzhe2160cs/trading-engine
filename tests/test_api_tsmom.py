@@ -30,13 +30,10 @@ client = TestClient(appmod.app)
 
 def test_paths_are_repo_relative_not_hardcoded():
     # Regression: the merged app.py hardcoded /Users/.../agy/trading paths.
-    # Check it's a real directory, not a hardcoded user path — don't assert on
-    # the repo folder name since it changes between local ("trader") and CI
-    # ("trading-engine").
-    assert os.path.isdir(appmod.PROJECT_ROOT), (
-        f"PROJECT_ROOT is not a real directory: {appmod.PROJECT_ROOT!r}"
-    )
-    assert "agy/trading" not in appmod.PROJECT_ROOT
+    # PROJECT_ROOT must be the dynamically-computed repo root, so this works
+    # under any checkout dir name (e.g. CI's "trading-engine"), not just "trader".
+    assert os.path.isdir(appmod.PROJECT_ROOT)
+    assert os.path.exists(os.path.join(appmod.PROJECT_ROOT, "app.py"))
     assert appmod.static_path.startswith(appmod.PROJECT_ROOT)
     assert "agy/trading" not in appmod.static_path
 
