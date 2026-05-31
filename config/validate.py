@@ -239,6 +239,14 @@ def validate_config(
     if not isinstance(rp.max_consec_losses, int) or isinstance(rp.max_consec_losses, bool) \
             or rp.max_consec_losses < 0:
         err(f"max_consec_losses ({rp.max_consec_losses!r}) must be a non-negative integer")
+    if not isinstance(rp.consec_loss_cooldown, int) or isinstance(rp.consec_loss_cooldown, bool) \
+            or rp.consec_loss_cooldown < 0:
+        err(f"consec_loss_cooldown ({rp.consec_loss_cooldown!r}) must be a non-negative integer")
+    if getattr(rp, "adx_size_scale", False):
+        if not _is_finite_number(rp.adx_threshold_ref) or rp.adx_threshold_ref <= 0:
+            err(f"adx_threshold_ref ({rp.adx_threshold_ref!r}) must be finite and > 0")
+        if not _is_finite_number(rp.adx_size_scale_max) or rp.adx_size_scale_max < 1:
+            err(f"adx_size_scale_max ({rp.adx_size_scale_max!r}) must be finite and >= 1")
 
     # ── Cross-param consistency ────────────────────────────────────────
     if getattr(p, "adx_filter", False) and getattr(p, "adx_threshold", 25) > 50:

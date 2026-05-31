@@ -153,6 +153,10 @@ class TestValidateConfig:
             {"corr_discount": 1.1},
             {"max_portfolio_heat": -0.01},
             {"max_consec_losses": -1},
+            {"consec_loss_cooldown": -1},
+            {"adx_size_scale": True, "adx_threshold_ref": 0},
+            {"adx_size_scale": True, "adx_size_scale_max": float("nan")},
+            {"adx_size_scale": True, "adx_size_scale_max": 0.5},
         ],
     )
     def test_rejects_invalid_risk_controls(self, overrides):
