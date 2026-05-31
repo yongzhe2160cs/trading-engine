@@ -1141,3 +1141,156 @@ the path-count formula.
 - CPCV (mlfinlab docs): <https://www.mlfinlab.com/en/latest/cross_validation/cpcv.html>
 - CPCV method & paths (Towards AI): <https://towardsai.net/p/l/the-combinatorial-purged-cross-validation-method>
 - Vol-targeting / managed vol (Research Affiliates, already in root sources): see top-of-doc Sources
+
+---
+
+# Research round — 2026-05-31 (f)
+
+> **Reconciliation note (read first).** Per the cross-session memory index, the
+> codebase has advanced past this doc's header state (`a46ac2b`): priority
+> **Items 1–3 + purged/embargoed walk-forward shipped** (PRs #162/#178/#181/#183
+> — DSR/PBO via `analysis/significance.cscv_pbo` + `deflated_sharpe_ratio`,
+> book-level vol targeting, execution adverse-selection guards, IS/OOS embargo),
+> and **PR #168 delivered HRP + a signal ensemble + Almgren-Chriss execution**,
+> **PR #176 a regime crisis gate**. Consequences for the studies above:
+> - **Study J (HRP/Schur) is SUPERSEDED** by PR #168's HRP — keep only the
+>   *Schur-complement interpolation* (arXiv:2411.05807) as a possible extension if
+>   PR #168 shipped plain HRP without it; otherwise drop J.
+> - **Study C (laddered) / L (POV)** now sit *alongside* PR #168's Almgren-Chriss
+>   scheduler — re-scope them as A/B challengers to AC, not to bare maker-first.
+> - **Study O (CPCV)** remains net-new (it extends, not duplicates, the shipped
+>   `cscv_pbo`). Studies A, B, D, E, F, G, H, I, M, N are unaffected.
+>
+> This round therefore pivots to the project's actual frontier: the book is
+> **live and decaying** (memory: deployed TSMOM 2026-YTD Sharpe −0.26, fat tails
+> kurt 25, regime-dependent, GH #174 open). The highest-value open work is no
+> longer finding new alpha — it is **detecting decay, measuring realised execution,
+> and bounding capacity** on the edge already in production.
+
+## Study P — Live alpha-decay / regime-health monitor
+
+### Why (research grounding)
+The deployed book's 2026-YTD Sharpe is −0.26 vs a backtest 1.349 (memory
+`quant_deepdive_session12`) — exactly the "calibrated at 2bps, realised at 4bps"
+silent-erosion failure mode (kx.com live-TCA). Nothing in `live/` currently
+*tests whether the live edge still matches the backtest distribution* — the
+circuit breakers fire on equity/drawdown, not on **statistical alpha decay**.
+
+### Hypothesis
+A sequential monitor on the live equity/return stream can flag alpha decay or a
+regime break **earlier and more specifically** than the existing drawdown
+breaker — distinguishing "normal vol-scaled drawdown inside the bootstrap CI"
+from "live Sharpe has structurally fallen out of its backtest distribution."
+
+### Mechanism
+A `live/alpha_monitor.py` (spec; research-validated first) computing, per
+rebalance:
+1. **CUSUM** of realised-minus-expected per-bar return (expected = 0 under the
+   null of unchanged edge); alarm when cumulative deviation exceeds an
+   ARL-calibrated threshold.
+2. **Rolling live Sharpe vs the stationary-bootstrap backtest CI** (the CI infra
+   exists in `analysis/significance.py`): flag when live Sharpe exits the lower
+   bound for `k` consecutive windows.
+3. **Page-Hinkley / SPRT** structural-break test on the equity curve as a second
+   detector (agreement reduces false alarms).
+Output: a graded health state (green/watch/decayed) → existing alerter
+(`live/alerter.py`) + metrics (`live/metrics.py`), **not** an auto-flatten
+(human-in-the-loop; memory `dynamic_risk_overlays` warns against runaway
+automation).
+
+### Files (research only)
+- `analysis/research/research_alpha_decay.py` (back-test the detectors on the
+  deployed series cache in `results/` — memory `quant_deepdive_session12`),
+  writeup `analysis/research_alpha_decay.md`. Production `live/alpha_monitor.py`
+  spec only.
+
+### Falsification protocol / acceptance bar
+- **ARL calibration:** false-alarm rate on *in-distribution* bootstrap resamples
+  of the backtest returns must be ≤ a stated budget (e.g. 1/yr) — a monitor that
+  cries wolf is worse than none.
+- **Detection power:** on synthetic decayed series (Sharpe halved / sign-flipped
+  at a known breakpoint), report detection delay; adopt only if it beats the
+  drawdown breaker's delay at equal false-alarm rate.
+- **Backtest on the real 2026 drawdown:** would it have flagged the −0.26 YTD
+  regime before the drawdown breaker? Report the date it would have fired.
+
+## Study Q — Post-trade transaction-cost analysis (TCA) framework
+
+### Why (research grounding)
+PR #120 + PR #168 ship maker-first + Almgren-Chriss execution and Item 3 logs an
+`executions` table — but there is **no systematic post-trade TCA** turning those
+rows into a verdict on whether live execution matches assumptions. Implementation
+shortfall vs arrival-mid/VWAP is the industry standard (CFA Institute; kx.com).
+Backtests assume `fee_bps=5.5 + slippage_bps=5.0` (`backtest_tsmom`); TCA is how
+you check production isn't quietly paying double.
+
+### Hypothesis
+A standing TCA report over the `executions` table reveals whether realised
+implementation shortfall matches the backtest's 10.5 bps assumption (memory
+`execution_optimization`), per asset, per regime, per execution mode
+(maker-first vs AC vs taker fallback) — and whether the maker-fill-rate holds in
+production.
+
+### Mechanism
+`analysis/tca.py` (spec) reading the `executions` table: per order compute
+**implementation shortfall** = signed (avg_fill − arrival_mid)/arrival_mid in bps;
+decompose into spread, delay, and impact components; benchmark vs interval-VWAP;
+aggregate by asset / mode / vol-regime / order-size bucket. Feed the realised
+mean+p95 back as the *new* slippage assumption for the next backtest (closing the
+sim-to-live loop).
+
+### Files (research only)
+- `analysis/research/research_tca.py` validating the IS decomposition on the
+  logged/replayed fills, writeup `analysis/research_tca.md`. Production
+  `analysis/tca.py` + a `/api/metrics/tca` endpoint spec only.
+
+### Falsification / acceptance bar
+- **Identity check:** the IS components must sum to total IS per order (decomposition
+  is exact, not approximate) — assert it.
+- **Actionable verdict:** the report must state, with a CI, whether realised
+  slippage ≤ the 10.5 bps backtest assumption; if realised > assumption, that is
+  the *finding* (backtests are optimistic → re-run gates with the live number).
+- **No look-ahead in benchmarks:** arrival-mid is the quote at order-submit time,
+  VWAP over the execution interval only.
+
+## Study R — Strategy capacity / market-impact decay analysis
+
+### Why (research grounding)
+Every result in this project is at backtest scale; none bounds **capacity** — the
+AUM at which the SOL/ETH/BTC book's own market impact erodes the edge. With an
+Almgren-Chriss impact model now in the codebase (PR #168) and ADV available from
+the OHLCV cache, capacity is computable and is the key input to live position
+limits (the gross-exposure cap, memory `tsmom_live_hardening`, is currently a
+risk cap, not a capacity-derived one).
+
+### Hypothesis
+There is an AUM `A*` beyond which projected impact cost (AC model × order size as
+a fraction of ADV) overtakes the net edge per rebalance; `A*` is materially
+*lower* for SOL than BTC (thinner book), so the binding constraint is the
+highest-Sharpe sleeve. Quantify `A*` per asset and for the book.
+
+### Mechanism
+For a grid of AUM levels, size the daily rebalance orders, express each as a % of
+that asset's ADV, run them through the AC impact model, subtract projected impact
+from the backtest gross edge, and find the AUM where net Sharpe crosses a floor
+(e.g. drops below the DSR-deflated bar). Stress with a thin-liquidity (high-vol)
+sub-sample.
+
+### Files (research only)
+- `analysis/research/research_capacity.py` (reuse the AC model from PR #168 +
+  ADV from the cache), writeup `analysis/research_capacity.md`.
+
+### Falsification / acceptance bar
+- **Monotonicity & sanity:** net Sharpe must be non-increasing in AUM; `A*` for
+  SOL < ETH < BTC (else the impact model or ADV alignment is wrong — investigate).
+- **Conservative impact:** use the AC params *as calibrated by Study Q's live TCA*
+  if available, else the model default + a stated safety multiple; report `A*`
+  under both.
+- **Deliverable:** a recommended per-asset notional cap derived from `A*`, to feed
+  the gross-exposure cap as a *capacity* bound, not just a risk bound.
+
+## Sources (this round)
+- Live TCA / drift detection vs alpha decay (KX): <https://kx.com/blog/drift-detections-blind-spot-how-live-tca-insights-help-firms-win-the-race-against-alpha-decay/>
+- Alpha decay & transaction costs, multi-period (arXiv 2502.04284): <https://arxiv.org/abs/2502.04284>
+- Trade strategy & execution / implementation shortfall (CFA Institute): <https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/trade-strategy-execution>
+- Alpha decay (practitioner): <https://markrbest.github.io/alpha-decay/>
