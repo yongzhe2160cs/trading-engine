@@ -21,6 +21,7 @@ from run_dryrun import make_price_series
 from backtest.engine import run_backtest
 from backtest.optimizer import TRAIL_GRID, optimize_trail_params
 from config.settings import StrategyParams, RESULTS_DIR
+from analysis.edge_gate import fold_count_arg, validate_folds
 from utils.logger import get_logger
 
 log = get_logger("trail_opt")
@@ -32,6 +33,7 @@ def walk_forward_trail(
     n_folds: int = 4,
     train_frac: float = 0.70,
 ) -> pd.DataFrame:
+    n_folds = validate_folds(n_folds)
     total  = len(df)
     window = total // n_folds
     oos_rows = []
@@ -106,7 +108,7 @@ def full_grid_heatmap(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days",  type=int, default=365)
-    ap.add_argument("--folds", type=int, default=4)
+    ap.add_argument("--folds", type=fold_count_arg, default=4)
     ap.add_argument("--seed",  type=int, default=42)
     args = ap.parse_args()
 

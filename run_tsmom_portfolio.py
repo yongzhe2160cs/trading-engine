@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from config.settings import SYMBOLS, TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, backtest_tsmom_portfolio, backtest_tsmom
-from analysis.edge_gate import verdict_from_sharpes
+from analysis.edge_gate import fold_count_arg, validate_folds, verdict_from_sharpes
 
 CONFIGS = {
     "lb=336 vw=336": TsmomParams(lookback=336, vol_window=336),
@@ -52,6 +52,7 @@ def common_index(data):
 
 
 def portfolio_folds(data, idx, params, folds, fee_bps, slippage_bps):
+    folds = validate_folds(folds)
     b = [int(len(idx) * k / folds) for k in range(folds + 1)]
     sharpes, rets = [], []
     for i in range(folds):
@@ -69,7 +70,7 @@ def main():
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=SYMBOLS)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--folds", type=int, default=12)
+    ap.add_argument("--folds", type=fold_count_arg, default=12)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     args = ap.parse_args()

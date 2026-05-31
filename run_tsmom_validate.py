@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from config.settings import SYMBOLS, TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, backtest_tsmom
-from analysis.edge_gate import verdict_from_sharpes
+from analysis.edge_gate import fold_count_arg, validate_folds, verdict_from_sharpes
 
 # Minimum in-market bars for a fold to count (mirrors edge_gate's noise floor,
 # scaled up because TSMOM is near-always-in: a fold below this is too short).
@@ -45,6 +45,7 @@ CONFIGS = {
 
 def fold_sharpes(df, params, folds, fee_bps, slippage_bps, funding_bps=0.0):
     """Per-fold annualised Sharpe for folds with enough in-market bars."""
+    folds = validate_folds(folds)
     n = len(df)
     bounds = [int(n * k / folds) for k in range(folds + 1)]
     out = []
@@ -63,7 +64,7 @@ def main():
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=SYMBOLS)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--folds", type=int, default=6)
+    ap.add_argument("--folds", type=fold_count_arg, default=6)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=0.0,

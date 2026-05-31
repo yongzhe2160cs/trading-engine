@@ -44,6 +44,7 @@ import pandas as pd
 from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
+from analysis.edge_gate import fold_count_arg, validate_folds
 
 # Wider liquid-perp universe (perp-label cache names). All have 1h history to
 # 2021-01-01 on the Binance public mirror.
@@ -91,6 +92,7 @@ def sign_test(rets: list[float]) -> tuple[int, int, float]:
 def book_walkforward(nets, idx, folds, ann, select):
     """Per-fold portfolio Sharpe/return for an equal-weight book whose members
     are chosen by `select(past_index) -> list[symbol]` using only prior bars."""
+    folds = validate_folds(folds)
     b = [int(len(idx) * k / folds) for k in range(folds + 1)]
     sh, rets, sizes = [], [], []
     for i in range(folds):
@@ -118,6 +120,7 @@ def report_book(name, nets, idx, folds, ann, select):
 
 def per_asset_table(data, params, folds, ann, fee, slip):
     """Which names actually carry momentum: full-period + walk-forward t-stat."""
+    folds = validate_folds(folds)
     print("\n  per-asset edge (single lookback, walk-forward t over folds):")
     print(f"  {'asset':<16} {'full_sharpe':>11} {'full_ret':>9} {'wf_t':>6} {'pos':>5}")
     for sym, df in data.items():
@@ -138,7 +141,7 @@ def main():
     ap.add_argument("--dir", default="data/cache")
     ap.add_argument("--symbols", nargs="+", default=UNIVERSE)
     ap.add_argument("--timeframe", default=TIMEFRAME)
-    ap.add_argument("--folds", type=int, default=12)
+    ap.add_argument("--folds", type=fold_count_arg, default=12)
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     args = ap.parse_args()

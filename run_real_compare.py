@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from config.settings import STRATEGY, RISK, SYMBOLS, TIMEFRAME
 from data.csv_loader import load_multiple_csv
 from backtest.engine import run_backtest
+from analysis.edge_gate import validate_folds
 
 CONFIGS = {
     # Baseline long-only, crossover entry, shipped exit stack.
@@ -52,6 +53,7 @@ def rolling_wfo(data, n_folds, equity):
     per fold + the across-fold mean/std → an honest read on stability, not a
     single lucky/unlucky split."""
     import statistics
+    n_folds = validate_folds(n_folds)
     for sym, df in data.items():
         bounds = [int(len(df) * k / n_folds) for k in range(n_folds + 1)]
         print(f"\n{'='*90}\n{sym}  rolling WFO ({n_folds} folds, shipped default config)\n{'='*90}")
