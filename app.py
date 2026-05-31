@@ -12,6 +12,7 @@ from typing import Optional, List
 import pandas as pd
 from datetime import datetime, timezone
 import threading
+from pathlib import Path
 
 # Load central configuration & dependencies from the cloned Bybit engine
 from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
@@ -24,7 +25,7 @@ from live.trader import LiveTrader
 
 # TSMOM — the validated survivor (see results/TSMOM_*_FINDINGS.md)
 from strategy.tsmom import TsmomParams, latest_target_positions
-from data.csv_loader import load_multiple_csv
+from data.csv_loader import load_multiple_csv, load_ohlcv_csv
 import analysis.tsmom_gate as tsmom_gate
 import analysis.dashboard_analytics as da
 
@@ -46,6 +47,98 @@ def format_symbol(symbol: str) -> str:
     if EXCHANGE_ID == "bybit" and ":" not in symbol:
         return f"{symbol}:{symbol.split('/')[-1]}"
     return symbol
+
+
+# Local CSV cache directory (data/cache) holding full OHLCV history per symbol.
+CACHE_DIR = os.path.join(PROJECT_ROOT, "data", "cache")
+# Warmup bars loaded *before* the requested start so indicators are primed and a
+# strategy's lookback (e.g. TSMOM lb=720h) doesn't eat into the requested window.
+WARMUP_BARS = 800
+
+
+def _cache_csv_path(symbol: str, timeframe: str) -> str:
+    """Path of the local CSV cache file for *symbol* (data.fetcher naming)."""
+    stem = f"{symbol.replace('/', '_').replace(':', '_')}_{timeframe}"
+    return os.path.join(CACHE_DIR, f"{stem}.csv")
+
+
+def _binance_spot_symbol(symbol: str) -> str:
+    """``BTC/USDT:USDT`` → ``BTCUSDT`` for the keyless Binance Vision mirror."""
+    return symbol.split(":")[0].replace("/", "")
+
+
+def load_backtest_ohlcv(
+    symbol: str,
+    timeframe: str,
+    start_ts: pd.Timestamp,
+    end_ts: pd.Timestamp,
+) -> pd.DataFrame:
+    """
+    Load OHLCV covering [start_ts, end_ts] for a dashboard backtest/optimization.
+
+    The dashboard historically called ``fetch_ohlcv(since_days=365)``, which both
+    capped the window at 365 days (so any request spanning more than a year — e.g.
+    2025-01-01 → 2026-05-01, ~485 days — could never reach its own start) and
+    depended on a live exchange that is geo-blocked / offline in many setups,
+    yielding too few candles and a 400 error.
+
+    Instead, prefer the on-disk CSV cache (data/cache), which holds full history.
+    A warmup buffer is prepended before *start_ts* so indicators are primed. If
+    the symbol isn't cached at all, auto-download it from Binance Vision's keyless
+    public mirror (covering the warmup start). Fall back to the live-exchange
+    fetcher only as a last resort. Slicing to the requested range is the caller's
+    job — this returns the warm, full frame.
+
+    A *present* cache is trusted as-is and never re-downloaded: data/cache holds
+    full history, so re-fetching would be wasteful and could clobber it. Requests
+    that fall outside the cached span are caught by the caller's bar-count check.
+    """
+    bar = pd.Timedelta(timeframe)
+    warm_start = start_ts - bar * WARMUP_BARS
+
+    df = _read_cache_csv(symbol, timeframe)
+
+    # Symbol not cached at all → try to backfill from Binance Vision, then
+    # re-read. Network failures leave df as None and fall through to the fetcher.
+    if df is None:
+        df = _backfill_from_binance(symbol, timeframe, warm_start)
+
+    if df is None:
+        # Last resort: live-exchange fetcher, windowed to actually reach the
+        # requested start (plus warmup), not a hardcoded 365 days.
+        now = pd.Timestamp.now(tz="UTC")
+        since_days = max(1, (now - warm_start).days + 1)
+        df = fetch_ohlcv(symbol, timeframe, since_days=since_days)
+
+    return df
+
+
+def _read_cache_csv(symbol: str, timeframe: str):
+    """Load the local CSV cache for *symbol*, or None if absent/unreadable."""
+    path = _cache_csv_path(symbol, timeframe)
+    if not os.path.exists(path):
+        return None
+    try:
+        return load_ohlcv_csv(path)
+    except Exception:
+        return None
+
+
+def _backfill_from_binance(symbol: str, timeframe: str, warm_start: pd.Timestamp):
+    """
+    Download history from *warm_start* via Binance Vision into the CSV cache and
+    return the reloaded frame. Returns None if the download fails (e.g. offline)
+    so the caller can fall back. Only invoked when the symbol has no cache file,
+    so it never overwrites existing data.
+    """
+    try:
+        from data.download_binance import download
+
+        start_ms = int(warm_start.timestamp() * 1000)
+        download(_binance_spot_symbol(symbol), timeframe, start_ms, Path(CACHE_DIR))
+        return _read_cache_csv(symbol, timeframe)
+    except Exception:
+        return None
 
 
 # ── API Models ────────────────────────────────────────────────────────────────
@@ -649,18 +742,26 @@ def run_api_backtest(req: BacktestRequest):
     try:
         symbol = format_symbol(req.symbol)
 
-        # Load historical candles
-        df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
-
-        # Split by custom date bounds if requested
+        # Parse requested bounds, then load candles covering them (from the local
+        # CSV cache, backfilling via Binance Vision if needed) and slice.
         start_ts = pd.to_datetime(req.start_date, utc=True)
         end_ts = pd.to_datetime(req.end_date, utc=True)
-        df = df.loc[start_ts:end_ts]
+        df_full = load_backtest_ohlcv(symbol, req.timeframe, start_ts, end_ts)
+        df = df_full.loc[start_ts:end_ts]
 
         if df.empty or len(df) < 50:
+            have = (
+                "no cached data"
+                if df_full.empty
+                else (f"cache covers {df_full.index[0]:%Y-%m-%d} → {df_full.index[-1]:%Y-%m-%d}")
+            )
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient candle count for symbol {symbol} in the requested date range.",
+                detail=(
+                    f"Insufficient candle count for symbol {symbol} in the requested "
+                    f"date range {req.start_date} → {req.end_date} "
+                    f"({len(df)} bars, need ≥ 50; {have})."
+                ),
             )
 
         # Instantiate strategy parameters
@@ -732,6 +833,41 @@ def run_api_backtest(req: BacktestRequest):
         # Parse result metrics
         m = result.metrics()
 
+        # No trades fired in the window (common for very short ranges) — engine
+        # returns {"error": "no trades"}. Return a valid flat result instead of
+        # KeyError-ing on missing metric keys.
+        if "final_equity" not in m:
+            final_equity = (
+                float(result.equity_curve.iloc[-1])
+                if len(getattr(result, "equity_curve", []))
+                else float(req.initial_capital)
+            )
+            return {
+                "metrics": {
+                    "initial_capital": float(req.initial_capital),
+                    "final_equity": final_equity,
+                    "net_profit_usd": final_equity - req.initial_capital,
+                    "net_profit_pc": (final_equity / req.initial_capital - 1) * 100,
+                    "max_drawdown_pc": 0.0,
+                    "max_drawdown_usd": 0.0,
+                    "sharpe_ratio": 0.0,
+                    "sortino_ratio": 0.0,
+                    "recovery_factor": 0.0,
+                    "total_trades": 0,
+                    "win_rate_pc": 0.0,
+                    "profit_factor": 0.0,
+                    "avg_trade_pnl_usd": 0.0,
+                    "avg_trade_duration_seconds": 0,
+                    "total_fees_usd": 0.0,
+                },
+                "trades": [],
+                "charts": {
+                    "equity": equity_chart,
+                    "drawdown": drawdown_chart,
+                    "price": price_chart,
+                },
+            }
+
         return {
             "metrics": {
                 "initial_capital": float(req.initial_capital),
@@ -756,6 +892,8 @@ def run_api_backtest(req: BacktestRequest):
             "trades": trades_list,
             "charts": {"equity": equity_chart, "drawdown": drawdown_chart, "price": price_chart},
         }
+    except HTTPException:
+        raise  # preserve intended 4xx status (e.g. 400 insufficient candles)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -765,16 +903,20 @@ def run_api_optimize(req: OptimizationRequest):
     try:
         symbol = format_symbol(req.symbol)
 
-        # Load candles
-        df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
+        # Load candles covering the requested bounds from the local CSV cache
+        # (backfilling via Binance Vision if needed), then slice.
         start_ts = pd.to_datetime(req.start_date, utc=True)
         end_ts = pd.to_datetime(req.end_date, utc=True)
-        df = df.loc[start_ts:end_ts]
+        df_full = load_backtest_ohlcv(symbol, req.timeframe, start_ts, end_ts)
+        df = df_full.loc[start_ts:end_ts]
 
         if df.empty or len(df) < 100:
             raise HTTPException(
                 status_code=400,
-                detail="Insufficient candles for optimizer split. Require > 100 bars.",
+                detail=(
+                    f"Insufficient candles for optimizer split in {req.start_date} → "
+                    f"{req.end_date} ({len(df)} bars, require > 100)."
+                ),
             )
 
         # Split: 70% In-sample train, 30% Out-of-sample validation
@@ -854,6 +996,8 @@ def run_api_optimize(req: OptimizationRequest):
             "out_of_sample_trades": [],
             "out_of_sample_charts": {"equity": equity_chart},
         }
+    except HTTPException:
+        raise  # preserve intended 4xx status (e.g. 400 insufficient candles)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
