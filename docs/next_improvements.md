@@ -6718,3 +6718,92 @@ indices for each parameter.
 - Missed rebalance risk: practitioner reference (systematic fund operations)
 - Sobol sensitivity indices / Saltelli et al. (2010): <https://www.sciencedirect.com/science/article/pii/S0010465509003087>
 - SALib Python library: <https://salib.readthedocs.io/>
+
+---
+
+## Study GGGGG — Real-time rolling Sharpe display bias correction
+
+### Why (research grounding)
+The live dashboard (and Study P's alpha-decay monitor) displays a rolling Sharpe
+over a recent window (e.g., 30 or 90 days). Due to estimation noise — especially
+with fat tails (kurtosis=25) — this rolling Sharpe is highly variable and can
+mislead the operator. A strategy with true Sharpe 1.0 will display rolling 90-day
+Sharpe values ranging from ~−0.5 to ~+3.0 simply by chance.
+
+The **bias problem**: when the rolling Sharpe is first computed (after N days),
+it *overestimates* the true Sharpe on average because the estimator has high
+variance and the operator is selectively reading it at a favourable time (the
+"look-everywhere" bias). The Lo (2002) formula provides a correction for the
+annualisation factor, but not for the rolling-window selection bias.
+
+A practical fix: display the *bias-corrected* rolling Sharpe = `SR_rolling × correction_factor`
+where `correction_factor = 1 / √(1 + SR_rolling² × (κ−3)/4)` (the ASR correction
+from Study XXX applied at rolling timescale). This shrinks extremely high/low
+rolling Sharpe values toward the prior, providing a more accurate live display.
+
+### Mechanism
+Simulate 10,000 rolling 90-day Sharpe estimates from the fitted Student-t distribution
+(Study FF). Compute the mean and variance of the estimate. Apply the ASR correction.
+Compare the distribution of corrected vs. uncorrected rolling Sharpe estimates:
+does the corrected estimator have lower bias (mean closer to the true Sharpe of 1.35)?
+
+### Files (research only)
+- `analysis/research/research_rolling_sr_bias.py` — simulation, bias correction,
+  corrected vs. uncorrected distribution; writeup
+  `analysis/research_rolling_sr_bias.md`.
+
+### Falsification / acceptance bar
+- **Bias reduction confirmed:** the mean of the corrected rolling Sharpe estimates
+  must be closer to the true Sharpe (1.35) than the uncorrected estimates. If
+  the correction worsens the bias, the correction formula is wrong for this
+  distribution — investigate.
+- **Adopt in dashboard:** if bias reduction is confirmed, display the bias-corrected
+  rolling Sharpe in the live dashboard alongside the raw rolling Sharpe.
+
+---
+
+## Study HHHHH — Consecutive losing streak distribution
+
+### Why (research grounding)
+For the operator's psychological resilience and capital planning, knowing the
+distribution of **consecutive losing-day streaks** is as important as knowing
+the average Sharpe. A strategy with Sharpe 1.35 will still have losing streaks.
+The question: "What is the typical and worst-case consecutive losing-day streak?"
+
+For a process with win-rate `p` (fraction of positive days), the geometric
+distribution gives the expected streak length: `E[streak] = 1 / (1 − p)`. For
+a 65% win rate, `E[streak] ≈ 2.9 days`. But with fat tails, extreme streaks
+are more likely than the geometric distribution predicts.
+
+Knowing the 95th-percentile streak (e.g., "you will likely experience at most
+14 consecutive losing days in your first year") is essential for setting
+psychological expectations and for calibrating the circuit breaker patience
+threshold.
+
+### Mechanism
+From the backtest daily return series:
+1. Identify all losing streaks (consecutive negative days).
+2. Compute the distribution: mean, std, maximum, and 5th/25th/75th/95th percentiles
+   of streak length.
+3. Compare to the geometric distribution prediction under the empirical win rate.
+4. Also compute "losing dollar streaks" (consecutive days where cumulative dollar
+   P&L is negative, not just consecutive losing days) — more relevant for capital
+   planning.
+
+### Files (research only)
+- `analysis/research/research_losing_streaks.py` — streak detection, distribution
+  analysis, geometric vs. empirical comparison; writeup
+  `analysis/research_losing_streaks.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — reporting study. Acceptance bar: report the 95th-percentile
+  streak and compare to the geometric distribution prediction. If the empirical
+  95th-percentile is > 2× the geometric prediction, the fat tails are materially
+  extending streak lengths — flag this for the deployment expectations document.
+- **Deliverable:** "The longest historical losing streak is N days. The 95th-
+  percentile streak (expected to be exceeded < once per year) is M days."
+
+## Sources (this round)
+- Rolling Sharpe bias correction / Lo (2002): <https://www.pm-research.com/content/iijfandd/18/4/36>
+- Losing streak distribution / practitioner: CTA performance reporting
+- Geometric distribution of runs: standard probability reference
