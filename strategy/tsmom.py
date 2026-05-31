@@ -86,6 +86,9 @@ class TsmomParams:
     book_vol_window: int = 168  # bars for the realised book-vol estimate.
     book_lev_min: float = 0.0  # floor on the book-level leverage scalar.
     book_lev_max: float = 2.0  # cap so a quiet tape can't over-lever the book.
+    # ── vol estimator (Study N) ─────────────────────────────────────────────────
+    vol_estimator: str = "realised"  # "realised" (default) | "ewma"
+    ewma_lam: float = 0.94  # EWMA decay (RiskMetrics default). Ignored for realised.
 
     def horizons(self) -> tuple[int, ...]:
         """The lookback window(s) actually used. A non-empty ``lookbacks`` tuple
@@ -164,6 +167,45 @@ def multiscale_vol(
     return sum(vols) / len(vols)
 
 
+def ewma_vol(
+    close: pd.Series, lam: float, bars_per_year: int, min_periods: int = 5
+) -> pd.Series:
+    """EWMA (RiskMetrics) one-step-ahead annualised volatility forecast.
+
+    σ²_t = λ·σ²_{t-1} + (1-λ)·r²_{t-1}  where r_{t-1} = log(close_{t-1}/close_{t-2})
+
+    The forecast σ_t is available *before* bar t is consumed (uses data through
+    t-1 only), making it leak-free for vol-targeting the t→t+1 position.
+
+    Parameters
+    ----------
+    close : pd.Series
+        Price series (close or equivalent).
+    lam : float
+        EWMA decay factor.  λ=0.94 is the J.P. Morgan RiskMetrics default for
+        daily data; λ=0.97 for weekly / slower decay.
+    bars_per_year : int
+        Annualisation factor (e.g. 8760 for hourly, 365 for daily).
+    min_periods : int
+        Bars of history required before the first valid estimate.  Returns NaN
+        before this many bars have been seen.
+
+    Returns
+    -------
+    pd.Series aligned to ``close.index``, annualised EWMA volatility forecast.
+    The first ``min_periods`` entries are NaN.  No future data is used.
+    """
+    log_ret = np.log(close / close.shift(1))   # r_t = log(p_t / p_{t-1})
+    # Recursive EWMA variance: σ²_t = λ·σ²_{t-1} + (1-λ)·r²_{t-1}
+    # We shift the squared return by 1 so that σ²_t uses r through t-1 only.
+    r2 = (log_ret ** 2).shift(1)               # r²_{t-1}: no look-ahead
+    # pandas ewm with adjust=False computes the standard recursive EWMA
+    var_ewma = r2.ewm(alpha=1.0 - lam, adjust=False, min_periods=min_periods).mean()
+    # Clamp negatives from floating-point before sqrt
+    var_ewma = var_ewma.clip(lower=0.0)
+    return np.sqrt(var_ewma * bars_per_year)
+
+
 def _trailing_momentum(
     close: pd.Series, lookback: int, skip: int, decay_halflife: float | None
 ) -> pd.Series:
@@ -238,11 +280,12 @@ def tsmom_signals(df: pd.DataFrame, params: TsmomParams | None = None) -> pd.Dat
     ]
     direction = sum(signs) / len(signs)  # mean sign across horizons, in [-1, 1]
 
-    vol = (
-        multiscale_vol(close, p.vol_window, p.vol_scales, p.bars_per_year)
-        if p.vol_scales
-        else realised_vol(close, p.vol_window, p.bars_per_year)
-    )
+    if p.vol_estimator == "ewma":
+        vol = ewma_vol(close, p.ewma_lam, p.bars_per_year)
+    elif p.vol_scales:
+        vol = multiscale_vol(close, p.vol_window, p.vol_scales, p.bars_per_year)
+    else:
+        vol = realised_vol(close, p.vol_window, p.bars_per_year)
     weight = (p.target_vol / vol).clip(upper=p.max_leverage)
     weight = weight.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
