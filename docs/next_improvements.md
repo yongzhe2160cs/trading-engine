@@ -3438,3 +3438,127 @@ from bid-ask spread data (the methodology from Study Q's replay approach).
 - Profit factor in trend following (AHL / Man Group): industry practitioner reference
 - Directional IS asymmetry in equities / Keim & Madhavan (1998): <https://www.sciencedirect.com/science/article/pii/S0304405X97000430>
 - Buy-sell order flow asymmetry in crypto / Easley et al. (2012 VPIN): <https://academic.oup.com/rfs/article/25/5/1457/1572899>
+
+---
+
+## Study ZZ — OHLC vol estimator bias correction (Rogers-Satchell / Yang-Zhang)
+
+### Why (research grounding)
+The vol-targeting denominator (`realized_vol`, `strategy/tsmom.py:83`) uses the
+**close-to-close** estimator: `σ² = mean(r²)` where `r = log(close_t / close_{t-1})`.
+This is the simplest estimator but has two well-known biases:
+
+1. **Drift bias:** when the asset has a non-zero mean return (which is precisely
+   the condition TSMOM exploits — the signal is positive when there is upward
+   drift), close-to-close vol overestimates variance by `mean_return²`. For a
+   daily mean return of 0.3% and daily vol of 3%, this is a `(0.003)² / (0.03)² = 1%`
+   bias per day — small but systematic.
+
+2. **Efficiency:** close-to-close estimators have the highest sampling variance
+   among OHLCV estimators. Rogers & Satchell (1991) and Yang & Zhang (2000) show
+   that OHLCV estimators can achieve the same precision with 5–8× fewer bars.
+   For a vol-targeted strategy, higher-precision vol estimation means more accurate
+   position sizing — closer to the 20% target.
+
+The **Rogers-Satchell (RS)** estimator: `σ²_RS = mean(h·(h−c) + l·(l−c))` where
+`h/l/c = log(high/open), log(low/open), log(close/open)`. The **Yang-Zhang (YZ)**
+estimator adds a correction for opening gaps. Both are unbiased under drift and
+more efficient than close-to-close.
+
+### Hypothesis
+The current close-to-close estimator systematically *over-estimates* vol in strong-
+trend periods (positive mean) because the squared mean return inflates the variance
+estimate. Replacing with the Rogers-Satchell estimator reduces position over-sizing
+in trending periods and improves realized-vol-to-target tracking error (from Study
+VV's framework). **Prior:** the bias is expected to be small in a 720h window
+(the daily drift contribution is squared, hence ≈ 1% bias); the efficiency
+improvement may be more meaningful in short-vol-window versions (Study VV's 168h
+optimal).
+
+### Mechanism
+Implement `realized_vol_rs(highs, lows, opens, closes, lb)` using the RS formula;
+implement `realized_vol_yz(highs, lows, opens, closes, lb)` using the YZ formula
+(which corrects for opening jumps). Compare to the existing close-to-close over
+the full backtest:
+- Correlation between RS and close-to-close estimates (expected: high, ~0.95).
+- Mean bias (RS − close-to-close) in trending periods (BTC positive 30d return).
+- Realized-vol tracking error (how closely does the strategy achieve 20% when
+  using RS vs. close-to-close as the denominator?).
+- Net Sharpe comparison between the three estimators.
+
+### Files (research only)
+- `analysis/research/research_vol_estimator.py` — RS and YZ implementation,
+  bias comparison, tracking error, net Sharpe comparison; writeup
+  `analysis/research_vol_estimator.md`.
+
+### Falsification / acceptance bar
+- **Bias quantification required:** the mean (RS − close-to-close) must be
+  computed conditional on trending and mean-reverting periods; even if < 1%,
+  state it explicitly.
+- **Net Sharpe improvement ≥ 0.02:** if the RS estimator does not improve net
+  Sharpe by ≥ 0.02 (despite better tracking), the gain is practically negligible
+  at the current rebalance frequency — refute as *too small to justify complexity*.
+- **Adopt** only if net Sharpe improvement is ≥ 0.02 AND confirmed under purged
+  OOS. The RS implementation adds high/low OHLCV inputs (already in the cache);
+  it does not add new data requirements.
+
+---
+
+## Study AAA — Maintenance-gap bias correction in the hourly vol estimator
+
+### Why (research grounding)
+Bybit undergoes scheduled maintenance approximately once per month (30–60
+minutes), during which the OHLCV bar for that hour shows zero volume and zero
+return (or a gap). The Study QQ (data quality audit) will identify these bars.
+But beyond identification, there is a statistical problem: the vol estimator
+sees a 0% return bar during maintenance, which *underestimates* realised vol
+for that period. If there is actual unobserved price movement during the
+maintenance window (which occurs — the price can move substantially while Bybit
+is offline, visible on other exchanges), the vol estimator is biased downward
+during these periods, causing the strategy to *over-size* positions immediately
+after a maintenance window.
+
+This is distinct from Study QQ (which identifies outliers) and Study ZZ (which
+addresses the estimator's mathematical form). This study specifically asks: does
+the maintenance gap bias cause a measurable post-maintenance IS increase or a
+measurable over-sizing event in the backtest?
+
+### Hypothesis
+Maintenance-window bars (zero-return, zero-volume) create a downward bias in
+the trailing 720h vol estimate of approximately 1/(720) × typical_vol per
+maintenance event — a very small effect at the 720h scale but potentially
+meaningful at shorter vol windows (168h). Post-maintenance bars have higher-
+than-expected IS due to resumed price discovery. **Prior:** the effect is expected
+to be negligible at the 720h scale but may matter for the 168h vol window
+(Study VV's potential optimum).
+
+### Mechanism
+Step 1: identify maintenance bars using the zero-volume heuristic from Study QQ.
+Step 2: quantify the vol estimate bias introduced by each zero-return bar at
+`lb ∈ {168, 336, 720}` hours.
+Step 3: test whether the position size on the bar immediately following each
+maintenance period is unusually large (IS > median IS by > 1σ in the executions
+log). Step 4: propose a correction: replace zero-return maintenance bars with
+the interquartile range (IQR) of the surrounding bars as an imputed vol estimate.
+
+### Files (research only)
+- `analysis/research/research_maintenance_gap.py` — maintenance bar detection,
+  vol bias estimate, post-maintenance IS check, imputation effect; writeup
+  `analysis/research_maintenance_gap.md`.
+
+### Falsification / acceptance bar
+- **Data availability:** if Bybit's maintenance schedule is not inferable from
+  the OHLCV data alone (some maintenance windows produce filled bars via
+  interpolation), the study is limited to the zero-volume proxy — flag this.
+- **Bias is trivial at 720h:** if the vol bias at 720h < 0.5%, classify as
+  **negligible at deployment scale** and recommend no correction for the
+  default configuration. If the bias > 0.5% *and* post-maintenance IS is
+  significantly elevated, recommend the imputation correction.
+- **Short-window implication:** if the effect is ≥ 1% bias at 168h (the potential
+  Study VV optimum), this is a reason to *not* adopt the 168h vol window without
+  the maintenance-bar imputation.
+
+## Sources (this round)
+- Rogers-Satchell (1991) OHLC vol estimator: <https://www.risk.net/journal-of-derivatives/1506285/estimating-variance-from-high-low-and-closing-prices>
+- Yang-Zhang (2000) drift-independent vol estimation: <https://www.tandfonline.com/doi/abs/10.3905/jod.2000.319096>
+- Exchange maintenance and price discovery gaps: practitioner / Bybit support docs
