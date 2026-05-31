@@ -10,6 +10,7 @@ ccxt is imported at module load; the whole module skips cleanly if it's absent.
 """
 import os
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("ccxt")
@@ -85,3 +86,39 @@ def test_historical_fetch_rejects_non_advancing_pages(tmp_path, monkeypatch):
 def test_live_fetch_rejects_invalid_limit(tmp_path, limit):
     with pytest.raises(ValueError, match="limit"):
         _manager(tmp_path, object()).fetch_live_ohlcv(limit=limit)
+
+
+def test_historical_fetch_rejects_invalid_exchange_candles(tmp_path, monkeypatch):
+    class Exchange:
+        rateLimit = 0
+
+        def parse_timeframe(self, timeframe):
+            return 3600
+
+        def fetch_ohlcv(self, symbol, timeframe, since, limit):
+            return [[since + 3_600_000, 1, 0.5, 1, 1, 1]]
+
+    monkeypatch.setattr("core.data_manager.time.sleep", lambda _: None)
+    with pytest.raises(RuntimeError, match="after 1 attempts"):
+        _manager(tmp_path, Exchange()).fetch_historical_ohlcv(max_retries=1)
+
+
+def test_historical_fetch_rejects_invalid_cache(tmp_path):
+    dm = _manager(tmp_path, object())
+    filename = dm.get_clean_filename("BTC/USDT", "1h", "2025-01-01", "2026-05-01")
+    frame = pd.DataFrame(
+        {"open": [1], "high": [1], "low": [1], "close": [0], "volume": [1]},
+        index=pd.DatetimeIndex(["2025-01-01"], name="timestamp"),
+    )
+    frame.to_csv(tmp_path / filename)
+
+    with pytest.raises(ValueError, match="invalid OHLCV"):
+        dm.fetch_historical_ohlcv()
+
+
+def test_live_fetch_returns_none_for_invalid_candles(tmp_path):
+    class Exchange:
+        def fetch_ohlcv(self, symbol, timeframe, limit):
+            return [[1_700_000_000_000, 1, 1, 1, float("nan"), 1]]
+
+    assert _manager(tmp_path, Exchange()).fetch_live_ohlcv() is None

@@ -1,4 +1,5 @@
 import os
+import numpy as np
 import pandas as pd
 import ccxt
 from datetime import datetime, timezone
@@ -10,6 +11,38 @@ MAX_HISTORY_DAYS = 3650
 MAX_RETRIES = 10
 MAX_PAGES = 10_000
 MAX_LIVE_LIMIT = 1000
+OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+
+
+def _validate_ohlcv(df, source):
+    """Reject malformed candles before strategy code or the cache sees them."""
+    missing = [column for column in OHLCV_COLUMNS if column not in df.columns]
+    if missing:
+        raise ValueError(f"{source} missing OHLCV column(s): {missing}")
+    if not isinstance(df.index, pd.DatetimeIndex) or df.index.isna().any():
+        raise ValueError(f"{source} contains invalid timestamps")
+    values = df[OHLCV_COLUMNS].apply(pd.to_numeric, errors="coerce")
+    prices = values[["open", "high", "low", "close"]]
+    invalid = (
+        ~np.isfinite(values).all(axis=1)
+        | (prices <= 0).any(axis=1)
+        | (values["volume"] < 0)
+        | (values["high"] < prices[["open", "low", "close"]].max(axis=1))
+        | (values["low"] > prices[["open", "high", "close"]].min(axis=1))
+    )
+    if invalid.any():
+        raise ValueError(f"{source} contains {int(invalid.sum())} invalid OHLCV row(s)")
+    return values
+
+
+def _frame_from_candles(candles, source):
+    try:
+        df = pd.DataFrame(candles, columns=["timestamp", *OHLCV_COLUMNS])
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", errors="coerce")
+        df.set_index("timestamp", inplace=True)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{source} contains malformed OHLCV rows") from exc
+    return _validate_ohlcv(df, source)
 
 
 class DataManager:
@@ -58,12 +91,13 @@ class DataManager:
             print(f"Loading {symbol} {timeframe} data from local cache: {filepath}")
             df = pd.read_csv(filepath, parse_dates=['timestamp'], index_col='timestamp')
             # Ensure index is datetime
-            df.index = pd.to_datetime(df.index)
-            return df
+            df.index = pd.to_datetime(df.index, errors="coerce")
+            return _validate_ohlcv(df, f"cache {filepath}")
 
         print(f"Downloading historical data for {symbol} ({timeframe}) from CCXT...")
-        all_candles = []
+        all_pages = []
         current_ms = start_ms
+        end_timestamp = pd.Timestamp(end_ms, unit="ms")
         pages = 0
         retries = 0
 
@@ -79,17 +113,16 @@ class DataManager:
                 retries = 0
                 if not candles:
                     break
+                page = _frame_from_candles(candles, f"fetch {symbol} {timeframe}")
                 pages += 1
                 if pages > MAX_PAGES:
                     raise ValueError(f"OHLCV pagination exceeded {MAX_PAGES} pages")
 
                 # Check the last candle timestamp
-                last_ms = candles[-1][0]
+                last_ms = int(page.index[-1].timestamp() * 1000)
 
                 # Add candles that are within our target end date
-                for c in candles:
-                    if c[0] <= end_ms:
-                        all_candles.append(c)
+                all_pages.append(page.loc[page.index <= end_timestamp])
 
                 # If we're not moving forward, break to avoid infinite loop
                 if last_ms <= current_ms:
@@ -108,14 +141,12 @@ class DataManager:
                 print(f"Error fetching OHLCV from CCXT: {e}")
                 time.sleep(2)
 
-        if not all_candles:
+        if not all_pages:
             raise ValueError(f"No historical data could be retrieved for {symbol} in the given range.")
 
-        # Create DataFrame
-        # CCXT returns: [timestamp, open, high, low, close, volume]
-        df = pd.DataFrame(all_candles, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-        df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
-        df.set_index('timestamp', inplace=True)
+        df = pd.concat(all_pages)
+        if df.empty:
+            raise ValueError(f"No historical data could be retrieved for {symbol} in the given range.")
 
         # Drop duplicates
         df = df[~df.index.duplicated(keep='first')]
@@ -135,10 +166,7 @@ class DataManager:
             raise ValueError(f"limit must be between 1 and {MAX_LIVE_LIMIT}")
         try:
             candles = self.exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
-            df = pd.DataFrame(candles, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-            df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
-            df.set_index('timestamp', inplace=True)
-            return df
+            return _frame_from_candles(candles, f"live fetch {symbol} {timeframe}")
         except Exception as e:
             print(f"Error fetching live OHLCV for {symbol}: {e}")
             return None
