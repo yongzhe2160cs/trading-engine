@@ -1482,3 +1482,134 @@ Sharpe, max-DD, and rolling Sharpe variance.
 - Conditional skewness in asset pricing / Harvey & Siddique (2000, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00247>
 - Bayesian model averaging overview / Hoeting et al. (1999): <https://www.tandfonline.com/doi/abs/10.1080/01621459.1999.10473853>
 - The Statistics of Sharpe Ratios / Lo (2002): <https://www.pm-research.com/content/iijfandd/18/4/36>
+
+---
+
+## Study V — Cross-exchange funding divergence as a positioning-crowdedness gate
+
+### Why (research grounding)
+Study F (absolute funding-extreme gate) triggers when Bybit funding is extreme in
+*level* — but Bybit and Binance, the two dominant perp venues, frequently diverge
+in funding rate even when neither is extreme. This divergence is a direct proxy for
+**localised positioning imbalance**: when Bybit funding > Binance funding by a
+material margin (e.g., >3 bps per 8h interval for ≥3 consecutive payments), longs
+are crowded on Bybit relative to Binance. Arbitrageurs eventually flatten the
+difference through cross-venue positions — and the forced unwind of the crowded
+venue often triggers a short-term adverse return for the direction of the crowding.
+
+The project already downloads Binance Vision funding via a keyless downloader
+(memory `new_data_sources`). The raw differential is therefore computable without
+new data infra. Crypto practitioners at BlockScholes and Paradigm routinely monitor
+cross-venue basis as a positioning-crowdedness signal distinct from the absolute
+level.
+
+This is mechanistically distinct from Study F: Study F gates on *level* (both
+venues extreme simultaneously = market-wide crowding); Study V gates on
+*differential* (venue-specific crowding, even when absolute levels are moderate).
+The two can be combined additively.
+
+### Hypothesis
+A sustained Bybit-minus-Binance funding differential greater than `+δ` bps for
+the previous `k` consecutive 8h intervals (longs crowded on Bybit) predicts a
+negative excess return over the following 8–24h for the affected asset. Conversely,
+`−δ` predicts positive excess return (shorts crowded, squeeze risk). **Prior:** the
+carry paper (refuted, memory `new_data_sources`) ruled out funding *level* as an
+alpha source; the *differential* is a different test — refutation should be expected
+but the mechanism is cleaner. Expected outcome: p-value marginal at 0.05–0.15 after
+HAC correction.
+
+### Mechanism
+Compute `diff_bps[t] = funding_bybit[t] − funding_binance[t]` per asset, per 8h
+interval. Gate: if `diff_bps` > `δ` for ≥ `k` consecutive intervals, flag as
+"Bybit-crowded-long"; reduce TSMOM longs for that asset by 50%. Mirror for shorts.
+Sweep `δ ∈ {1, 2, 3, 5}` bps and `k ∈ {2, 3, 5}`.
+
+Cross-validate the gate's predictive power using purged CV (OOS window ≥ 6 months);
+the gate must not coincide mechanically with absolute-funding extremes (partial
+correlation check vs Study F trigger).
+
+### Files (research only)
+- `analysis/research/research_funding_divergence.py` — load Bybit funding from
+  `live/metrics.py` SQLite (or the cache) and Binance Vision funding from the
+  existing downloader; compute differential; run the HAC regression + backtest;
+  writeup `analysis/research_funding_divergence.md`.
+
+### Falsification / acceptance bar
+- **Independence from Study F:** `corr(diff_bps, abs_funding_bybit)` < 0.6 over
+  the full sample — if higher, this is just a noisier version of Study F; refute.
+- **HAC regression:** Newey-West slope of `diff_bps[t]` on `next_8h_return[t]` must
+  be significant at p < 0.10 per asset; aggregate across assets using a
+  Fisher combined p-value. If no asset clears p < 0.15, refute.
+- **Live data required:** if the Binance Vision funding cache does not have
+  sufficient history (< 12 months per asset), flag the data gap and defer — do not
+  fit on fewer than 1,000 funding observations per asset.
+
+---
+
+## Study W — Micro-price order-book imbalance for maker entry timing
+
+### Why (research grounding)
+The maker-first rebalance path (`execution/broker.py`, PRs #120/#168) quotes to the
+live best bid or best ask and re-quotes unfilled remainder. The current quoting
+target is the **mid** or **near side** — it does not incorporate *order book depth*.
+The **micro-price** (`= (ask_qty·bid + bid_qty·ask) / (bid_qty + ask_qty)`) weights
+the mid by depth: a book with 10× more bid volume than ask volume has a micro-price
+materially *below* the arithmetic mid, predicting short-term downward pressure (the
+ask side is thin and will move up on any buy pressure). Quoting *toward* micro-price
+rather than the mid or near side should:
+1. Improve fill rates on the favored side (quote closer to where price is drifting).
+2. Reduce adverse selection (avoid posting aggressive limit orders into a book that
+   is about to move against the order).
+
+This is the Stoikov (2009) market-maker framework applied to a taker (the TSMOM
+daemon is a slow directional trader, not a MM, but the same depth-weighting applies
+to entry timing). Crypto HFT firms routinely use 5-level order-book imbalance as
+the cheapest short-horizon alpha; a daily rebalancer can benefit at a much coarser
+level.
+
+### Hypothesis
+Using micro-price as the quoting reference (instead of mid) improves **maker fill
+rate** (fraction of orders filled without fallback to taker) by ≥3 percentage
+points and reduces realised implementation shortfall per order by ≥1 bps,
+measured in the `executions` table. **Prior:** the fill improvement is expected to
+be small for a low-urgency daily rebalancer (the book depth changes faster than the
+rebalance cycle) — the test may find the effect is statistically insignificant at
+the order count available in live data; in that case, the research uses simulated
+order-book replay.
+
+### Mechanism
+At rebalance time, request the 5-level order book snapshot (`execution/broker.py`
+`fetch_order_book`). Compute `micro_price = (ask_vol_1·bid_1 + bid_vol_1·ask_1) /
+(bid_vol_1 + ask_vol_1)` (level-1 sufficient; extend to L5 if available).
+Quoting rule: if `micro_price > mid`, the book leans ask-light → post limit buy at
+`micro_price − ε` (closer to ask than the mid quote); if `micro_price < mid`, post
+limit sell at `micro_price + ε`.
+
+Back-test using the recorded tick data in the executions SQLite (Study Q
+infrastructure); if live order-book history is insufficient, use Binance Vision
+L2 snapshots as a proxy with a disclaimer.
+
+### Files (research only)
+- `analysis/research/research_microprice.py` — replay the `executions` log with
+  both the current mid-quoting rule and the micro-price rule; estimate fill rate
+  improvement and IS improvement; also validate micro-price as a ≤5-minute return
+  predictor (the fundamental claim); writeup `analysis/research_microprice.md`.
+
+### Falsification / acceptance bar
+- **Predictive validity first:** regress `next_5m_return` on `(micro_price − mid)/mid`
+  using all available order-book snapshots; Newey-West p < 0.05 at the 1m horizon
+  required. If not, micro-price carries no signal at our timescale — refute.
+- **Fill-rate improvement ≥3 pp:** if the replay shows < 3 pp improvement in fill
+  rate, the benefit is smaller than noise in the order-routing logic — refute as
+  *not worth the complexity*.
+- **No extra latency budget:** the order-book fetch must be a single additional API
+  call per rebalance (we already call `best_quote`; a full L2 snapshot is ~1 RTT
+  more). If the Bybit API rate-limit is binding at current rebalance frequency,
+  flag and defer.
+- **Adopt** only if both predictive validity and fill-rate bar are met, confirmed
+  on OOS data (last 3 months of live execution logs strictly held out).
+
+## Sources (this round)
+- Cross-venue funding divergence / basis (BlockScholes perspective): <https://www.blockscholes.com/crypto-volatility-101>
+- Micro-price and order book imbalance (Stoikov 2009, extended): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=1393472>
+- Order book imbalance as a HF predictor (Cont, Kukanov & Stoikov 2013): <https://www.jstor.org/stable/43304866>
