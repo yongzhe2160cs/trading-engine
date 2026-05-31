@@ -3822,3 +3822,136 @@ maker-first path should switch to taker in those regimes automatically.
 - Brinson-Hood-Beebower attribution (1986): <https://www.cfainstitute.org/en/research/financial-analysts-journal/1986/determinants-of-portfolio-performance>
 - Maker vs. taker fill rate in crypto / Bybit execution docs: practitioner reference
 - Limit order fill rates and adverse selection / Glosten & Milgrom (1985): <https://www.sciencedirect.com/science/article/pii/0304405X85900443>
+
+---
+
+## Study FFF — Statistical power analysis for live alpha monitoring
+
+### Why (research grounding)
+Study P (live alpha-decay monitor) and Study KK (CUSUM sequential test) are
+diagnostic tools for detecting when the live strategy has entered a "no-edge"
+regime. But neither answers the prescriptive question: **how many days of live
+trading data are needed before a "continue vs. stop" decision has acceptable
+statistical power?**
+
+This is a **Type I / Type II error tradeoff analysis**:
+- Type I error (false negative): stopping a still-profitable strategy because
+  early live data looks bad by chance.
+- Type II error (false positive): continuing a dead strategy because early live
+  data looks good by chance.
+
+For fat-tailed returns (kurtosis=25, as in the deployed TSMOM book), the required
+sample size for a given power is *much larger* than the Gaussian approximation
+implies — the same kurtosis that widens the Sharpe CI (Study BB) makes the
+live monitoring decisions uncertain for longer. This study computes, for a given
+`(α, β, true_Sharpe, null_Sharpe)` specification, the minimum live trading days
+required for reliable monitoring.
+
+References: Lo (2002) "The Statistics of Sharpe Ratios" (derives the required
+observation window for a given precision); Stein (1956) on the difficulty of
+estimating expected returns from short samples; Cohen (1988) on statistical power
+analysis.
+
+### Hypothesis
+Under the fitted fat-tailed return distribution (Student-t from Study FF), the
+minimum live history for a 90% power test at α=0.05 (H0: Sharpe=0; H1: Sharpe=1.35)
+is approximately 180–360 days — substantially more than the Gaussian 60–90 day
+estimate. This implies the live strategy must run for at least 6–12 months before
+a "the edge is gone" conclusion is statistically defensible. **Prior:** fat tails
+increase the required sample by the kurtosis-inflation factor (`~√(1 + kurtosis/4)`);
+for kurtosis=25, the factor is ~2.5×.
+
+### Mechanism
+Using the fitted Student-t distribution from Study FF:
+1. Parameterize the power analysis: `α ∈ {0.01, 0.05, 0.10}`,
+   `β ∈ {0.80, 0.90, 0.95}`, `true_Sharpe ∈ {0.5, 1.0, 1.35, 2.0}`.
+2. For each combination, use Monte Carlo (10,000 simulated paths from the fitted
+   distribution) to compute the minimum N days where the t-test of
+   `H0: mean_return = 0` rejects at level α with probability β.
+3. Compare to the Gaussian approximation (`N_gauss = ((z_α + z_β) / Sharpe)²`).
+4. Report as a `(α, β, N_required_fattail, N_required_gaussian)` table.
+
+Bonus: compute the **sequential power** — if the CUSUM test (Study KK) is used
+instead of a fixed-N t-test, how does the expected detection delay compare to
+the fixed-N approach?
+
+### Files (research only)
+- `analysis/research/research_power_analysis.py` — Monte Carlo power analysis,
+  fat-tail vs. Gaussian comparison, sequential power supplement; writeup
+  `analysis/research_power_analysis.md`.
+
+### Falsification / acceptance bar
+- **Coverage test:** simulate 1,000 paths under the null (Sharpe=0); the test
+  must reject in ≤ α × 1,000 cases. Assert this before reporting power estimates.
+- **Deliverable:** a table showing `N_required` for the primary
+  `(α=0.05, β=0.90, true_Sharpe=1.35)` case under the fitted distribution and
+  under Gaussian. The table is directly usable as a "minimum monitoring period"
+  guideline in the deployment documentation.
+
+---
+
+## Study GGG — Correlation-regime-adaptive allocation (equal-weight vs. max-div switching)
+
+### Why (research grounding)
+Study Z (Maximum Diversification portfolio) found that max-div can improve on
+equal-weight in moderate-to-high correlation regimes. Study J (HRP) found HRP
+is competitive in low-correlation regimes. The allocation choice currently is
+static: equal-weight always. But both max-div and HRP converge *to* equal-weight
+when correlations are zero — so in low-correlation regimes, the choice is irrelevant.
+The regime where the choice *matters* is the high-correlation regime (ρ > 0.5
+between BTC/ETH/SOL), where max-div would under-weight the highest-corr asset.
+
+This study tests a **dynamic switching rule**: use equal-weight when the pairwise
+correlation average `ρ̄ < 0.4`, use max-div when `ρ̄ ≥ 0.4`. The threshold is
+motivated by the Study Z finding (the diversification benefit of max-div vs. equal
+only materialises when correlations are high). The switching rule adds a single
+parameter (the threshold) and requires only the rolling covariance matrix (already
+computed for the correlation and min-var overlays).
+
+This is distinct from the correlation overlay (which *reduces gross exposure* in
+high-corr regimes) and from Study Z (which uses max-div *always*). It is an
+*adaptive allocation policy* that uses the regime to select the allocation method.
+
+### Hypothesis
+The dynamic switching rule achieves higher net Sharpe than either equal-weight
+or max-div alone because: (a) in low-corr regimes, equal-weight is as good as
+max-div and uses less computation / has no estimation error; (b) in high-corr
+regimes, max-div reduces over-weighting the most-correlated (highest-risk) asset.
+**Prior:** the improvement is expected to be modest (0.02–0.08 Sharpe) since the
+correlation regime switches slowly and the allocation difference between equal-
+weight and max-div is small at typical crypto correlations.
+
+### Mechanism
+At each rebalance, compute `ρ̄[t]` = mean of pairwise Pearson correlations over
+the trailing 720h window (BTC-ETH, BTC-SOL, ETH-SOL). If `ρ̄[t] < threshold`,
+use equal-weight; else use max-div weights from Study Z's implementation. Sweep
+`threshold ∈ {0.3, 0.4, 0.5, 0.6}`. Compare gross Sharpe, net Sharpe, and turnover
+to always-equal-weight and always-max-div.
+
+Report how often the switching rule activates (what fraction of bars are in
+"high-corr → max-div" mode) and whether this fraction clusters in time (it should
+— correlation regimes are persistent).
+
+### Files (research only)
+- `analysis/research/research_adaptive_allocation.py` — requires Study Z's
+  `_max_diversification` implementation; switching rule backtest; writeup
+  `analysis/research_adaptive_allocation.md`.
+- **Dependency on Study Z:** if `_max_diversification` is not yet in
+  `analysis/portfolio_opt.py`, implement it in this research script first.
+
+### Falsification / acceptance bar
+- **Improvement over both baselines required:** the switching rule must achieve
+  net Sharpe ≥ max(equal-weight net Sharpe, max-div net Sharpe) + 0.02 under
+  purged OOS. If it falls between the two baselines, it's just a weighted average
+  and not a genuine adaptive improvement — refute.
+- **Regime persistence check:** the mean duration of "high-corr" regimes must be
+  ≥ 5 days for the switching rule to make practical sense (sub-5-day regime
+  oscillation would create excessive turnover). Report the regime durations.
+- **Adopt** only if the Sharpe improvement ≥ 0.02, the correlation persistence
+  condition is met, and the additional turnover from allocation switching does not
+  exceed 20% of total strategy turnover.
+
+## Sources (this round)
+- Statistical power / Cohen (1988) Statistical Power Analysis for the Behavioral Sciences
+- Lo (2002) "The Statistics of Sharpe Ratios": <https://www.pm-research.com/content/iijfandd/18/4/36>
+- Correlation-regime-adaptive allocation (practitioner): AQR multi-asset trend following
