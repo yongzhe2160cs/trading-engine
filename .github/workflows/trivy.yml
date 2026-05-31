@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       # Fast static scan of the Dockerfile for misconfigurations (no build).
       - name: Trivy — Dockerfile misconfig
@@ -50,11 +50,11 @@ jobs:
           exit-code: "1"
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Build the image (reusing the shared GHA layer cache from docker.yml).
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
