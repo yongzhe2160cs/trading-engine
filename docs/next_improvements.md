@@ -5221,3 +5221,113 @@ crowding proxy from Study MMM (they may be measuring the same phenomenon).
 - Circuit breaker calibration (practitioner): Basel Committee stress testing guidelines
 - Perpetual futures basis mechanics / Deribit / FTX Academy: practitioner reference
 - Basis persistence and momentum crowding / Makarov & Schoar (2020, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X20301064>
+
+---
+
+## Study EEEE — Universe subset test: is the 3-asset book optimal?
+
+### Why (research grounding)
+The deployed strategy uses three assets: BTC, ETH, SOL. The universe-widening
+study was refuted for a *broader* set of assets. But there is a separate question:
+within the current 3-asset book, is each asset genuinely contributing to performance,
+or is one of them a drag that would improve the book if removed?
+
+The effective number of bets (Study RRR) and component VaR (Study WWW) provide
+asset-level diagnostic metrics. But they do not directly answer: "Does the 3-asset
+combination outperform every 2-asset subset?" This universe-*narrowing* test is
+the inverse of universe widening and has not been done.
+
+The natural subsets to test are:
+- **BTC + ETH only** (highest market-cap assets, most liquid): removes SOL's
+  higher vol and potential concentration risk.
+- **BTC + SOL only** (highest vol divergence): tests whether the high-vol/low-corr
+  SOL contributes diversification.
+- **ETH + SOL only** (non-BTC book): tests if BTC's lower momentum alpha is
+  dragging down the book.
+
+### Hypothesis
+The 3-asset combination has the highest Sharpe among all 2- and 3-asset subsets,
+because each asset provides genuine diversification (consistent with Study PP's
+signal independence finding and Study RRR's N_eff ≈ 2.5). **Prior:** the FLAM
+(Study NN) predicts `Sharpe ∝ √N`, so 3 assets should beat any 2-asset subset
+by a factor of `√3/√2 ≈ 1.22`. The question is whether any specific 2-asset
+combination beats the 3-asset book due to better pairwise correlation structure.
+
+### Mechanism
+Run `run_portfolio_backtest` for each subset: {BTC,ETH,SOL}, {BTC,ETH},
+{BTC,SOL}, {ETH,SOL}. For each, use equal-weight within the subset. Compare
+Sharpe, max-DD, and net Sharpe (accounting for the different number of positions
+and therefore different total transaction costs).
+
+Also compute the bootstrap CI (Study BB) on the Sharpe difference between the
+3-asset book and the best-performing 2-asset subset to test whether the difference
+is statistically significant.
+
+### Files (research only)
+- `analysis/research/research_universe_subset.py` — four-way backtest comparison,
+  bootstrap CI on Sharpe difference; writeup `analysis/research_universe_subset.md`.
+
+### Falsification / acceptance bar
+- **If any 2-asset subset beats 3-asset by ≥ 0.10 Sharpe at 68% CI:** the third
+  asset is a drag; escalate as a universe revision finding and specify which asset
+  to drop.
+- **If 3-asset book dominates (expected):** report this as a positive finding —
+  all three assets contribute and the universe selection is validated.
+- **Adopt:** no change if the 3-asset book is optimal; if a 2-asset subset beats
+  it, the study would initiate a universe revision proposal (separate from the
+  refuted universe-widening studies).
+
+---
+
+## Study FFFF — Hourly vs. daily OHLCV resolution: are hourly bars necessary?
+
+### Why (research grounding)
+The backtest engine and data pipeline use **1-hour OHLCV** bars. This requires
+24× more data than daily bars, 24× more storage, and 24× more computation per
+backtest run. For the deployed signal (720h = 30 daily bars):
+
+- **Signal computation:** `sign(sum_h log_return_h)` over 720 hours ≡ `sign(sum_d log_return_d)` over 30 daily bars (for a pure close-to-close signal). *Identical.*
+- **Vol estimation:** `std(log_return_h) × √24` vs. `std(log_return_d)`. Different — the 24-hour aggregation loses intraday vol information (vol is not constant within a day). The Rogers-Satchell estimator (Study ZZ) uses high/low/open/close within each bar, but if bars are 24h, intraday extremes are captured in the daily high and low.
+- **Rebalance simulation:** if rebalancing is done daily (once per 24 bars at hourly resolution), switching to daily bars only changes when the cost is applied — the same cost.
+
+The hypothesis is that daily OHLCV bars with OHLC vol estimation (Rogers-Satchell)
+are a sufficient resolution for the backtest, and the hourly resolution is
+unnecessary overhead. If true, the backtest could run 24× faster.
+
+### Hypothesis
+The daily-bar backtest (with OHLC vol from Rogers-Satchell) produces a Sharpe
+within 0.05 of the hourly-bar backtest, confirming that hourly resolution is not
+necessary for this strategy's signal and risk estimation. **Prior:** the 720h
+signal is a 30-day trailing return signal; at 24h resolution, the marginal
+information from each hour is 1/720 of the total — small. The vol estimation
+difference is more significant (daily bars miss intraday spikes) but the OHLC
+estimator partially compensates.
+
+### Mechanism
+Run the full portfolio backtest using daily OHLCV bars (aggregated from the hourly
+cache: daily high = max(hourly high), daily low = min(hourly low), daily close =
+last hourly close, daily volume = sum). Use the Rogers-Satchell vol estimator
+on daily bars (from Study ZZ). Compare: gross Sharpe, net Sharpe, max-DD,
+lookback (30 daily bars = 720h), and the per-run compute time.
+
+### Files (research only)
+- `analysis/research/research_daily_vs_hourly.py` — daily aggregation from hourly
+  cache, parallel backtest runs, comparison table; writeup
+  `analysis/research_daily_vs_hourly.md`.
+
+### Falsification / acceptance bar
+- **Sharpe within 0.05:** if the daily-bar Sharpe is within 0.05 of the hourly-bar
+  Sharpe, conclude that hourly resolution is unnecessary for this strategy and
+  recommend switching the backtest to daily OHLCV for research efficiency.
+- **Max-DD within 2 percentage points:** the drawdown profile must also match; if
+  daily bars significantly under/over-estimate drawdowns, the vol estimator is
+  inadequate at daily resolution.
+- **Adopt (backtest efficiency):** if the resolution is equivalent, downgrade the
+  backtest to daily resolution for all future research studies (the live daemon
+  continues using hourly for execution precision). This does not change the
+  production system.
+
+## Sources (this round)
+- Universe selection and narrowing / Grinold & Kahn (Active Portfolio Management): practitioner reference
+- Temporal aggregation and volatility estimation / Barndorff-Nielsen & Shephard (2002): <https://www.jstor.org/stable/3088799>
+- Rogers-Satchell (1991) daily OHLC vol estimator: cited in Study ZZ
