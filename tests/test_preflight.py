@@ -189,3 +189,26 @@ def test_assert_preflight_logs_noncritical_warning(monkeypatch):
     monkeypatch.setattr(pf, "run_preflight", lambda broker, **kw: crafted)
     out = assert_preflight(MockBroker())
     assert out == crafted  # no critical failure → no raise
+
+
+# --------------------------------------------------------------------------- #
+# UNKNOWN exchange state must FAIL the stuck-position gate, not pass it.
+# Regression: get_position returns None on API error → false green (cf #175/#250).
+# --------------------------------------------------------------------------- #
+from execution.broker import PositionQuery, PositionStatus  # noqa: E402
+
+
+class _UnknownStateBroker(MockBroker):
+    def get_position_state(self, sym):
+        return PositionQuery(PositionStatus.UNKNOWN, error="position api flaky")
+
+    def get_position(self, sym):  # pragma: no cover - must not be used
+        raise AssertionError("get_position must not be used when get_position_state exists")
+
+
+def test_unknown_position_state_fails_stuck_check(monkeypatch):
+    monkeypatch.setattr(pf, "API_KEY", "k")
+    monkeypatch.setattr(pf, "API_SECRET", "s")
+    results = run_preflight(_UnknownStateBroker(equity=5_000.0), symbols=["BTC/USDT:USDT"])
+    r = _result(results, "no_stuck_positions")
+    assert not r.passed and "unreadable" in r.detail

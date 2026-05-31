@@ -27,7 +27,7 @@ from config.settings import (
     API_SECRET,
 )
 from config.validate import validate_config
-from live.reconcile import _exchange_side, _exchange_size
+from live.reconcile import _exchange_side, _exchange_size, _query_position
 from live.state import load_state
 from utils.logger import get_logger
 
@@ -134,10 +134,17 @@ def run_preflight(
     orphans, managed = [], []
     query_failed = None
     for sym in symbols:
+        # ``get_position`` returns ``None`` for BOTH a flat book and an API
+        # error, so the bare call would read an unreadable exchange as "no
+        # position" — a false green on this safety gate. ``_query_position``
+        # surfaces the error as "unknown" so we fail the check and block start.
         try:
-            live = broker.get_position(sym)
+            status, live = _query_position(broker, sym)
         except Exception as e:
             query_failed = str(e)
+            break
+        if status == "unknown":
+            query_failed = "exchange position state unreadable (API error)"
             break
         if live is None:
             continue

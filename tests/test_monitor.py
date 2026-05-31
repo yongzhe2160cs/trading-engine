@@ -209,3 +209,41 @@ class TestBuildBrokerAndCli:
             mon_mod.time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt)
         )
         assert mon_mod.main(["--interval", "1", "--no-broker"]) == 0
+
+
+# --------------------------------------------------------------------------- #
+# UNKNOWN exchange state (API error) must read as "unreadable", not "flat".
+# Regression: get_position collapses an API error to None (cf PR #175/#250).
+# --------------------------------------------------------------------------- #
+from execution.broker import PositionQuery, PositionStatus  # noqa: E402
+
+
+class _StateBroker:
+    def __init__(self, states):
+        self.states = states
+
+    def get_position_state(self, sym):
+        return self.states.get(sym, PositionQuery(PositionStatus.CLOSED))
+
+    def get_position(self, sym):  # pragma: no cover - must not be used
+        raise AssertionError("get_position must not be used when get_position_state exists")
+
+
+def test_unknown_state_reported_not_flat(monkeypatch):
+    monkeypatch.setattr(mon_mod, "load_state", lambda: {"BTC/USDT:USDT": _pos("BTC/USDT:USDT")})
+    broker = _StateBroker({"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")})
+    mon = HealthMonitor(broker=broker, symbols=["BTC/USDT:USDT"])
+    c = mon.check_positions_match()
+    assert not c.ok
+    assert "unreadable" in c.detail and "exchange flat" not in c.detail
+
+
+def test_open_state_still_matches(monkeypatch):
+    monkeypatch.setattr(
+        mon_mod, "load_state", lambda: {"BTC/USDT:USDT": _pos("BTC/USDT:USDT", "long", 1.0)}
+    )
+    broker = _StateBroker(
+        {"BTC/USDT:USDT": PositionQuery(PositionStatus.OPEN, position={"side": "long", "contracts": 1.0})}
+    )
+    mon = HealthMonitor(broker=broker, symbols=["BTC/USDT:USDT"])
+    assert mon.check_positions_match().ok
