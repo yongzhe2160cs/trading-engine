@@ -333,3 +333,55 @@ class TestPortfolioHeatGuard:
         rm.register_position(_pos(size=1.0))
         rm.equity = 0.0
         assert rm.portfolio_heat == 0.0
+
+
+# ── circuit-breaker degenerate-equity guard ──────────────────────────────────
+#
+# The daily-loss and max-drawdown breakers divide by the day-start / peak
+# equity references. A corrupt restored snapshot or a zero-equity account can
+# leave those at 0; an *unguarded* divide would raise ZeroDivisionError inside
+# can_trade() — i.e. the circuit breaker, the thing that is supposed to protect
+# live money, would crash instead of returning a verdict (fail open). These
+# tests pin the fail-safe behaviour: no exception, breaker simply doesn't trip
+# on the un-computable ratio.
+
+
+class TestBreakerDegenerateEquityGuard:
+    def test_can_trade_with_zero_daily_start_does_not_raise(self):
+        rm = RiskManager(equity=10_000)
+        rm._daily_start = 0.0  # e.g. restored from a corrupt snapshot
+        ok, reason = rm.can_trade()  # must not raise ZeroDivisionError
+        assert ok is True and reason == ""
+
+    def test_can_trade_with_zero_peak_equity_does_not_raise(self):
+        rm = RiskManager(equity=10_000)
+        rm._peak_equity = 0.0
+        ok, reason = rm.can_trade()
+        assert ok is True and reason == ""
+
+    def test_can_trade_with_zero_equity_does_not_raise(self):
+        # Both references derive from equity; a fully zeroed account must still
+        # yield a clean (computable) verdict rather than crash.
+        rm = RiskManager(equity=0.0)
+        ok, reason = rm.can_trade()
+        assert isinstance(ok, bool)
+
+    def test_drawdown_property_zero_peak_returns_zero(self):
+        rm = RiskManager(equity=10_000)
+        rm._peak_equity = 0.0
+        assert rm.drawdown == 0.0
+
+    def test_daily_pnl_pct_zero_daily_start_returns_zero(self):
+        rm = RiskManager(equity=10_000)
+        rm._daily_start = 0.0
+        assert rm.daily_pnl_pct == 0.0
+
+    def test_real_daily_loss_still_trips_after_guard(self):
+        # Guard must not weaken a legitimate breaker: a real -5% day on a
+        # positive day-start still halts (max_daily_loss default 3%).
+        rp = RiskParams(max_daily_loss=0.03)
+        rm = RiskManager(params=rp, equity=10_000)
+        rm._daily_start = 10_000.0
+        rm.equity = 9_500.0  # -5%
+        ok, reason = rm.can_trade()
+        assert ok is False and reason == "daily loss limit"
