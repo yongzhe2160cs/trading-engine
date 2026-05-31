@@ -6618,3 +6618,103 @@ The indicator with the highest signal-to-noise ratio is the primary canary.
 - Calmar ratio optimization: practitioner reference
 - Early warning indicators / Borio & Lowe (2002): <https://www.bis.org/publ/work114.htm>
 - Leading indicators in systematic trading / practitioner: Winton Group risk management
+
+---
+
+## Study EEEEE — Missed rebalance cost analysis
+
+### Why (research grounding)
+The live daemon rebalances daily. System downtime (API error, server crash,
+network outage) could cause a rebalance to be missed entirely. Study FFF (power
+analysis) and Study CCCC (circuit breaker) cover planned pauses. This study
+covers *unintended* missed rebalances — how much P&L is lost when a rebalance
+fails to execute for 1, 2, or 3 consecutive days?
+
+The cost of a missed rebalance has two components:
+1. **Position drift:** the actual positions diverge from the target weights as
+   asset prices move. The next rebalance corrects this, but the interim drift
+   has a cost proportional to `|weight_deviation| × |price_move|`.
+2. **Signal flip missed:** if the signal flips direction during the missed
+   rebalance and the position stays wrong for 1-2 days, the cost is larger.
+
+Understanding the typical and worst-case cost of 1–3 missed rebalances informs:
+- The priority of implementing robust failure recovery in the daemon.
+- Whether a "catch-up rebalance" (rebalancing immediately when the daemon restarts)
+  is worth the extra transaction cost vs. waiting for the next scheduled time.
+
+### Mechanism
+Simulate missed rebalances: randomly remove 1, 2, or 3 consecutive rebalances
+from the backtest (N=1000 Monte Carlo trials of which days to miss). For each
+trial, compute the P&L difference vs. the full-rebalance baseline. Report the
+distribution: mean cost per missed day, 95th-percentile cost per missed day.
+
+Also compute the "signal-flip missed" rate: what fraction of missed-rebalance
+trials contain a signal flip (the most costly case)?
+
+### Files (research only)
+- `analysis/research/research_missed_rebalance.py` — Monte Carlo missed-
+  rebalance simulation, cost distribution; writeup
+  `analysis/research_missed_rebalance.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — operational risk study. The acceptance bar:
+  - Report the expected cost of one missed rebalance (in bps of AUM).
+  - Report the 95th-percentile cost (the bad-luck case).
+  - If 95th-percentile cost of 1 missed day > 30 bps of AUM, this is a high
+    operational risk — the daemon must have robust automatic recovery.
+
+---
+
+## Study FFFFF — Sobol global sensitivity analysis (multi-parameter importance ranking)
+
+### Why (research grounding)
+Prior studies (HH, VV, OO, TT) all sweep one parameter at a time, holding others
+fixed — a one-at-a-time (OAT) sensitivity analysis. OAT does not capture
+*interactions* between parameters (e.g., the vol-target and the fee assumption
+may interact: at high vol-target, the strategy generates more volume and reaches
+a higher fee tier — the Sharpe benefit of lower fees compounds with vol-target).
+
+**Sobol indices** (Saltelli et al. 2010) provide a variance-based global
+sensitivity measure that decomposes `Var(Sharpe)` into first-order indices
+(parameter main effects) and total-order indices (main effect + interactions).
+The parameter with the highest total-order index is the most important for the
+Sharpe's variability.
+
+For this project, the top parameters to include are: `{lookback_lb, target_vol,
+rebalance_hour, fee_bps, slippage_bps, vol_estimator_lb}`. With N=10,000 samples,
+the Sobol analysis would take ≈ 10,000 backtests to compute — feasible with
+a fast engine (Study FFFF showed the daily-bar engine is much faster).
+
+### Mechanism
+Define a 6-dimensional parameter space with realistic ranges:
+- `lookback_lb ∈ [168, 1008]` hours
+- `target_vol ∈ [0.10, 0.30]`
+- `rebalance_hour ∈ [0, 23]` UTC
+- `fee_bps ∈ [4, 15]`
+- `slippage_bps ∈ [3, 10]`
+- `vol_estimator_lb ∈ [168, 720]` hours
+
+Use Saltelli's sampling scheme (quasi-Monte Carlo, N=1024 or 2048 samples). For
+each sample, run the portfolio backtest. Compute first- and total-order Sobol
+indices for each parameter.
+
+### Files (research only)
+- `analysis/research/research_sobol_sensitivity.py` — Saltelli sampling, N
+  backtests, Sobol index computation (use SALib library); writeup
+  `analysis/research_sobol_sensitivity.md`.
+
+### Falsification / acceptance bar
+- **Lookback must dominate:** based on prior studies, the lookback parameter
+  should have the highest Sobol index. If fee or slippage dominates instead,
+  the strategy's alpha is more sensitive to cost assumptions than to signal
+  quality — a significant finding requiring investigation.
+- **Total-order > first-order by < 50%:** if `S_T/S_1 > 1.5` for any parameter,
+  there are significant interactions involving that parameter — report which pair
+  has the strongest interaction (second-order Sobol index).
+- **Deliverable:** a Sobol sensitivity bar chart ranking all 6 parameters by
+  importance, for inclusion in the deployment risk report.
+
+## Sources (this round)
+- Missed rebalance risk: practitioner reference (systematic fund operations)
+- Sobol sensitivity indices / Saltelli et al. (2010): <https://www.sciencedirect.com/science/article/pii/S0010465509003087>
+- SALib Python library: <https://salib.readthedocs.io/>
