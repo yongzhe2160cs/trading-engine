@@ -83,3 +83,16 @@ sign × inverse-total-vol, daily rebalance, symmetric long/short, equal-weight
 BTC/ETH/SOL) is confirmed robust and already captures the one real edge — the
 shared crypto trend/market factor. The only signal worth a future re-look is VRP
 (R15), pending a longer options-data history.
+
+## R16 — VRP adversarial deep-dive
+
+| # | Hypothesis | Result | Key number |
+|---|---|---|---|
+| R16 | VRP tilt robustness (settle R15) | **DEFINITIVELY REFUTED** | full Sharpe CI [−0.16,1.50] straddles 0; 76% of OOS PnL from 5 days |
+
+**Final: 16 studies, 0 integrations.** Every candidate — regime overlays (R1,R3,
+R5,R8,R9,R11), sizing refinements (R7,R10), structural/sleeve ideas (R2,R4,R6,R12,
+R13), execution (R14), and options-derived signals (R15,R16) — fails the OOS-net
+discipline. The deployed TSMOM book is robust and already harvests the one real
+edge (the shared crypto trend factor). The single OOS-alive signal (VRP) was
+shown to be 5-day tail luck. Recommend no changes to the live book.
