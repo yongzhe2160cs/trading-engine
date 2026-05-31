@@ -5,7 +5,8 @@ import pytest
 from dataclasses import replace
 
 from config.settings import STRATEGY
-from analysis.benchmark import benchmark, report_card, _GENERATORS, _num
+import analysis.benchmark as benchmark_module
+from analysis.benchmark import benchmark, report_card, _GENERATORS, _num, _seeds
 
 P = replace(STRATEGY, adx_filter=False)
 
@@ -39,3 +40,26 @@ def test_report_card_covers_all_scenarios(capsys):
                          "realistic/no-cost", "realistic/realistic-cost"}
     out = capsys.readouterr().out
     assert "REPORT CARD" in out
+
+
+@pytest.mark.parametrize("values", [[], range(101), [-1], [True], ["1"]])
+def test_rejects_invalid_seed_fanout(values):
+    with pytest.raises(ValueError, match="seeds"):
+        _seeds(values)
+
+
+def test_benchmark_rejects_invalid_days_before_generation():
+    with pytest.raises(ValueError, match="days"):
+        benchmark(seeds=[1], days=3651, verbose=False)
+
+
+def test_report_card_materializes_seed_iterator_once(monkeypatch):
+    calls = []
+
+    def fake_benchmark(**kwargs):
+        calls.append(kwargs["seeds"])
+        return {"error": "stop"}
+
+    monkeypatch.setattr(benchmark_module, "benchmark", fake_benchmark)
+    report_card(seeds=(value for value in [1, 2]), days=1)
+    assert calls == [(1, 2)] * 4

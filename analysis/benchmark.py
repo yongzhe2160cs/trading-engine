@@ -15,12 +15,40 @@ import argparse
 import numpy as np
 
 from backtest.engine import run_backtest
-from data.synthetic import make_gbm_series, make_realistic_series
+from data.synthetic import MAX_SYNTHETIC_DAYS, _days, make_gbm_series, make_realistic_series
 
 # Back-compat alias: the original benchmark used regime-switching GBM.
 make_price_series = make_gbm_series
 
 _GENERATORS = {"gbm": make_gbm_series, "realistic": make_realistic_series}
+MAX_BENCHMARK_SEEDS = 100
+
+
+def _seeds(values):
+    if isinstance(values, (str, bytes)):
+        raise ValueError("seeds must be a non-empty iterable of integers")
+    try:
+        normalized = tuple(values)
+    except TypeError as exc:
+        raise ValueError("seeds must be a non-empty iterable of integers") from exc
+    if not 1 <= len(normalized) <= MAX_BENCHMARK_SEEDS:
+        raise ValueError(f"seeds must contain between 1 and {MAX_BENCHMARK_SEEDS} values")
+    if any(isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 0
+           for value in normalized):
+        raise ValueError("seeds must be a non-empty iterable of non-negative integers")
+    return tuple(int(value) for value in normalized)
+
+
+def _bounded_count(label, maximum):
+    def parse(value):
+        try:
+            normalized = int(value)
+        except (TypeError, ValueError) as exc:
+            raise argparse.ArgumentTypeError(f"{label} must be an integer") from exc
+        if not 1 <= normalized <= maximum:
+            raise argparse.ArgumentTypeError(f"{label} must be between 1 and {maximum}")
+        return normalized
+    return parse
 
 
 def _num(metric_str) -> float:
@@ -38,6 +66,10 @@ def benchmark(seeds=range(40, 45), days: int = 365, params=None, risk_params=Non
     generator : "gbm" (i.i.d. regime GBM) or "realistic" (vol-clustering +
                 momentum/mean-reversion — a fairer test of strategy logic).
     """
+    seeds = _seeds(seeds)
+    days = _days(days)
+    if generator not in _GENERATORS:
+        raise ValueError(f"unsupported generator: {generator}")
     gen = _GENERATORS[generator]
     rows = []
     for s in seeds:
@@ -93,10 +125,12 @@ def report_card(params=None, seeds=range(40, 50), days: int = 365) -> dict:
     consumed by realistic costs, and (2) whether the strategy actually exploits
     momentum (realistic) vs merely surviving a random walk (gbm).
     """
+    seeds = _seeds(seeds)
+    days = _days(days)
     rows = {}
     print("\n" + "=" * 72)
     print("  STRATEGY REPORT CARD  (mean over "
-          f"{len(list(seeds))} seeds, {days}d; sharpe_daily / return / maxDD)")
+          f"{len(seeds)} seeds, {days}d; sharpe_daily / return / maxDD)")
     print("=" * 72)
     print(f"  {'scenario':<26}{'sharpeD':>9}{'return%':>9}{'maxDD%':>9}{'trades':>8}")
     for gen in ("gbm", "realistic"):
@@ -122,8 +156,8 @@ def report_card(params=None, seeds=range(40, 50), days: int = 365) -> dict:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--seeds", type=int, default=5)
-    ap.add_argument("--days", type=int, default=365)
+    ap.add_argument("--seeds", type=_bounded_count("seeds", MAX_BENCHMARK_SEEDS), default=5)
+    ap.add_argument("--days", type=_bounded_count("days", MAX_SYNTHETIC_DAYS), default=365)
     ap.add_argument("--fee-bps", type=float, default=None)
     ap.add_argument("--generator", choices=["gbm", "realistic"], default="gbm")
     ap.add_argument("--report", action="store_true",
