@@ -207,6 +207,48 @@ class LiveTrader:
         )
         log.info(f"[green]{symbol}: entry fill confirmed at {entry:.4f}[/green]")
 
+    def _sync_pending_closes(self) -> None:
+        """Age out stale pending close orders.
+
+        Close orders placed via broker.close_position are tracked in
+        pending_closes so _process_symbol doesn't re-submit them. The only
+        normal exit is _record_close, which fires when the exchange reports
+        PositionStatus.CLOSED. But if the market order is accepted by the
+        exchange yet never settles (network split, silent rejection), the
+        symbol stays in pending_closes forever and every subsequent
+        signal-flip check is blocked.
+
+        If the exchange still reports the position as OPEN after
+        ENTRY_ORDER_TTL_SEC seconds, clear pending_closes so the next tick
+        retries the close. Uses the same TTL as entry orders for symmetry.
+        Closes #211
+        """
+        for symbol in list(self.pending_closes):
+            submitted_raw = self.pending_closes[symbol].get("submitted_at", "")
+            try:
+                submitted = datetime.fromisoformat(submitted_raw)
+            except (ValueError, TypeError):
+                self.pending_closes.pop(symbol, None)
+                self._save_state()
+                continue
+            age = (datetime.now(timezone.utc) - submitted).total_seconds()
+            if age < ENTRY_ORDER_TTL_SEC:
+                continue
+            result = self._position_state(symbol)
+            if result.status == PositionStatus.OPEN:
+                log.warning(
+                    f"[yellow]{symbol}: pending close is {age:.0f}s old but position "
+                    f"still open — clearing to retry close[/yellow]"
+                )
+                self.pending_closes.pop(symbol, None)
+                self._save_state()
+            elif result.status == PositionStatus.CLOSED:
+                # Position closed — let _process_symbol's normal path detect it
+                # on the next tick; just drop the stale pending marker.
+                self.pending_closes.pop(symbol, None)
+                self._save_state()
+            # UNKNOWN: leave pending, retry on next tick
+
     def _sync_pending_entries(self) -> None:
         """Promote accepted entries only after the exchange reports a real fill."""
         for symbol, pending in list(self.pending_entries.items()):
@@ -349,6 +391,7 @@ class LiveTrader:
         last = df.iloc[-2]  # last CLOSED candle
         current = df.iloc[-1]
         self._sync_pending_entries()
+        self._sync_pending_closes()
         if symbol in self.pending_entries:
             return
 

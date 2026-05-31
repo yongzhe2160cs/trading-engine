@@ -64,7 +64,7 @@ def run_forward_sim(
         v = m.get(key, "0%").replace("%", "")
         try:
             return float(v)
-        except:
+        except (ValueError, TypeError):
             return 0.0
 
     is_consistent = (
