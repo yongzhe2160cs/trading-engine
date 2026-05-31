@@ -2144,3 +2144,150 @@ recalibration.
 - Information coefficient and active return prediction: <https://www.cfainstitute.org/insights/articles/fundamental-law-of-active-management>
 - Purged and embargo cross-validation / López de Prado (AFML ch. 7): <https://www.wiley.com/en-us/Advances+in+Financial+Machine+Learning-p-9781119482086>
 - Bartlett confidence bands for ACF (statsmodels docs): <https://www.statsmodels.org/stable/generated/statsmodels.graphics.tsaplots.plot_acf.html>
+
+---
+
+## Study FF — Monte Carlo forward simulation of live P&L distribution
+
+### Why (research grounding)
+All current analysis is *retrospective* — it characterises the historical
+distribution but does not project the forward distribution of outcomes for live
+deployment. Before committing capital, a systematic live deployment plan requires
+answers to: "What is the probability of a 30% drawdown in the next 6 months?",
+"What capital buffer is needed to survive the 5th-percentile outcome?", and "What
+is the expected time to recover from the estimated max-DD?"
+
+Study BB (bootstrap CI on secondary stats) quantifies *retrospective* uncertainty.
+Forward Monte Carlo simulation propagates that uncertainty *forward* using the
+estimated return distribution as the generating process. The standard approach
+(used by hedge funds and allocators) is to:
+1. Fit a distribution to the backtest daily returns (potentially non-Gaussian,
+   capturing the kurtosis-25 fat tails from Session 12).
+2. Simulate N=10,000 paths over the target deployment horizon.
+3. Compute the distribution of outcomes: final P&L, max-DD, Calmar, time-to-
+   recovery.
+
+This study provides the **go/no-go risk envelope** for live deployment: the
+5th-percentile path defines the worst-likely-case scenario the operator must
+be able to withstand. References: López de Prado (AFML ch. 14 on synthetic data);
+risk capital adequacy models (Basel III VaR methodology).
+
+### Hypothesis
+At the fitted return distribution (Sharpe ≈ 1.35, kurtosis ≈ 25), a 30%
+drawdown within 6 months of live deployment has a non-negligible probability (
+>15%) under the fat-tailed distribution but a much lower probability (<5%) under
+the Gaussian approximation. The study will quantify this gap and inform the
+minimum capital reserve. **Prior:** the fat tails found in Session 12 make the
+Gaussian forward simulation dangerously optimistic; the true 5th-percentile path
+is expected to be significantly worse than the Gaussian equivalent.
+
+### Mechanism
+Fit a Student-t distribution to the backtest daily log-returns (parameters: `ν`
+degrees of freedom, `μ`, `σ` estimated via MLE). As a robustness check, also fit
+a skew-normal (capturing negative skewness) and a Gaussian mixture model (two
+components for calm vs. crisis regimes). For each distribution:
+- Simulate 10,000 daily return paths over {63, 126, 252} trading days (3/6/12
+  months).
+- Compute per-path: final CAGR, max-DD, Calmar ratio, number of daily losses > 5%.
+- Report the 5th, 25th, 50th, 75th, 95th percentile of each statistic.
+
+Include a "capital adequacy" calculation: the minimum capital multiple needed so
+that the 5th-percentile max-DD does not exceed 20% of AUM (a typical LP
+tolerance).
+
+### Files (research only)
+- `analysis/research/research_mc_simulation.py` — distribution fitting,
+  10k-path simulation, quantile tables, capital adequacy chart; writeup
+  `analysis/research_mc_simulation.md`.
+
+### Falsification / acceptance bar
+- **Distribution fit check:** the fitted Student-t (or chosen distribution) must
+  pass a Kolmogorov-Smirnov test against the empirical backtest returns at p > 0.05;
+  if it fails, use the best-fitting distribution from the candidate set.
+- **Fat-tail gap quantified:** explicitly state the 6-month max-DD at the 5th
+  percentile under (a) fitted distribution and (b) Gaussian approximation. If the
+  gap is < 5 percentage points, the fat-tails finding from Session 12 does not
+  materially impact forward planning — note this.
+- **Deliverable:** a one-page risk report table with the three horizon × five
+  quantile grid for {CAGR, max-DD, Calmar} and the capital adequacy
+  recommendation, suitable for a live deployment risk appendix.
+
+---
+
+## Study GG — Regime-conditional IC analysis (does signal quality degrade in high-vol regimes?)
+
+### Why (research grounding)
+The vol-regime overlay (off by default, `risk/manager.py`) reduces gross exposure
+when realised vol exceeds a threshold. This is a *risk* control — it reduces
+position size in high-vol regimes. But the risk and signal-quality justifications
+are separate questions: *is the TSMOM signal's predictive power (IC) lower in
+high-vol regimes, independently of the vol level?* If IC degrades in high-vol
+regimes, the overlay is doubly justified (both risk-reducing *and* quality-
+preserving). If IC is regime-agnostic (constant across vol regimes), the overlay
+is purely a risk control and should be calibrated only on risk considerations.
+
+This distinction matters for three reasons:
+1. **Overlay calibration:** if IC degrades in high-vol, the threshold for
+   activating the overlay should be *lower* (activate earlier) than a pure-risk
+   calibration implies.
+2. **Alpha decay monitoring (Study P):** Study P monitors for regime-level alpha
+   decay. If IC is known to be conditionally lower in high-vol regimes, Study P
+   should condition on vol when declaring an alpha-decay event.
+3. **Live deployment confidence:** if IC is consistently positive across all vol
+   regimes, the strategy has higher deployment robustness; if IC is near-zero or
+   negative in high-vol regimes, the live P&L will be volatile with genuine
+   uncertain-sign periods.
+
+References: Asness, Moskowitz & Pedersen (2013) "Value and Momentum Everywhere"
+(regime-conditional momentum analysis); Harvey, Liu & Zhu (2019) "…and the
+Cross-Section of Expected Returns" (regime conditioning and signal validity).
+
+### Hypothesis
+IC is lower in high-vol regimes but remains significantly positive. The vol-regime
+overlay's sizing reduction is therefore justified on both risk and signal-quality
+grounds, and the threshold should be set to activate when IC is predicted to fall
+below a minimum IC threshold (rather than at an arbitrary vol percentile).
+**Prior:** momentum strategies are known to perform worse in high-vol/crash regimes
+(momentum crashes, Daniel & Moskowitz 2016) — the question is whether this is true
+for a short-lookback TSMOM on crypto, where high-vol periods can actually be
+persistent trends (bull runs also have high vol).
+
+### Mechanism
+Define four vol-regime quartiles using the trailing 30-day rolling realised vol
+(computed from 1h returns). For each quartile, compute: (a) mean IC, (b) IC-IR,
+(c) hit rate (% bars where signal and return have the same sign), (d) mean return
+conditioned on each signal direction (+/−). Report per asset and for the book.
+
+Significance test: for each quartile pair (low vs. high), test whether the IC
+difference is significant using a Newey-West t-test on the `signal × return`
+product series. If no quartile shows significantly different IC, the overlay is
+purely a risk control.
+
+Bonus: test whether the *change* in vol (vol momentum: is vol rising or falling?)
+is a better conditioning variable than the vol level (relevant for Study N's
+GARCH forecast).
+
+### Files (research only)
+- `analysis/research/research_regime_ic.py` — vol-quartile IC table, Newey-West
+  tests, hit-rate analysis, vol-change conditioning check; writeup
+  `analysis/research_regime_ic.md`.
+
+### Falsification / acceptance bar
+- **Quartile conditioning check:** verify the vol quartile breakpoints produce
+  approximately equal bar counts (each quartile ≈ 25% of bars); if not, the
+  bucketing is too coarse for the stat tests.
+- **IC positive in all quartiles required for baseline:** if IC ≤ 0 in the lowest-
+  vol quartile, the signal is not viable in calm markets — escalate as a major
+  finding regardless of high-vol behaviour.
+- **Regime-conditional significance standard:** the IC difference between extreme
+  quartiles must be significant at p < 0.10 (Newey-West) to conclude regime
+  dependence. Otherwise report as regime-agnostic.
+- **Actionable calibration output:** if regime dependence is confirmed, produce
+  a recommended vol threshold (expressed as a vol percentile) above which IC drops
+  below a minimum IC floor of 0.03, to serve as the vol-regime overlay's
+  data-driven calibration point.
+
+## Sources (this round)
+- Monte Carlo risk simulation / López de Prado (AFML ch. 14): <https://www.wiley.com/en-us/Advances+in+Financial+Machine+Learning-p-9781119482086>
+- Momentum crashes / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
+- Value and momentum everywhere / Asness, Moskowitz & Pedersen (2013, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12021>
