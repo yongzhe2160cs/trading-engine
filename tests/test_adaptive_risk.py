@@ -128,6 +128,14 @@ class TestPortfolioHeat:
         rm.open_positions["BTC"] = _pos("BTC", sl_dist=0.0, size=1.0)
         assert rm.portfolio_heat == 0.0
 
+    def test_invalid_position_risk_halts_trading(self):
+        rm = RiskManager(equity=10_000)
+        rm.open_positions["BTC"] = _pos("BTC", sl_dist=float("nan"), size=1.0)
+        ok, reason = rm.can_trade()
+        assert not ok
+        assert "invalid open position risk" in reason
+        assert rm._halted is True
+
 
 # ── Consecutive-loss circuit breaker ──────────────────────────────────────────
 

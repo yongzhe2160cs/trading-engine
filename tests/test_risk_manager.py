@@ -148,6 +148,20 @@ class TestCanTrade:
         ok, _ = rm.can_trade(symbol="ETH/USDT:USDT")
         assert ok
 
+    def test_invalid_realised_pnl_halts_without_poisoning_symbol_total(self):
+        rm = RiskManager(equity=10_000)
+        rm.record_trade_pnl("BTC/USDT:USDT", -10.0)
+        rm.record_trade_pnl("BTC/USDT:USDT", float("nan"))
+        assert rm._symbol_daily_pnl["BTC/USDT:USDT"] == -10.0
+        assert rm.can_trade()[0] is False
+
+    def test_invalid_trade_result_halts_without_mutating_streak(self):
+        rm = RiskManager(equity=10_000)
+        rm.record_trade_result(-10.0)
+        rm.record_trade_result(float("nan"))
+        assert rm._consec_losses == 1
+        assert rm.can_trade()[0] is False
+
     def test_halted_blocks_all_trades(self):
         rm = RiskManager(equity=10_000)
         rm._halted = True

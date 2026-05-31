@@ -78,10 +78,18 @@ class RiskManager:
 
     def record_trade_pnl(self, symbol: str, pnl: float) -> None:
         """Call after each closed trade to update per-symbol P&L and streak counter."""
+        if not _is_finite_number(pnl):
+            self._halted = True
+            log.error(f"Invalid realised PnL for {symbol}: {pnl}; trading halted")
+            return
         self._symbol_daily_pnl[symbol] = self._symbol_daily_pnl.get(symbol, 0.0) + pnl
 
     def record_trade_result(self, pnl: float) -> None:
         """Update consecutive-loss counter. Call after every completed trade."""
+        if not _is_finite_number(pnl):
+            self._halted = True
+            log.error(f"Invalid realised PnL result: {pnl}; trading halted")
+            return
         if pnl > 0:
             self._consec_losses = 0
         else:
@@ -114,9 +122,13 @@ class RiskManager:
             return False, "max open trades"
 
         # Portfolio heat circuit-breaker
+        heat = self.portfolio_heat
+        if not math.isfinite(heat):
+            self._halted = True
+            return False, "invalid open position risk"
         max_heat = getattr(self.params, "max_portfolio_heat", None)
-        if max_heat and max_heat > 0 and self.portfolio_heat >= max_heat:
-            return False, f"portfolio heat {self.portfolio_heat:.1%} ≥ {max_heat:.1%}"
+        if max_heat and max_heat > 0 and heat >= max_heat:
+            return False, f"portfolio heat {heat:.1%} ≥ {max_heat:.1%}"
 
         # Consecutive-loss circuit-breaker
         max_cl = getattr(self.params, "max_consec_losses", 0)
@@ -274,11 +286,12 @@ class RiskManager:
         """Total open risk as a fraction of equity: sum(sl_dist * size) / equity."""
         if self.equity <= 0:
             return 0.0
-        total_risk = sum(
-            pos.sl_dist * pos.size
-            for pos in self.open_positions.values()
-            if pos.sl_dist > 0
-        )
+        total_risk = 0.0
+        for pos in self.open_positions.values():
+            if not all(_is_finite_number(value) and value >= 0
+                       for value in (pos.sl_dist, pos.size)):
+                return float("inf")
+            total_risk += pos.sl_dist * pos.size
         return total_risk / self.equity
 
     @property
