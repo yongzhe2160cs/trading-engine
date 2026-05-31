@@ -7,13 +7,27 @@ trader that imports it — can be imported and unit-tested with a mock broker
 in environments where ccxt is not installed.
 """
 from __future__ import annotations
-import time
+from dataclasses import dataclass
+from enum import Enum
 from config.settings import (
     EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
 )
 from utils.logger import get_logger
 
 log = get_logger("broker")
+
+
+class PositionStatus(str, Enum):
+    OPEN = "open"
+    CLOSED = "closed"
+    UNKNOWN = "unknown"
+
+
+@dataclass
+class PositionQuery:
+    status: PositionStatus
+    position: dict | None = None
+    error: str | None = None
 
 
 def make_exchange(testnet: bool = TESTNET):
@@ -49,16 +63,37 @@ class Broker:
             log.error(f"get_equity failed: {e}")
             return 0.0
 
-    def get_position(self, symbol: str) -> dict | None:
-        """Return open position for *symbol*, or None."""
+    def get_position_state(self, symbol: str) -> PositionQuery:
+        """Return an explicit position state. API errors are never treated as flat."""
         try:
             positions = self.ex.fetch_positions([symbol])
             for pos in positions:
                 if pos["contracts"] and float(pos["contracts"]) > 0:
-                    return pos
+                    return PositionQuery(PositionStatus.OPEN, position=pos)
         except Exception as e:
             log.error(f"get_position {symbol}: {e}")
-        return None
+            return PositionQuery(PositionStatus.UNKNOWN, error=str(e))
+        return PositionQuery(PositionStatus.CLOSED)
+
+    def get_position(self, symbol: str) -> dict | None:
+        """Compatibility helper. Prefer get_position_state for trading decisions."""
+        result = self.get_position_state(symbol)
+        return result.position if result.status == PositionStatus.OPEN else None
+
+    def fetch_order(self, order_id: str, symbol: str) -> dict | None:
+        try:
+            return self.ex.fetch_order(order_id, symbol)
+        except Exception as e:
+            log.warning(f"fetch_order {order_id} {symbol}: {e}")
+            return None
+
+    def cancel_order(self, order_id: str, symbol: str) -> bool:
+        try:
+            self.ex.cancel_order(order_id, symbol)
+            return True
+        except Exception as e:
+            log.warning(f"cancel_order {order_id} {symbol}: {e}")
+            return False
 
     def place_order(
         self,
@@ -120,6 +155,18 @@ class Broker:
             return order
         except Exception as e:
             log.error(f"close_position {symbol}: {e}")
+            return None
+
+    def place_market_order(self, symbol: str, side: str, size: float,
+                           reduce_only: bool = False) -> dict | None:
+        """Place a plain market order, used by continuous target rebalancers."""
+        try:
+            return self.ex.create_order(
+                symbol=symbol, type="market", side=side, amount=round(size, 4),
+                params={"reduceOnly": reduce_only},
+            )
+        except Exception as e:
+            log.error(f"place_market_order failed {symbol}: {e}")
             return None
 
     def update_stop_loss(self, symbol: str, sl_price: float) -> bool:

@@ -4,7 +4,7 @@ Position state persistence — save/restore RiskManager open positions to JSON.
 Protects against data loss on crash/restart. Called after every state change
 in LiveTrader so the file always reflects current in-memory position state.
 
-File location: data/live_state.json (configurable via STATE_FILE env var).
+File location: data/cache/live_state.json (configurable via STATE_FILE env var).
 """
 from __future__ import annotations
 
@@ -26,8 +26,9 @@ log = get_logger("state")
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "live_state.json")))
 
 
-def save_state(risk: "RiskManager") -> None:
-    """Serialise all open positions + equity snapshot to JSON."""
+def save_state(risk: "RiskManager", pending_entries: dict | None = None,
+               pending_closes: dict | None = None) -> None:
+    """Serialise positions, pending orders, and durable risk controls to JSON."""
     try:
         STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         positions_raw = {}
@@ -41,7 +42,10 @@ def save_state(risk: "RiskManager") -> None:
         payload = {
             "saved_at": datetime.now(timezone.utc).isoformat(),
             "equity":   risk.equity,
+            "risk": risk.snapshot(),
             "positions": positions_raw,
+            "pending_entries": pending_entries or {},
+            "pending_closes": pending_closes or {},
         }
         tmp = STATE_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -51,17 +55,16 @@ def save_state(risk: "RiskManager") -> None:
         log.error(f"save_state failed: {e}")
 
 
-def load_state(path: Path | None = None) -> dict[str, "Position"]:
+def load_snapshot(path: Path | None = None) -> dict:
     """
-    Load persisted positions from JSON.
-    Returns dict of symbol → Position, or empty dict if no state file.
+    Load persisted positions, pending orders, and risk controls from JSON.
     """
     from risk.manager import Position
 
     p = path or STATE_FILE
     if not p.exists():
         log.info("No state file found — starting fresh")
-        return {}
+        return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
 
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
@@ -79,10 +82,20 @@ def load_state(path: Path | None = None) -> dict[str, "Position"]:
         saved_at = raw.get("saved_at", "unknown")
         log.info(f"Restored {len(positions)} position(s) from state "
                  f"(saved {saved_at})")
-        return positions
+        return {
+            "positions": positions,
+            "risk": raw.get("risk", {"equity": raw.get("equity")}),
+            "pending_entries": raw.get("pending_entries", {}),
+            "pending_closes": raw.get("pending_closes", {}),
+        }
     except Exception as e:
         log.error(f"load_state failed: {e} — starting fresh")
-        return {}
+        return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+
+
+def load_state(path: Path | None = None) -> dict[str, "Position"]:
+    """Compatibility helper returning only restored positions."""
+    return load_snapshot(path)["positions"]
 
 
 def clear_state() -> None:

@@ -200,6 +200,14 @@ python run_forward_test.py --duration-hours 48         # Bybit testnet
 # set TESTNET=false in .env, pass the checklist, then:
 python run_live.py
 ```
+`run_live.py` executes the legacy EMA-cross strategy, whose edge gate currently
+fails. For the validated TSMOM book, refresh `data/cache`, preview one daily
+rebalance, then execute on testnet:
+```bash
+python3 run_tsmom_live.py
+python3 run_tsmom_live.py --execute
+```
+Mainnet TSMOM execution additionally requires `--mainnet --confirm-live YES`.
 
 ---
 
@@ -348,6 +356,13 @@ TP1 management on testnet, or backtest with `partial_tp_enable=False` to match.
 See `LIVE_CHECKLIST.md §7` for the full parity list, and note that **the live
 trader still runs the EMA strategy — deploying TSMOM requires a daily-rebalance
 execution loop** (documented as the next step in [RUNBOOK.md](RUNBOOK.md)).
+
+Recent live-hardening behaviour to be aware of:
+
+- Accepted EMA limit entries remain pending until Bybit reports a filled
+  position; stale unfilled orders are cancelled after five minutes.
+- Exchange position-query failures preserve local state and block lifecycle
+  changes until the exchange is reachable again.
 
 ---
 
