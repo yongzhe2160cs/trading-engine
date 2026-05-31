@@ -1,7 +1,36 @@
 import itertools
+import math
+import numpy as np
 import pandas as pd
-from core.backtester import Backtester
+from core.backtester import Backtester, _finite_float
 from core.strategy import VATFMRStrategy
+
+MAX_PARAMETER_COMBINATIONS = 10_000
+
+
+def _range_values(values, label):
+    if isinstance(values, (str, bytes)):
+        raise ValueError(f"{label} must be a non-empty iterable")
+    try:
+        normalized = tuple(values)
+    except TypeError as exc:
+        raise ValueError(f"{label} must be a non-empty iterable") from exc
+    if not normalized:
+        raise ValueError(f"{label} must be a non-empty iterable")
+    return normalized
+
+
+def _split_ratio(value):
+    if isinstance(value, bool):
+        raise ValueError("train_ratio must be between 0 and 1")
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("train_ratio must be between 0 and 1") from exc
+    if not np.isfinite(normalized) or not 0 < normalized < 1:
+        raise ValueError("train_ratio must be between 0 and 1")
+    return normalized
+
 
 class ParameterOptimizer:
     """
@@ -9,8 +38,12 @@ class ParameterOptimizer:
     to identify the most robust configuration and prevent overfitting.
     """
     def __init__(self, data_df, initial_capital=10000.0):
+        if not isinstance(data_df, pd.DataFrame):
+            raise ValueError("data_df must be a pandas DataFrame")
         self.df = data_df
-        self.initial_capital = initial_capital
+        self.initial_capital = _finite_float(initial_capital, "initial_capital", 0.0)
+        if self.initial_capital == 0:
+            raise ValueError("initial_capital must be positive")
         
     def run_optimization(self, 
                          train_ratio=0.7, 
@@ -24,6 +57,10 @@ class ParameterOptimizer:
         Splits data, evaluates all parameter permutations on the In-Sample training set,
         selects the best, and tests it on the Out-of-Sample testing set.
         """
+        train_ratio = _split_ratio(train_ratio)
+        if not isinstance(enable_shorting, bool):
+            raise ValueError("enable_shorting must be a boolean")
+
         # Split into Train (In-Sample) and Test (Out-of-Sample)
         split_idx = int(len(self.df) * train_ratio)
         train_df = self.df.iloc[:split_idx]
@@ -34,14 +71,19 @@ class ParameterOptimizer:
             
         print(f"Optimizing: In-Sample (Train) rows={len(train_df)}, Out-of-Sample (Test) rows={len(test_df)}")
         
-        # Build parameter grid
-        param_grid = list(itertools.product(
-            ema_fast_range,
-            ema_slow_range,
-            atr_mult_range,
-            rsi_low_range,
-            rsi_high_range
-        ))
+        # Validate workload size before constructing the Cartesian product.
+        ranges = (
+            _range_values(ema_fast_range, "ema_fast_range"),
+            _range_values(ema_slow_range, "ema_slow_range"),
+            _range_values(atr_mult_range, "atr_mult_range"),
+            _range_values(rsi_low_range, "rsi_low_range"),
+            _range_values(rsi_high_range, "rsi_high_range"),
+        )
+        combinations = math.prod(len(values) for values in ranges)
+        if combinations > MAX_PARAMETER_COMBINATIONS:
+            raise ValueError(
+                f"parameter grid exceeds {MAX_PARAMETER_COMBINATIONS} combinations")
+        param_grid = itertools.product(*ranges)
         
         results = []
         best_sharpe = -float('inf')
@@ -70,6 +112,8 @@ class ParameterOptimizer:
                 
                 # We rank primarily by Sharpe Ratio. If Sharpe is zero/negative, we use Net Profit.
                 score = metrics['sharpe_ratio'] if metrics['sharpe_ratio'] > 0 else (metrics['net_profit_pc'] / 100.0)
+                if not np.isfinite(score):
+                    raise ValueError("parameter set produced a non-finite score")
                 
                 param_dict = {
                     'ema_fast_period': ema_f,
