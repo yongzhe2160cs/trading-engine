@@ -17,7 +17,10 @@ from core.data_manager import DataManager, _PROJECT_ROOT  # noqa: E402
 
 
 def test_project_root_is_repo_not_hardcoded():
-    assert _PROJECT_ROOT.endswith("trader")
+    # Dynamically-computed repo root — robust to the checkout dir name (e.g. CI's
+    # "trading-engine"), not the hardcoded /Users/.../agy/trading path it replaced.
+    assert os.path.isdir(_PROJECT_ROOT)
+    assert os.path.exists(os.path.join(_PROJECT_ROOT, "config", "settings.py"))
     assert "agy/trading" not in _PROJECT_ROOT
 
 

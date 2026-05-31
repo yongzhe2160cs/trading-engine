@@ -61,7 +61,7 @@ def signal_strengths(data: dict, params: TsmomParams | None = None) -> list[dict
             "weight": float(last["weight"]),
             "position": pos,
             "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
-            "strength": round(strength, 1),
+            "strength": strength,
         })
     return out
 
@@ -287,7 +287,7 @@ def _dd_row(start_date, start_peak, trough_date, trough_val, recovery_date,
         "recovery": str(recovery_date) if recovery_date is not None else None,
         "ongoing": ongoing,
         "depth": round(float(depth), 6),
-        "days_to_trough": round(to_trough_days, 2),
+        "days_to_trough": to_trough_days,
         "recovery_days": round(recovery_days, 2) if recovery_days is not None else None,
         "duration_days": round(total_days, 2) if total_days is not None else None,
     }
