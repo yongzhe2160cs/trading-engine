@@ -1070,6 +1070,85 @@ def get_alerts(limit: int = 100):
     return {"count": len(alerts), "alerts": alerts}
 
 
+@app.get("/api/metrics/live")
+def api_metrics_live(days: int = 30):
+    """Live performance time-series recorded by live/metrics.py: the equity curve
+    over the last `days` days (default 30), cumulative realised funding paid, and
+    the funding break-even status (green = at/under the ~0.7 bp/8h budget, red =
+    over). Returns empty arrays cleanly when the live loop hasn't recorded yet."""
+    from live.metrics import get_recorder
+
+    days = max(1, min(int(days), 365))
+    rec = get_recorder()
+    curve = rec.equity_curve(days=days)
+    status = rec.funding_status()
+    return {
+        "days": days,
+        "count": len(curve),
+        "equity_curve": [
+            {
+                "t": r["ts"],
+                "epoch": r["epoch"],
+                "equity": round(r["equity"], 2),
+                "open_pnl": round(r["open_pnl"], 2),
+                "realized_pnl": round(r["realized_pnl"], 2),
+                "open_positions": r["open_positions"],
+            }
+            for r in curve
+        ],
+        "cumulative_funding": round(status["cumulative_funding"], 6),
+        "breakeven_funding": round(status["breakeven_funding"], 6),
+        "funding": {
+            "cumulative": round(status["cumulative_funding"], 6),
+            "breakeven": round(status["breakeven_funding"], 6),
+            "ratio": round(status["ratio"], 4),
+            "over_breakeven": status["over_breakeven"],
+            "status": status["status"],
+        },
+    }
+
+
+@app.get("/metrics")
+def prometheus_metrics():
+    """Prometheus-compatible exposition of the latest live snapshot (plain text,
+    `metric value` per line). Point a Prometheus scrape job at this path."""
+    from live.metrics import get_recorder
+
+    rec = get_recorder()
+    last = rec.latest() or {}
+    status = rec.funding_status()
+    metrics = {
+        "trader_equity_usd": last.get("equity", 0.0),
+        "trader_open_pnl_usd": last.get("open_pnl", 0.0),
+        "trader_realized_pnl_usd": last.get("realized_pnl", 0.0),
+        "trader_funding_paid_interval_usd": last.get("funding_paid", 0.0),
+        "trader_cumulative_funding_usd": status["cumulative_funding"],
+        "trader_breakeven_funding_usd": status["breakeven_funding"],
+        "trader_funding_breakeven_ratio": status["ratio"],
+        "trader_funding_over_breakeven": 1 if status["over_breakeven"] else 0,
+        "trader_open_positions": last.get("open_positions", 0),
+        "trader_last_snapshot_epoch": last.get("epoch", 0.0),
+    }
+    helps = {
+        "trader_equity_usd": "Account equity (wallet + unrealised PnL) in USDT",
+        "trader_open_pnl_usd": "Unrealised PnL across open positions in USDT",
+        "trader_realized_pnl_usd": "Booked PnL since baseline (closed trades, fees, funding)",
+        "trader_funding_paid_interval_usd": "Realised funding paid in the latest interval",
+        "trader_cumulative_funding_usd": "Cumulative realised funding paid since tracking began",
+        "trader_breakeven_funding_usd": "Cumulative funding break-even budget (~0.7 bp/8h accrual)",
+        "trader_funding_breakeven_ratio": "Cumulative funding divided by break-even budget",
+        "trader_funding_over_breakeven": "1 if cumulative funding exceeds break-even, else 0",
+        "trader_open_positions": "Number of open positions at the last snapshot",
+        "trader_last_snapshot_epoch": "Unix time of the last recorded snapshot",
+    }
+    lines = []
+    for name, value in metrics.items():
+        lines.append(f"# HELP {name} {helps[name]}")
+        lines.append(f"# TYPE {name} gauge")
+        lines.append(f"{name} {float(value)}")
+    return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
+
 @app.get("/api/tsmom/reopt/history")
 def tsmom_reopt_history():
     """Parameter-stability history from run_monthly_reopt.py (reopt_history.csv).

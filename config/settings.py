@@ -257,3 +257,19 @@ ALERT_DB_FILE = Path(os.getenv("ALERT_DB_FILE", str(ROOT / "data" / "alerts.db")
 # Throttle window: the same alert (by dedup key) is sent at most once per this
 # many seconds (default 1 hour) so a flapping condition can't spam the channel.
 ALERT_THROTTLE_SEC = float(os.getenv("ALERT_THROTTLE_SEC", "3600"))
+
+# ---------------------------------------------------------------------------
+# Live metrics & realised-funding tracking (live/metrics.py)
+# ---------------------------------------------------------------------------
+# SQLite time-series of equity / PnL / realised funding, written each heartbeat
+# tick and exposed at GET /api/metrics/live and GET /metrics (Prometheus).
+METRICS_DB_FILE = Path(os.getenv("METRICS_DB_FILE", str(ROOT / "data" / "metrics.db")))
+# Funding break-even (RUNBOOK §8): a trend follower tends to sit on the crowded
+# side that *pays* funding, so realised funding is a holding cost. The strategy
+# was validated against a conservative ~0.7 bp / 8h drag — while cumulative
+# realised funding stays at/below that accrual (per 8h, on the open notional)
+# the book is "break-even on funding"; above it the modeled edge erodes.
+FUNDING_BREAKEVEN_BPS = float(os.getenv("FUNDING_BREAKEVEN_BPS", "0.7"))
+# Fire a funding alert once cumulative realised funding exceeds the cumulative
+# break-even accrual by more than this fraction (0.20 = 20% over break-even).
+FUNDING_ALERT_OVERSHOOT = float(os.getenv("FUNDING_ALERT_OVERSHOOT", "0.20"))

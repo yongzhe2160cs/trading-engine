@@ -94,6 +94,22 @@ class TsmomTrader:
         self.last_overlays: dict[str, float] = {}
         self.last_risk_scale: float = 1.0
 
+    def target_book(self, data: dict, equity: float) -> dict[str, float]:
+        """Desired signed contracts per exchange symbol — the *full* target book.
+
+        Unlike :meth:`plan` (which only emits the orders needed to move from the
+        current to the target book), this returns every targeted symbol's desired
+        holding, including those already on target. The daemon persists this as the
+        authoritative book so a restart knows what it intends to hold.
+
+        Shares :meth:`_desired_book` with :meth:`plan`, so the persisted book
+        reflects the same sizing weights and dynamic-risk overlays that the
+        executed orders move toward. With the shipped defaults (equal weight,
+        ``dynamic_risk=False``) this reduces to ``equity / N`` per active sleeve.
+        """
+        book, _ = self._desired_book(data, equity)
+        return book
+
     # ------------------------------------------------------------------
     # Sizing
     # ------------------------------------------------------------------
@@ -215,7 +231,15 @@ class TsmomTrader:
     # ------------------------------------------------------------------
     # Plan / execute
     # ------------------------------------------------------------------
-    def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
+    def _desired_book(self, data: dict, equity: float) -> tuple[dict[str, float], dict]:
+        """Full desired signed-contract book keyed by exchange symbol, plus the
+        raw target rows.
+
+        Applies the configured sleeve weights and dynamic-risk overlays, and is
+        shared by :meth:`plan` and :meth:`target_book` so the persisted book and
+        the orders we execute toward it cannot diverge. As a side effect it
+        records ``last_weights`` / ``last_overlays`` / ``last_risk_scale`` for
+        observability."""
         targets = latest_target_positions(data, self.params)
         symbols = list(targets.keys())
         active = [s for s in symbols if abs(float(targets[s]["position"])) > 1e-9]
@@ -243,8 +267,22 @@ class TsmomTrader:
             flat,
         )
 
-        orders = []
+        book: dict[str, float] = {}
         for data_symbol, target in targets.items():
+            symbol = self._exchange_symbol(data_symbol)
+            price = float(data[data_symbol]["close"].iloc[-1])
+            if flat:
+                desired = 0.0
+            else:
+                capital = equity * weights.get(data_symbol, 0.0) * risk_scale
+                desired = capital * float(target["position"]) / price
+            book[symbol] = desired
+        return book, targets
+
+    def plan(self, data: dict, equity: float) -> list[RebalanceOrder]:
+        book, targets = self._desired_book(data, equity)
+        orders = []
+        for data_symbol in targets:
             symbol = self._exchange_symbol(data_symbol)
             state = self.broker.get_position_state(symbol)
             if state.status == PositionStatus.UNKNOWN:
@@ -253,12 +291,7 @@ class TsmomTrader:
             live_size = float(pos.get("contracts", 0) or 0)
             live_side = str(pos.get("side", "")).lower()
             current = -live_size if live_side in {"short", "sell"} else live_size
-            price = float(data[data_symbol]["close"].iloc[-1])
-            if flat:
-                desired = 0.0
-            else:
-                capital = equity * weights.get(data_symbol, 0.0) * risk_scale
-                desired = capital * float(target["position"]) / price
+            desired = book[symbol]
             delta = desired - current
             if abs(delta) < 0.0001:
                 continue

@@ -44,6 +44,16 @@ data/cache/*.parquet
 alerts.log
 data/alerts.db
 
+# Live metrics runtime artifacts
+data/metrics.db
+
+# Cloud-sync conflict artifacts (Dropbox/iCloud/OneDrive copy collisions)
+# e.g. "module 2.py", "config 3.yaml" — never real source, always stale dupes.
+* 2.*
+* 3.*
+* copy.*
+*.lock
+
 # OS-specific
 .DS_Store
 .DS_Store?

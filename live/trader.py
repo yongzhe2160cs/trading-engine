@@ -32,6 +32,7 @@ from risk.manager import RiskManager, Position
 from execution.broker import Broker, PositionQuery, PositionStatus, PostOnlyExecutor
 from live.state import save_state, load_snapshot, clear_state
 from live.heartbeat import write_heartbeat, clear_heartbeat
+from live.metrics import get_recorder, record_from_trader
 from utils.notifier import notify, alert_circuit_breaker, alert_order_placed, alert_error
 from live.alerter import get_alerter
 from utils.logger import get_logger
@@ -74,6 +75,7 @@ class LiveTrader:
         equity = self.broker.get_equity() or 10_000.0
         self.risk = RiskManager(equity=equity)
         self.alerter = get_alerter()
+        self.metrics = get_recorder()
         # Post-only (maker) execution state machine — one per symbol. Disabled by
         # default; enable via POST_ONLY env var once fill rates are validated.
         self.post_only = post_only
@@ -303,6 +305,14 @@ class LiveTrader:
                 "halted": self.risk._halted,
             }
         )
+
+        # Record the equity/PnL/funding time-series. Best-effort: a metrics
+        # failure must never take down the trading loop (same contract as the
+        # heartbeat above).
+        try:
+            record_from_trader(self.metrics, self)
+        except Exception as e:  # pragma: no cover - defensive
+            log.warning(f"metrics record failed: {e}")
 
     def _record_close(self, symbol: str, pos, exit_price: float) -> None:
         """Close a position in our state and update the risk-manager streak /
