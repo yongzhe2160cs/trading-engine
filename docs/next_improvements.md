@@ -723,3 +723,148 @@ never flips its sign.
 - Crypto IV skew / RR25 (CME): <https://www.cmegroup.com/articles/2026/bitcoin-options-volatility-spikes-and-recovery-signals.html>
 - Designing funding rates for perpetuals (arXiv 2506.08573): <https://arxiv.org/pdf/2506.08573>
 - Perp-futures microstructure across CEX/DEX (MDPI): <https://www.mdpi.com/2227-7072/14/5/103>
+
+---
+
+# Research round — 2026-05-31 (c)
+
+> Same branch state. Third sweep on **signal-construction & timing** axes the
+> project hasn't touched: meta-labeling the *validated* edge (the one defensible
+> use of ML after ML-as-signal was refuted), an alternative trend-signal
+> construction (breakout channels vs return-sign), and the empirically-ungrounded
+> `rebalance_hour_utc` knob. Studies first.
+
+## Study G — Meta-labeling the validated TSMOM signal (ML sizes, never directs)
+
+### Why (research grounding)
+Memory `ml_signal_findings` records ML refuted **as a primary signal** (LightGBM
+52.99% OOS acc, Sharpe −1.87/−17.49; `hour` dominated features). Meta-labeling
+(López de Prado, *Advances in Financial ML*) is the *complementary* technique:
+the primary model stays the validated TSMOM signal; a secondary classifier only
+decides **whether to act and how big** — a binary take/skip on each signal,
+trained on triple-barrier outcomes. This is explicitly the use ML is *for* over a
+profitable primary. The literature is **mixed** (Hudson & Thames: sometimes lifts
+precision/F1; QuantConnect: "not a silver bullet") — so this is a genuine,
+unsettled question, not a foregone win.
+
+### Hypothesis
+A meta-model that vetoes the low-conviction TSMOM signals (and/or up-sizes
+high-confidence ones) improves the book's precision and Sharpe-after-cost vs
+"always act on every signal." Strong prior toward refutation given this project's
+ML history and the tiny universe — the value of the study is a *clean,
+cost-honest* verdict on meta-labeling specifically (distinct from the
+already-refuted primary-ML result).
+
+### Mechanism
+1. **Primary** = existing `tsmom_signals().direction` (no change).
+2. **Triple-barrier labels** on each primary entry: profit-take / stop / vertical
+   (time) barriers scaled by realised vol; label = did the signal make money
+   before the vertical barrier (binary).
+3. **Meta-features** = signal conviction (multi-horizon agreement, already in
+   `direction`), realised vol, vol-of-vol, ADX — **explicitly exclude `hour`**
+   (memory flags it as the spurious dominator). Train a shallow classifier
+   (logistic first, then GBM) with **purged, embargoed** CV (ties to backlog item).
+4. Position = primary direction × meta-probability (size), or × 1{p>τ} (veto).
+
+### Files / env (research only)
+- `analysis/research/research_meta_label.py` + writeup `analysis/research_meta_label.md`.
+- **Env:** GBM path needs `.venv-ml` (Python 3.11) per memory `ml_signal_findings`;
+  logistic baseline runs in the main `.venv`.
+
+### Falsification protocol / acceptance bar
+- **Baseline = "act on all signals":** the meta-model must beat it *net of the
+  extra turnover its vetoes/re-entries cause*, on OOS folds only.
+- **Purge/embargo mandatory:** 720-bar lookbacks leak badly (memory
+  `tsmom_signal_enhancements`); without López de Prado purging the OOS is fiction.
+- **No `hour` feature** — and verify by feature-importance that no
+  timestamp-proxy sneaks in (the prior failure mode).
+- **Adopt** only if OOS Sharpe-after-cost CI excludes the all-signals baseline
+  AND the lift survives on SOL+ETH+BTC. Expect refutation; log the meta-model's
+  OOS precision/recall so the negative is reusable.
+
+## Study H — Donchian breakout as alternative/confirming trend signal
+
+### Why (research grounding)
+Every signal the project has tried is **return-sign momentum** (sign of trailing
+return, multi-horizon mean — `_trailing_momentum`, `strategy/tsmom.py:114`).
+Donchian/breakout (new N-day high/low) is a structurally different trend
+primitive widely used in crypto trend bots and classic CTA systems; it fires on
+*level* breaks, not *return sign*, so it can disagree with TSMOM in chop. The
+literature consensus: breakouts excel in trends, whipsaw in ranges, and pair well
+as a **confirmation filter** rather than a standalone replacement.
+
+### Hypothesis
+(a) A Donchian(`n`) breakout signal, vol-targeted identically to TSMOM, is *not*
+materially better standalone (likely — it's the same trend factor in a noisier
+wrapper); but (b) using a breakout **agreement filter** (only hold TSMOM exposure
+when price is also outside the Donchian channel in the signal's direction) cuts
+whipsaw turnover and shallows drawdowns at acceptable Sharpe cost.
+
+### Mechanism
+```
+upper_n = rolling_max(high, n); lower_n = rolling_min(low, n)   # n ∈ {20,55,100} days
+breakout = +1 if close > upper_{n,prev} ; -1 if close < lower_{n,prev} ; else hold
+```
+Test three forms: (1) breakout as standalone primary (vol-targeted); (2) breakout
+as a **gate** on TSMOM (zero exposure when TSMOM and breakout disagree);
+(3) blend (mean of the two signs, like the existing multi-horizon blend).
+
+### Files (research only)
+- `analysis/research/research_breakout.py`, writeup `analysis/research_breakout.md`.
+  Reuse `_harness.py`; build the channel from cached OHLC; A/B every form vs
+  baseline TSMOM with full fee+slippage accounting.
+
+### Falsification protocol / acceptance bar
+- **Leak-free:** breakout at bar `t` uses `upper/lower` from bars `< t` (prev),
+  never the current bar's own high/low (classic look-ahead trap).
+- **Cost-honest turnover:** report turnover for every form — a gate that improves
+  gross Sharpe but trades more is refuted.
+- **Adopt the gate** only if it reduces max-DD *and* turnover with ΔSharpe ≥
+  −0.05 on all three assets; **refute the standalone** unless its Sharpe CI beats
+  TSMOM's (it almost certainly won't — same factor, more noise).
+
+## Study I — Empirically optimal rebalance hour (funding/spread-aware timing)
+
+### Why (research grounding)
+`TsmomDaemon.rebalance_hour_utc` defaults to `0` (`live/tsmom_daemon.py:93,397`)
+with **no empirical basis** — it's a guessed knob on the live money path.
+Perpetual funding settles on a fixed 8h cadence (00/08/16 UTC on Bybit) and
+intraday spread/depth vary systematically (MDPI microstructure study). *When* a
+daily-rebalanced book re-trades affects both the funding it pays on the new
+position and the spread it crosses. The weekend effect was refuted (memory
+`crypto_alpha_findings`) — this is a **different, intraday** question and is about
+*cost*, not alpha.
+
+### Hypothesis
+Rebalancing in a specific hour window (e.g. just after a funding settlement, in
+the deepest-liquidity hours) measurably lowers realised funding + execution cost
+vs the arbitrary `hour=0`, without changing the signal. Prior: the effect is a
+*cost* tightening (bps/rebalance), not a Sharpe transformation — so the bar is
+"statistically real and worth setting a sane default," not "new alpha."
+
+### Mechanism
+On historical hourly bars + the funding series (`download_funding_history.py`),
+simulate the daily book rebalanced at each hour `h ∈ 0..23`: attribute (i)
+realised funding paid on the post-rebalance position over the next 24h, (ii) the
+spread/slippage proxy at hour `h` (from intraday range / volume). Rank hours by
+total cost; test stability across train/test halves.
+
+### Files (research only)
+- `analysis/research/research_rebalance_hour.py`, writeup
+  `analysis/research_rebalance_hour.md`. **No daemon change** — output is a
+  recommended default + evidence for a later one-line config update.
+
+### Falsification protocol / acceptance bar
+- **Out-of-sample stability:** the best hour on the first half must remain
+  top-quartile on the second half — else it's noise and `hour=0` stands.
+- **Magnitude honesty:** report the cost delta in bps/rebalance and annualised; if
+  it's sub-bp, **refute as immaterial** and say the default knob is fine as-is.
+- **No alpha claim:** assert the signal/returns are identical across hours pre-
+  cost; this study moves *cost*, nothing else.
+
+## Sources (this round)
+- Meta-labeling (Hudson & Thames, empirical): <https://hudsonthames.org/does-meta-labeling-add-to-signal-efficacy-triple-barrier-method/>
+- Meta-labeling caution (QuantConnect): <https://www.quantconnect.com/forum/discussion/14706/why-meta-labeling-is-not-a-silver-bullet/>
+- Triple-barrier labeling primer (Quantreo): <https://www.newsletter.quantreo.com/p/the-triple-barrier-labeling-of-marco>
+- Donchian breakout quantitative study: <https://ethan.science/Resources/Donchian_Project_Report.pdf>
+- Intraday perp microstructure (MDPI): <https://www.mdpi.com/2227-7072/14/5/103>
