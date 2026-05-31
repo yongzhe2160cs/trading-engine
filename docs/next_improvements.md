@@ -999,3 +999,145 @@ impact/slippage-vs-arrival across order-size buckets.
 - Schur Complementary Allocation (HRP↔min-var unification): <https://arxiv.org/pdf/2411.05807>
 - OI / funding / liquidation derivative signals (Gate, 2026): <https://web3.gate.com/crypto-wiki/article/how-do-derivatives-market-signals-predict-crypto-price-movements-in-2025-futures-open-interest-funding-rates-and-liquidation-data-explained-20260206>
 - RL-Bayesian HRP (allocator context): <https://arxiv.org/pdf/2508.11856>
+
+---
+
+# Research round — 2026-05-31 (e)
+
+> Fifth sweep on **feature stationarity, forward-looking risk, and validation
+> rigor** — three López de Prado / vol-forecasting techniques the project's
+> infra doesn't yet have. Studies M and O are *infrastructure* studies (they
+> harden how every other study is judged); N is a sizing study. As always,
+> falsifiable, cost-honest, leak-free.
+
+## Study M — Fractional differentiation for stationary-yet-memoryful features
+
+### Why (research grounding)
+The signal/feature stack works on raw price (`close`) and integer-differenced
+returns (`_trailing_momentum`, `realised_vol` — `strategy/tsmom.py:83,114`).
+Returns are stationary but **memoryless**; prices are memoryful but **non-
+stationary**. López de Prado's fractional differentiation differences by a real
+`d ∈ (0,1)` to hit the minimum `d` that passes an ADF stationarity test while
+**retaining maximum memory** — across 87 liquid futures, `d < 0.6` sufficed,
+proving integer differencing (d=1, i.e. returns) systematically *over*-differences
+and discards predictive memory (Hudson & Thames; Springer 10.1007/s12572-021-00299-5).
+
+### Hypothesis
+A fractionally-differenced price series (fixed-width window, threshold-truncated
+weights) is a better input to the momentum/vol estimators than raw returns —
+either lifting signal IC or stabilising the vol estimate. **Prior:** the project's
+edge is robust-by-construction (multi-horizon sign blend), so frac-diff may add
+little to the *sign* signal; the more plausible win is as a cleaner input to
+future ML features (feeds Study G's meta-model) or vol estimation. Frame the
+verdict accordingly.
+
+### Mechanism
+Add `frac_diff(series, d, thresh)` (fixed-width window per AFML ch.5): find the
+min `d` passing ADF at the 95% level per asset; produce the fractionally-diff
+series; A/B (a) momentum sign computed on frac-diff vs raw return, (b) frac-diff
+as an additional meta-feature in Study G. Sweep `d ∈ {0.2,0.3,0.4,0.5,0.6}` plus
+the ADF-min-`d`.
+
+### Files (research only)
+- `analysis/research/research_fracdiff.py` (+ a `frac_diff` helper), writeup
+  `analysis/research_fracdiff.md`.
+
+### Falsification protocol / acceptance bar
+- **Stationarity check reported:** ADF stat + p-value per asset at the chosen `d`
+  (the whole point is min-`d` passing ADF — show it passes).
+- **Leak-free fixed-width window:** weights truncated below `thresh`; the value at
+  bar `t` uses only `t` and earlier (the fixed-width method exists precisely to
+  avoid the expanding-window backshift leak — verify).
+- **Adopt** only if frac-diff features beat raw-return features in an OOS IC or
+  Sharpe sense under purged CV (Study O), on SOL+ETH+BTC. If the sign-blend is
+  already saturated, **refute for the signal** but note whether it helps Study G's
+  meta-features — a partial, scoped verdict.
+
+## Study N — Forward-looking (EWMA/GARCH) vol forecast for vol-targeting
+
+### Why (research grounding)
+Vol-targeting uses **trailing realised** vol (`realised_vol`,
+`strategy/tsmom.py:83`): `weight = target_vol / realised_vol`. Trailing vol *lags*
+regime changes — it sizes up into a vol spike and down into a calm-down, exactly
+backwards at turning points. A **forecast** vol (EWMA/RiskMetrics λ, or a GARCH(1,1)
+one-step-ahead) anticipates clustering and is the standard vol-targeting input in
+the managed-vol literature. The project has EWMA nowhere in the sizing path.
+
+### Hypothesis
+Replacing trailing realised vol with a one-step-ahead vol *forecast* in the
+vol-target denominator tightens realised-vol-vs-target tracking and improves
+risk-adjusted return at turning points, at no extra data cost. **Prior:** EWMA is
+a near-free win for tracking; GARCH adds estimation noise and may not beat EWMA on
+a 3-asset daily book — expect "EWMA ≈ GARCH > trailing, marginally."
+
+### Mechanism
+Add `ewma_vol(returns, lam)` (λ ∈ {0.94 RiskMetrics, 0.97}) and optionally
+`garch_forecast_vol(returns)` (statsmodels/arch one-step-ahead). Drop into the
+`tsmom_signals` vol slot behind a `vol_estimator` switch; **control =
+`realised_vol`**, calibrated to equal mean gross. Measure realised-vol-vs-target
+tracking error (the primary metric) and Sharpe/Calmar (secondary).
+
+### Files (research only)
+- `analysis/research/research_vol_forecast.py`, writeup
+  `analysis/research_vol_forecast.md`. (`arch` lib may need the `.venv` — note if
+  an extra dep is required; EWMA is pure-numpy and dep-free.)
+
+### Falsification protocol / acceptance bar
+- **Leverage-matched** control (equal mean gross) — else it's just a leverage knob.
+- **Leak-free:** the one-step-ahead forecast for sizing the `t→t+1` position uses
+  data through `t` only (no in-sample GARCH fit over the whole series — refit/
+  expanding or rolling).
+- **Primary metric = tracking error** of realised book vol to target; adopt if
+  EWMA/GARCH cuts tracking error AND ΔSharpe ≥ −0.05 on all assets. If trailing
+  realised already tracks tightly at daily cadence, **refute and log** the
+  tracking-error numbers.
+
+## Study O — Combinatorial Purged Cross-Validation (CPCV) for the validation infra
+
+### Why (research grounding)
+Item 1 ships DSR + CSCV/PBO (memory `overfitting_audit`); the backlog adds purged
+walk-forward. **CPCV** (López de Prado, AFML ch.12) is the stronger, unifying
+upgrade: instead of one chronological OOS path, it draws `C(N,k)` combinatorial
+train/test splits — **purged + embargoed** — yielding `φ` independent backtest
+*paths*. With enough paths the backtest-Sharpe variance shrinks until the
+false-discovery probability is negligible (mlfinlab; SSRN 4778909). It produces a
+*distribution* of OOS Sharpes, not a point estimate — the right denominator for
+this project's heavy search history.
+
+### Hypothesis
+CPCV gives a materially more honest OOS Sharpe distribution (and a directly-
+computed PBO from path rank-degradation) than the single walk-forward path,
+changing which configs look "real." Likely outcome: it *widens* the OOS Sharpe CI
+and confirms the memory `overfitting_audit` finding (no config clears DSR>0.95) —
+i.e. it should make the project *more* conservative, which is the point.
+
+### Mechanism
+Add `cpcv_paths(returns, n_groups=N, n_test=k, embargo)` to
+`analysis/significance.py` (sibling to the existing `cscv_pbo`): generate the
+`C(N,k)` purged+embargoed splits, reconstruct the `φ` paths, return the per-path
+Sharpe distribution + a PBO computed from in-sample-best→OOS-rank degradation.
+Default a sensible `(N,k)` (e.g. N=6, k=2 → 15 splits, φ=5 paths) and document
+the path-count formula.
+
+### Files (research only)
+- Extend `analysis/significance.py` (research path), demo in
+  `analysis/research_cpcv.py`, writeup `analysis/research_cpcv.md`.
+
+### Falsification protocol / acceptance bar
+- **Purge + embargo mandatory:** train obs whose label window overlaps any test
+  group are dropped; an embargo gap follows each test group (the 720-bar lookback
+  leaks hard — memory `tsmom_signal_enhancements`). Unit-style assertion: no
+  train index lies within `[test_start − horizon, test_end + embargo]`.
+- **Path-count correctness:** assert φ matches the `k·C(N,k)/N` formula for the
+  chosen `(N,k)`.
+- **Acceptance = adopted into the audit toolkit** if its PBO/Sharpe-distribution
+  is internally consistent with the existing CSCV/PBO on a known case (validation
+  of the validator), then used to re-judge the deployed book. This is infra: the
+  "win" is a more honest denominator, not a new edge.
+
+## Sources (this round)
+- Fractional differentiation (Hudson & Thames): <https://hudsonthames.org/fractional-differentiation/>
+- Frac-diff stationarity-vs-memory (Springer): <https://link.springer.com/article/10.1007/s12572-021-00299-5>
+- CPCV (mlfinlab docs): <https://www.mlfinlab.com/en/latest/cross_validation/cpcv.html>
+- CPCV method & paths (Towards AI): <https://towardsai.net/p/l/the-combinatorial-purged-cross-validation-method>
+- Vol-targeting / managed vol (Research Affiliates, already in root sources): see top-of-doc Sources
