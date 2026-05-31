@@ -140,6 +140,14 @@ def test_live_startup_halts_when_broker_equity_is_unavailable(monkeypatch, equit
     assert trader.risk.can_trade()[0] is False
 
 
+def test_live_tick_halts_when_broker_equity_refresh_fails(trader, monkeypatch):
+    trader.broker._equity = 0
+    monkeypatch.setattr(trader, "_process_symbol", lambda symbol: None)
+    trader._tick()
+    assert trader.risk._halted is True
+    assert trader._equity_read_alerted is True
+
+
 class TestLiveCloseRecordsResult:
     def test_loss_increments_consec_counter(self, trader, monkeypatch):
         """When the exchange closes a losing position, the live trader must

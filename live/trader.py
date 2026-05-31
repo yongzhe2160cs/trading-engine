@@ -73,6 +73,7 @@ class LiveTrader:
         self.pending_entries: dict[str, dict] = {}
         self.pending_closes: dict[str, dict] = {}
         self._state_save_alerted = False
+        self._equity_read_alerted = False
 
         # Restore position state from previous run
         saved = load_snapshot()
@@ -88,6 +89,7 @@ class LiveTrader:
             self.risk.update_equity(broker_equity)
         else:
             self.risk._halted = True
+            self._equity_read_alerted = True
             notify("Exchange equity could not be read at startup. Trading halted until "
                    "broker connectivity and account state are verified.", level="critical")
             log.error(f"Invalid broker equity at startup: {broker_equity!r}; trading halted")
@@ -260,9 +262,24 @@ class LiveTrader:
     def _tick(self):
         # Update equity
         equity = self.broker.get_equity()
-        if equity > 0:
+        equity_ok = (
+            isinstance(equity, (int, float))
+            and not isinstance(equity, bool)
+            and math.isfinite(equity)
+            and equity > 0
+        )
+        if equity_ok:
             self.risk.update_equity(equity)
+            self._equity_read_alerted = False
             self._save_state()
+        else:
+            self.risk._halted = True
+            if not self._equity_read_alerted:
+                notify("Exchange equity refresh failed. Trading halted until broker "
+                       "connectivity and account state are verified.", level="critical")
+                log.error(f"Invalid broker equity refresh: {equity!r}; trading halted")
+                self._equity_read_alerted = True
+                self._save_state()
 
         log.info(f"Tick @ {datetime.now(timezone.utc).isoformat()} | "
                  f"equity={self.risk.equity:.2f} | dd={self.risk.drawdown:.2%}")
