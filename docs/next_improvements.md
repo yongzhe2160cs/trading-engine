@@ -5776,3 +5776,119 @@ quantifies the marginal sensitivity of the reported Sharpe to observation noise.
 - Bybit fee schedule: practitioner reference (Bybit.com/en/fee)
 - Return perturbation robustness / practitioner: systematic trading robustness testing
 - Sensitivity analysis for backtests / Sullivan, Timmermann & White (1999, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/0022-1082.00228>
+
+---
+
+## Study OOOO — Cross-split OOS Sharpe robustness (validation methodology sensitivity)
+
+### Why (research grounding)
+All prior OOS validation in this project uses a single split methodology
+(CPCV / purged cross-validation, Study O). But the *specific choice of validation
+split* affects the OOS Sharpe estimate. Different equally-reasonable splits — by
+calendar year, by bull/bear cycle, by odd/even year, or by random 80/20 blocks —
+would each produce a different OOS Sharpe. The distribution of OOS Sharpe across
+N different splits measures the **robustness of the OOS result to the validation
+methodology**.
+
+If all 10 different reasonable splits produce OOS Sharpe > 0.8, the result is
+robust; if some splits produce Sharpe < 0 and others > 1.5, the OOS result is
+validation-methodology-dependent and less trustworthy.
+
+This is a meta-validation study: it doesn't test the strategy's alpha but the
+*reliability* of the validation methodology. Bailey & López de Prado (2017)
+note that the choice of validation split is itself a form of model selection bias
+if only the best split is reported.
+
+### Mechanism
+Define 10 validation splits:
+1. 80/20 (first 80% train, last 20% test) — the standard.
+2. 70/30 (first 70% train, last 30% test).
+3. 2020–2022 train / 2023–2025 test.
+4. 2021–2023 train / 2024–2025 test.
+5. Odd years (2021, 2023, 2025) test / even years train.
+6. Bull phases test (periods with BTC > 200d MA) / rest train.
+7. Bear phases test (periods with BTC < 200d MA) / rest train.
+8. Random 80/20 (random block assignment, fixed seed 42).
+9. 5-fold purged CV (Study O's CPCV) — the reference.
+10. Walk-forward with 6-month OOS windows.
+
+For each split: compute the OOS Sharpe on the test set. Report the distribution
+of OOS Sharpe values across all 10 splits.
+
+### Files (research only)
+- `analysis/research/research_split_robustness.py` — 10-split OOS computation,
+  Sharpe distribution; writeup `analysis/research_split_robustness.md`.
+
+### Falsification / acceptance bar
+- **Robustness standard:** if ≥ 8 of 10 splits produce OOS Sharpe > 0.5, the
+  result is robust to validation methodology. If < 6 splits produce Sharpe > 0.5,
+  the OOS result is methodology-sensitive — escalate as a finding.
+- **Bull/bear split comparison:** the most important sub-test is whether the
+  bull-phase OOS and bear-phase OOS Sharpe are both significantly positive. If
+  only bull-phase is positive, the strategy is a bull-market alpha that doesn't
+  hold in bears — a critical finding.
+- **Deliverable:** "The strategy achieves OOS Sharpe > 0.5 in X of 10 reasonable
+  validation splits. The most pessimistic split (bear-phase test) gives Sharpe Y."
+
+---
+
+## Study PPPP — Position netting across rebalance legs (execution cost reduction)
+
+### Why (research grounding)
+At each daily rebalance, the daemon executes three to six order legs (buy/sell per
+asset). If the strategy wants to increase BTC (+$500) and decrease SOL (−$500),
+the cash flows net to zero — but the current implementation may execute both legs
+independently (two market/maker orders instead of one). On a gross-exposure-
+neutral rebalance (total long $ roughly unchanged), netting legs would:
+
+1. Reduce the number of orders from N to N − k (where k is the number of
+   offsetting pairs).
+2. Reduce total trading volume and therefore fees: if a $500 SOL sell funds a
+   $500 BTC buy, only $500 of volume is generated (not $1,000).
+3. Reduce the risk of partial execution (fewer orders to track and fill).
+
+The Project already has a maker-first execution path (PR #120) and urgency-based
+switching (Study CC). Position netting is a *pre-execution* optimization that
+reduces the number of orders before routing to the exchange.
+
+### Hypothesis
+On ≈ 40–60% of daily rebalances, at least one leg pair can be netted (the total
+rebalance includes both buys and sells), reducing the total trading volume by
+15–30% and improving net Sharpe by 0.02–0.06 (at the cost of potentially
+slightly worse fill prices if the netted orders compete for liquidity in a
+different order than independent execution). **Prior:** on pure signal-flip days
+(all three positions flip direction), there is no netting opportunity (all three
+are either all buys or all sells). On vol-targeting rebalances (proportional
+adjustments), some legs will be buys and some sells.
+
+### Mechanism
+For each backtest rebalance bar, compute the order sizes per asset: `delta_i = target_i − current_i`.
+If `delta_BTC > 0` and `delta_SOL < 0`, the BTC purchase can be funded by the SOL
+sale — one order per pair nets to `max(|delta_BTC|, |delta_SOL|)` with the
+remainder as a residual order for the larger leg.
+
+Apply the netting logic in the backtest cost model: count the netted legs as
+fewer orders, reducing total fee cost by `min(|delta_i|, |delta_j|) × fee_bps`
+per netted pair.
+
+Report: fraction of rebalances with nettable pairs, average volume reduction (%),
+net Sharpe improvement.
+
+### Files (research only)
+- `analysis/research/research_order_netting.py` — netting logic, volume reduction
+  computation, net Sharpe comparison; writeup `analysis/research_order_netting.md`.
+
+### Falsification / acceptance bar
+- **No-benefit case:** if the fraction of rebalances with nettable pairs is < 20%,
+  the netting optimization fires too rarely to be worth the implementation complexity
+  — refute.
+- **Net Sharpe improvement ≥ 0.01:** if the fee saving from netting improves net
+  Sharpe by ≥ 0.01 under purged OOS, the optimization is worth implementing.
+  If < 0.01, the saving is negligible at current AUM — defer.
+- **Adopt:** if net Sharpe improvement ≥ 0.01 and netting fires on ≥ 30% of
+  rebalances, implement in `live/tsmom_trader.py` as a pre-execution netting step.
+
+## Sources (this round)
+- Cross-validation methodology sensitivity / Bailey & López de Prado (2017): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2986193>
+- Position netting in execution management / practitioner: FIX Protocol order netting
+- Order netting in multi-leg strategies: AFML ch. 19 (execution)
