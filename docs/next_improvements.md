@@ -5563,3 +5563,116 @@ actually different, not perfectly correlated).
 - Position stop-losses in momentum / Chan (2009) Quantitative Trading: practitioner reference
 - Mean-reversion vs. momentum blending / Jegadeesh & Titman (1993, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/j.1540-6261.1993.tb04702.x>
 - Momentum crash hedging / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
+
+---
+
+## Study KKKK — Continuous carry-adjusted position sizing
+
+### Why (research grounding)
+Study F (sustained-funding-extreme gate) and Study V (cross-exchange funding
+divergence) both treat funding as a *binary* gate trigger. Study MM decomposes
+carry into its P&L contribution. But none of these treats carry as a *continuous
+cost* to be optimised against the momentum edge.
+
+The per-position expected net return is: `E[r_net] = E[r_mom] − carry_cost` where
+`carry_cost = funding_rate_8h × 3 × position_size` (three 8-hour payments per day)
+and `E[r_mom] = signal_strength × vol / √252` (Grinold's FLAM-based edge estimate).
+
+When `carry_cost > E[r_mom]`, the position is expected to be net-negative and
+should be reduced (not necessarily zeroed — the position still has option value
+if the trend accelerates). The **carry-adjusted sizing rule**: `position_size =
+max(0, w_vol_target × (1 − λ × carry_cost / E[r_mom]))` where `λ` calibrates
+the aggressiveness of the carry penalty (0 = no adjustment, 1 = full carry
+neutralization).
+
+### Hypothesis
+A moderate carry penalty (`λ = 0.5`) improves net Sharpe by 0.03–0.08 during
+periods of sustained positive funding (when the strategy is long and paying
+funding), without meaningfully reducing gross Sharpe. **Prior:** the funding carry
+study (refuted as standalone) showed funding alone is not predictive; but as a
+*sizing modifier* for an existing momentum signal, the carry penalty may reduce
+unnecessary risk-taking when both edge and carry are working against the position.
+
+### Mechanism
+For each bar, compute `carry_cost_annualized` = funding_rate × 3 × 365 (annualized).
+Compute `edge_annualized` = `Sharpe_720h × realized_vol_720h` (trailing estimate
+using the formula above). Compute the carry-adjusted scaling factor:
+`scale = max(0.1, 1 − λ × carry_cost / edge)`. Apply to the vol-targeted weight.
+Sweep `λ ∈ {0.0, 0.25, 0.5, 1.0, 2.0}`. Report net Sharpe for each λ.
+
+### Files (research only)
+- `analysis/research/research_carry_adjusted_sizing.py` — carry-cost computation,
+  carry-adjusted weight, λ sweep, net Sharpe comparison; writeup
+  `analysis/research_carry_adjusted_sizing.md`.
+
+### Falsification / acceptance bar
+- **Edge estimate quality:** the edge estimate `Sharpe × vol` must be computed
+  from *in-sample* trailing data (not look-ahead). Verify by reversing the time
+  series and checking the estimate changes.
+- **Net Sharpe improvement required:** at least one `λ > 0` must achieve net
+  Sharpe ≥ baseline (λ=0) + 0.03 under purged OOS. If not, carry-adjusted sizing
+  adds no value over the binary gates — refute.
+- **Avoid over-penalising:** the minimum scaling factor must be bounded above zero
+  (0.1 is the floor in the mechanism above) to prevent the adjustment from fully
+  zeroing positions that the momentum signal still supports.
+
+---
+
+## Study LLLL — Kelly fraction efficiency: deployed sizing vs. theoretical optimal
+
+### Why (research grounding)
+The Kelly criterion states that the optimal fraction of capital to risk is
+`f* = (μ − r_f) / σ²` for a log-normal return process (Gaussian Kelly). For the
+TSMOM strategy with `μ = Sharpe × σ = 1.35 × 0.20 = 0.27`/year and `σ = 0.20`:
+`f* = 0.27 / (0.20)² = 6.75×` — the Kelly-optimal leverage is 6.75× the capital.
+
+This is wildly aggressive. Half-Kelly is 3.4× — still aggressive. The portfolio
+construction study (PR #30) found half-Kelly over-levers. The deployed vol-targeting
+at 20% with a typical market vol of 60–80% implies:
+`gross_leverage = 20% / 60% ≈ 0.33×` — only 5% of Kelly!
+
+So the deployed strategy is running at approximately **5% of the theoretical Kelly
+fraction**. Is this the right amount of de-risking? The Kelly efficiency ratio
+`f_deployed / f_Kelly` measures how aggressively the strategy is positioned
+relative to theory. A ratio of 5% (as estimated above) implies the operator is
+far more risk-averse than Kelly-optimal — which is rational given fat tails, but
+the *calibration* of this conservatism has never been explicitly discussed.
+
+### Hypothesis
+The deployed vol-targeting at 20% corresponds to approximately 5–10% of the
+theoretical Kelly fraction. This degree of conservatism is rational given the
+kurtosis=25 distribution (fat tails increase the optimal discount from full Kelly
+significantly). The "correct" Kelly for fat-tailed distributions (the "Kelly
+with drawdown constraint") is much more conservative than Gaussian Kelly. **Prior:**
+for kurtosis=25, the Kelly discount factor should be approximately `1 / (1 + κ/4) ≈ 1/7.25`
+— so full Gaussian Kelly × 0.14 ≈ 0.14 × 6.75 = 0.94× leverage. The deployed
+0.33× leverage is within the range of rational conservatism.
+
+### Mechanism
+1. Compute Gaussian Kelly fraction `f_gauss = Sharpe / σ` from the backtest.
+2. Compute fat-tail-adjusted Kelly fraction `f_adj = f_gauss × 1 / (1 + (κ−3)/4)`
+   (a first-order correction for excess kurtosis).
+3. Compute the implied deployed leverage from the vol-target: `f_deployed = target_vol / mean_asset_vol`.
+4. Compute the Kelly efficiency ratio: `KER = f_deployed / f_adj`.
+5. Report all three quantities and the implied "optimal target_vol" under the fat-
+   tail-adjusted Kelly: `target_vol_kelly = f_adj × mean_asset_vol`.
+
+### Files (research only)
+- `analysis/research/research_kelly_efficiency.py` — Kelly fraction calculation,
+  fat-tail correction, KER; writeup `analysis/research_kelly_efficiency.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — calibration and diagnostic study. The acceptance bar:
+  report the KER and compare the implied `target_vol_kelly` to the deployed 20%.
+  If `target_vol_kelly > 30%`, the strategy is significantly under-leveraged and
+  there is a case for Study HH's vol-target sweep at higher levels. If
+  `target_vol_kelly < 15%`, the deployed 20% is already above the conservative
+  fat-tail Kelly and the strategy may be slightly over-leveraged.
+- **Deliverable:** a single paragraph in the deployment risk report: "The strategy
+  is deployed at X% of the fat-tail-adjusted Kelly optimal leverage. This implies
+  a `target_vol_kelly` of Y%, vs. the deployed 20%."
+
+## Sources (this round)
+- Kelly criterion / Kelly (1956, Bell System Technical Journal): <https://www.science.org/doi/10.1126/science.7.5.3391>
+- Fat-tail Kelly adjustment / MacLean, Thorp & Ziemba (2011) The Kelly Capital Growth Investment Criterion: practitioner reference
+- Carry-adjusted momentum sizing / Koijen et al. (2018, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X18300807>
