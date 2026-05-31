@@ -4892,3 +4892,119 @@ tail risk contribution is stable or shifts over time.
 - Tail-thickness and CVaR/VaR ratio / Rockafellar & Uryasev (2002): <https://www.jstor.org/stable/2661686>
 - Component VaR / Garman (1997): practitioner reference; Jorion (2007) Value at Risk
 - CVaR decomposition / Tasche (2000): <https://www.risk.net/risk-magazine/technical-paper/1511348/conditional-expectation-as-quantile-derivative>
+
+---
+
+## Study XXX — Adjusted Sharpe Ratio (Pézier-White skewness/kurtosis correction)
+
+### Why (research grounding)
+The standard Sharpe ratio (`SR = μ / σ`) assumes normally distributed returns —
+it penalises return variance symmetrically regardless of whether the variance comes
+from gains or losses, and it does not penalise for fat tails or negative skewness.
+For a fat-tailed distribution (kurtosis=25, skewness ≈ −0.5 from Session 12), the
+Sharpe ratio *overstates* risk-adjusted performance relative to a comparable
+normal-distribution strategy.
+
+Pézier & White (2006) derived the **Adjusted Sharpe Ratio (ASR)**:
+`ASR = SR × [1 + (S/6) × SR − ((K − 3)/24) × SR²]`
+where `S` = skewness and `K` = excess kurtosis. The correction:
+- Penalises negative skewness (ASR < SR if S < 0).
+- Penalises excess kurtosis above 3 (ASR < SR if K > 3).
+
+For TSMOM with SR=1.35, S ≈ −0.5, K=25: `ASR ≈ 1.35 × [1 + (−0.5/6) × 1.35 − (22/24) × 1.35²] ≈ 1.35 × [1 − 0.11 − 1.67] ≈ 1.35 × (−0.78) ≈ −1.05`. This would be a dramatic downward correction — suggesting the standard Sharpe dramatically overstates performance for a strategy with kurtosis=25 and negative skewness.
+
+The ASR is reported as a standard metric in alternative asset manager reporting.
+Not computing it is an oversight in the project's reporting suite.
+
+### Hypothesis
+The Adjusted Sharpe Ratio for TSMOM is substantially below the standard Sharpe (1.35),
+potentially negative for extreme kurtosis values. This does **not** mean the strategy
+is bad — it means the standard Sharpe is an inappropriate performance measure for
+this return distribution, and the Omega/Sortino metrics (Study III) are more
+appropriate. The ASR calculation will confirm whether reporting the Sharpe without
+the kurtosis correction is misleading.
+
+### Mechanism
+Compute the ASR for the TSMOM backtest and all three passive benchmarks (from
+Study WW). Use the full-sample skewness and excess kurtosis from the daily return
+series. Also compute the ASR using the bootstrap distribution of skewness and
+kurtosis (from Study BB's infrastructure) to get a CI on the ASR.
+
+Report alongside the standard Sharpe in the five-way comparison table (Study III).
+
+### Files (research only)
+- Add `adjusted_sharpe_ratio(returns)` to `analysis/significance.py`; research
+  script `analysis/research/research_adjusted_sr.py` confirming the formula and
+  reporting the full backlog table; writeup `analysis/research_adjusted_sr.md`.
+
+### Falsification / acceptance bar
+- **Negative ASR flag:** if the ASR is negative (while SR > 0), report this
+  explicitly and explain that it reflects the extreme kurtosis penalty, not a
+  strategy failure. Recommend that the Omega ratio (Study III) be used as the
+  primary performance metric instead.
+- **Benchmark comparison:** the ASR must be computed for all four series (TSMOM
+  + 3 benchmarks); if TSMOM's ASR rank vs. benchmarks differs from the SR rank,
+  that is the key finding (different conclusions depending on which metric you use).
+- **Add to significance.py:** the ASR function should be added as a utility to
+  `analysis/significance.py` and documented; it should be reported alongside the
+  standard Sharpe in all future backtest reports.
+
+---
+
+## Study YYY — HRP-to-equal-weight convex blend parameter optimisation
+
+### Why (research grounding)
+Study J (HRP allocator) found that HRP is competitive with equal-weight. Study Z
+(max-div) found max-div may marginally improve on equal-weight in high-corr
+regimes. None of these studies tested the intermediate case: a parametric blend
+`w_blend(ρ) = ρ × w_HRP + (1−ρ) × w_equal` for `ρ ∈ [0,1]`.
+
+In portfolio theory, blending toward equal-weight is analogous to **shrinkage
+toward the grand mean** (the James-Stein estimator applied to portfolio weights).
+The optimal blend minimises the out-of-sample portfolio variance. For a 3-asset
+portfolio:
+- ρ=0: pure equal-weight (hard to beat).
+- ρ=1: pure HRP (Study J found slightly lower Sharpe).
+- ρ ∈ (0, 0.5): "soft" HRP — reduces the idiosyncratic risk of HRP's weight
+  estimates while keeping some diversification tilts.
+
+The optimal blend ρ* should be determined by the correlation level: in low-corr
+regimes (where HRP's tilts are most informative), higher ρ is appropriate; in
+high-corr regimes (where HRP converges to equal-weight anyway), ρ* → 0.
+
+### Hypothesis
+The optimal static blend is ρ* ≈ 0.2–0.4 (tilted toward equal-weight), achieving
+marginally higher net Sharpe than either extreme by combining the diversification
+intuition of HRP with the stability of equal-weight. **Prior:** since HRP was found
+to not significantly beat equal-weight in Study J, any blend improvement would be
+small (< 0.05 Sharpe); the study is expected to confirm that ρ* ≈ 0 (equal-weight
+is already near-optimal).
+
+### Mechanism
+Sweep `ρ ∈ {0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0}`. For each `ρ`,
+run `run_portfolio_backtest` with the blended weights at each rebalance. Report
+gross Sharpe, net Sharpe, max-DD, and annualised turnover. Apply the bootstrap
+CI on Sharpe (Study BB's framework) to test whether any ρ achieves significantly
+higher Sharpe than ρ=0.
+
+Bonus: test whether the optimal ρ varies with the correlation regime (high-corr
+→ lower ρ, low-corr → higher ρ), as predicted by the shrinkage intuition.
+
+### Files (research only)
+- `analysis/research/research_hrp_blend.py` — blend sweep, bootstrap CI comparison,
+  correlation-regime conditioned optimal ρ; writeup `analysis/research_hrp_blend.md`.
+
+### Falsification / acceptance bar
+- **If ρ*=0 is optimal:** confirm equal-weight is optimal and report this as a
+  *positive finding* — the simplest possible allocation is hard to beat even
+  with HRP-based tilts.
+- **No significant improvement:** if no blend achieves net Sharpe ≥ equal-weight + 0.02
+  (Study J's threshold), refute as **equal-weight is already near-optimal; HRP
+  blend adds no value in this universe.**
+- **Adopt** only if ρ* ≠ 0 significantly (p < 0.10 bootstrap test) and the blend
+  consistently outperforms both extremes across sub-periods.
+
+## Sources (this round)
+- Adjusted Sharpe Ratio / Pézier & White (2006): <https://link.springer.com/article/10.1057/palgrave.jam.2240217>
+- Shrinkage toward equal-weight / Jagannathan & Ma (2003): <https://onlinelibrary.wiley.com/doi/abs/10.1111/1540-6261.00580>
+- HRP allocator / López de Prado (2016): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2708678>
