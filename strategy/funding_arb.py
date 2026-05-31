@@ -20,6 +20,7 @@ provides the economics + a backtest over a historical funding-rate series; a
 best-effort Bybit downloader for that series lives in
 `data/download_funding.py`.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ def infer_intervals_per_year(index, fallback: int = INTERVALS_PER_YEAR) -> int:
     `fallback` if the index is not datetime-like or has < 2 points.
     """
     import pandas as pd
+
     if not isinstance(index, pd.DatetimeIndex) or len(index) < 2:
         return fallback
     med = index.to_series().diff().dropna().median()
@@ -68,18 +70,18 @@ class FundingArbParams:
         n_legs: Number of legs (perp + spot = 2).
         allow_negative: Also harvest negative funding via the reversed book.
     """
-    entry_rate: float = 0.0001     # enter when per-interval funding ≥ this (1 bp/8h ≈ 11% APR)
-    exit_rate: float = 0.00002     # exit when funding decays below this (hysteresis)
-    smooth: int = 3                # smooth funding over N intervals before deciding
-    fee_bps: float = 5.5           # taker fee per leg per fill (open+close = 4 fills total)
-    slippage_bps: float = 2.0      # per leg per fill
-    spot_borrow_apr: float = 0.0   # cost to fund the long-spot leg (0 if self-funded)
-    n_legs: int = 2                # perp + spot
-    allow_negative: bool = True    # also harvest negative funding via the reversed book
+
+    entry_rate: float = 0.0001  # enter when per-interval funding ≥ this (1 bp/8h ≈ 11% APR)
+    exit_rate: float = 0.00002  # exit when funding decays below this (hysteresis)
+    smooth: int = 3  # smooth funding over N intervals before deciding
+    fee_bps: float = 5.5  # taker fee per leg per fill (open+close = 4 fills total)
+    slippage_bps: float = 2.0  # per leg per fill
+    spot_borrow_apr: float = 0.0  # cost to fund the long-spot leg (0 if self-funded)
+    n_legs: int = 2  # perp + spot
+    allow_negative: bool = True  # also harvest negative funding via the reversed book
 
 
-def funding_apr(rate_per_interval: pd.Series,
-                intervals_per_year: int | None = None) -> pd.Series:
+def funding_apr(rate_per_interval: pd.Series, intervals_per_year: int | None = None) -> pd.Series:
     """Annualise a per-interval funding rate (simple, non-compounded).
 
     If `intervals_per_year` is None, infer it from the series' index spacing.
@@ -132,13 +134,12 @@ def funding_arb_signals(funding: pd.Series, params: FundingArbParams | None = No
         side[i] = cur
         holding[i] = cur != 0
 
-    return pd.DataFrame({"smoothed": sm, "side": side, "holding": holding},
-                        index=funding.index)
+    return pd.DataFrame({"smoothed": sm, "side": side, "holding": holding}, index=funding.index)
 
 
-def backtest_funding_arb(funding: pd.Series,
-                         params: FundingArbParams | None = None,
-                         initial_equity: float = 10_000.0) -> dict:
+def backtest_funding_arb(
+    funding: pd.Series, params: FundingArbParams | None = None, initial_equity: float = 10_000.0
+) -> dict:
     """
     Backtest the delta-neutral funding harvest over a per-interval funding series.
 
@@ -153,7 +154,7 @@ def backtest_funding_arb(funding: pd.Series,
 
     ipy = infer_intervals_per_year(funding.index)
     borrow_per_interval = p.spot_borrow_apr / ipy
-    gross = side * funding                      # funding collected on the favourable side
+    gross = side * funding  # funding collected on the favourable side
     carry = gross - (sig["holding"] * borrow_per_interval)
 
     # Transaction cost charged on each transition into a *new* position cycle

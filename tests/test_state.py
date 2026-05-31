@@ -1,6 +1,7 @@
 """
 Tests for live/state.py — position persistence round-trips.
 """
+
 import json
 from datetime import datetime, timezone
 
@@ -49,6 +50,7 @@ class TestSaveLoadRoundTrip:
         save_state.__wrapped__ = None  # ensure no monkeypatching
         # Call with path override by temporarily patching STATE_FILE
         import live.state as state_mod
+
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
         try:
@@ -62,6 +64,7 @@ class TestSaveLoadRoundTrip:
     def test_round_trip_field_values(self, tmp_path):
         rm = _make_rm_with_positions()
         import live.state as state_mod
+
         path = tmp_path / "state.json"
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
@@ -84,6 +87,7 @@ class TestSaveLoadRoundTrip:
     def test_entry_time_round_trips_as_datetime(self, tmp_path):
         rm = _make_rm_with_positions()
         import live.state as state_mod
+
         path = tmp_path / "state.json"
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
@@ -100,6 +104,7 @@ class TestSaveLoadRoundTrip:
     def test_file_is_valid_json(self, tmp_path):
         rm = _make_rm_with_positions()
         import live.state as state_mod
+
         path = tmp_path / "state.json"
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
@@ -117,6 +122,7 @@ class TestSaveLoadRoundTrip:
     def test_clear_state_removes_file(self, tmp_path):
         rm = _make_rm_with_positions()
         import live.state as state_mod
+
         path = tmp_path / "state.json"
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
@@ -132,6 +138,7 @@ class TestSaveLoadRoundTrip:
         """Second save with fewer positions should correctly overwrite."""
         rm = _make_rm_with_positions()
         import live.state as state_mod
+
         path = tmp_path / "state.json"
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
@@ -162,6 +169,7 @@ class TestSaveLoadRoundTrip:
         rm._consec_losses = 3
         rm._symbol_daily_pnl["BTC/USDT:USDT"] = -250
         import live.state as state_mod
+
         path = tmp_path / "state.json"
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path

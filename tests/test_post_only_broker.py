@@ -4,6 +4,7 @@ state machine (passive maker entry with bounded market fallback).
 
 These use a MockBroker — no ccxt / network — so they run anywhere.
 """
+
 from execution.broker import PostOnlyExecutor
 
 
@@ -18,18 +19,31 @@ class MockBroker:
     def __init__(self, fill_after=None, reject=False):
         self.fill_after = fill_after
         self.reject = reject
-        self.calls = []          # list of (order_type, post_only)
+        self.calls = []  # list of (order_type, post_only)
         self.cancels = []
         self._seq = 0
 
-    def place_order(self, symbol, side, size, sl_price, tp_price,
-                    order_type=None, limit_price=None, post_only=False):
+    def place_order(
+        self,
+        symbol,
+        side,
+        size,
+        sl_price,
+        tp_price,
+        order_type=None,
+        limit_price=None,
+        post_only=False,
+    ):
         self.calls.append((order_type, post_only))
         if post_only and self.reject:
             return None
         self._seq += 1
-        return {"id": f"o{self._seq}", "type": order_type,
-                "post_only": post_only, "_attempt": self._seq}
+        return {
+            "id": f"o{self._seq}",
+            "type": order_type,
+            "post_only": post_only,
+            "_attempt": self._seq,
+        }
 
     def order_filled(self, symbol, order):
         if order is None:
@@ -46,6 +60,7 @@ class MockBroker:
 
 
 # ── Executor: happy path (maker fill) ───────────────────────────────────────────
+
 
 def test_maker_fill_on_first_attempt():
     b = MockBroker(fill_after=1)
@@ -68,6 +83,7 @@ def test_maker_fill_on_second_bar():
 
 
 # ── Executor: market fallback ───────────────────────────────────────────────────
+
 
 def test_market_fallback_after_two_unfilled_bars():
     b = MockBroker(fill_after=None)
@@ -127,6 +143,7 @@ def test_independent_state_per_symbol():
 
 # ── Broker.place_order post_only validation (no network) ─────────────────────────
 
+
 class _StubExchange:
     def __init__(self):
         self.created = []
@@ -138,15 +155,17 @@ class _StubExchange:
 
 def _broker_with_stub():
     from execution.broker import Broker
-    b = Broker.__new__(Broker)        # bypass __init__ (no ccxt / network)
+
+    b = Broker.__new__(Broker)  # bypass __init__ (no ccxt / network)
     b.ex = _StubExchange()
     return b
 
 
 def test_place_order_post_only_sets_postonly_tif():
     b = _broker_with_stub()
-    order = b.place_order("BTC/USDT:USDT", "buy", 1.0, 90, 110,
-                          order_type="limit", limit_price=100, post_only=True)
+    order = b.place_order(
+        "BTC/USDT:USDT", "buy", 1.0, 90, 110, order_type="limit", limit_price=100, post_only=True
+    )
     assert order == {"id": "x1"}
     assert b.ex.created[0]["params"]["timeInForce"] == "PostOnly"
     assert b.ex.created[0]["price"] == 100
@@ -154,14 +173,12 @@ def test_place_order_post_only_sets_postonly_tif():
 
 def test_place_order_post_only_requires_limit():
     b = _broker_with_stub()
-    order = b.place_order("BTC/USDT:USDT", "buy", 1.0, 90, 110,
-                          order_type="market", post_only=True)
+    order = b.place_order("BTC/USDT:USDT", "buy", 1.0, 90, 110, order_type="market", post_only=True)
     assert order is None
     assert b.ex.created == []
 
 
 def test_place_order_default_is_gtc():
     b = _broker_with_stub()
-    b.place_order("BTC/USDT:USDT", "buy", 1.0, 90, 110,
-                  order_type="limit", limit_price=100)
+    b.place_order("BTC/USDT:USDT", "buy", 1.0, 90, 110, order_type="limit", limit_price=100)
     assert b.ex.created[0]["params"]["timeInForce"] == "GoodTillCancel"

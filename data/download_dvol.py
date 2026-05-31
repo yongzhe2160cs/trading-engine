@@ -23,6 +23,7 @@ Saves CSV: data/cache/<BASE>_dvol_<interval>.csv with columns
 Usage:  python3 data/download_dvol.py --currencies BTC ETH --interval 1h
 On total failure it exits non-zero so callers can detect the offline case.
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -43,8 +44,10 @@ _PAGE_CANDLES = 900
 
 
 def _fetch(currency: str, res_s: int, start_ms: int, end_ms: int) -> list[list]:
-    url = (f"{URL}?currency={currency}&resolution={res_s}"
-           f"&start_timestamp={start_ms}&end_timestamp={end_ms}")
+    url = (
+        f"{URL}?currency={currency}&resolution={res_s}"
+        f"&start_timestamp={start_ms}&end_timestamp={end_ms}"
+    )
     for attempt in range(5):
         try:
             req = urllib.request.Request(url, headers=_UA)
@@ -52,7 +55,7 @@ def _fetch(currency: str, res_s: int, start_ms: int, end_ms: int) -> list[list]:
                 payload = json.loads(r.read().decode())
             return payload.get("result", {}).get("data", []) or []
         except (urllib.error.URLError, TimeoutError) as e:
-            wait = 2 ** attempt
+            wait = 2**attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
             time.sleep(wait)
     raise RuntimeError(f"failed to fetch DVOL {currency} @ {start_ms}")
@@ -85,8 +88,10 @@ def download(currency: str, interval: str, start_ms: int, out_dir: Path) -> int:
             w.writerow([ts, c[1], c[2], c[3], c[4]])
     span0 = datetime.fromtimestamp(min(rows) / 1000, timezone.utc)
     span1 = datetime.fromtimestamp(max(rows) / 1000, timezone.utc)
-    print(f"{currency} DVOL → {out.name}: {len(rows)} candles "
-          f"({span0:%Y-%m-%d} → {span1:%Y-%m-%d})")
+    print(
+        f"{currency} DVOL → {out.name}: {len(rows)} candles "
+        f"({span0:%Y-%m-%d} → {span1:%Y-%m-%d})"
+    )
     return len(rows)
 
 
@@ -94,6 +99,7 @@ def load_dvol_csv(currency: str, interval: str = "1h"):
     """Load a saved DVOL CSV → DataFrame indexed by UTC timestamp with the
     dvol_* columns. ``dvol_close`` is the index level (annualised vol, in %)."""
     import pandas as pd
+
     path = CACHE / f"{currency}_dvol_{interval}.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
@@ -110,8 +116,9 @@ def main():
     ap.add_argument("--out", default=str(CACHE))
     args = ap.parse_args()
 
-    start_ms = int(datetime.strptime(args.start, "%Y-%m-%d")
-                   .replace(tzinfo=timezone.utc).timestamp() * 1000)
+    start_ms = int(
+        datetime.strptime(args.start, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000
+    )
     out_dir = Path(args.out)
     total = 0
     for cur in args.currencies:

@@ -21,6 +21,7 @@ backtest is causal / leak-free):
     short the n_short lowest  scores  (-1/n_short each)
     others flat.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -44,10 +45,11 @@ class XsmomParams:
         rebalance: Bars between re-ranks (24 = daily on 1h).
         bars_per_year: Bars per year, for annualising vol (1h → 24*365).
     """
-    lookback: int = 720          # ranking window (bars). 720h = 30d on 1h.
-    n_long: int = 3              # number of top-momentum names to hold long.
-    n_short: int = 3             # number of bottom-momentum names to short.
-    rebalance: int = 24          # bars between re-ranks (24 = daily on 1h).
+
+    lookback: int = 720  # ranking window (bars). 720h = 30d on 1h.
+    n_long: int = 3  # number of top-momentum names to hold long.
+    n_short: int = 3  # number of bottom-momentum names to short.
+    rebalance: int = 24  # bars between re-ranks (24 = daily on 1h).
     bars_per_year: int = 24 * 365
 
 
@@ -76,8 +78,9 @@ def xsmom_weights(data: dict, params: XsmomParams | None = None) -> pd.DataFrame
     valid = ranks.notna().all(axis=1)  # warmup rows (any NaN score) → flat
     long_mask = ranks.gt(n_assets - n_long)
     short_mask = ranks.le(n_short)
-    weights = (long_mask.astype(float) * (1.0 / n_long if n_long else 0.0)
-               - short_mask.astype(float) * (1.0 / n_short if n_short else 0.0))
+    weights = long_mask.astype(float) * (1.0 / n_long if n_long else 0.0) - short_mask.astype(
+        float
+    ) * (1.0 / n_short if n_short else 0.0)
     weights = weights.where(valid, other=0.0)
 
     # Rebalance throttle: only update weights every `rebalance`-th bar; hold in
@@ -90,9 +93,13 @@ def xsmom_weights(data: dict, params: XsmomParams | None = None) -> pd.DataFrame
     return weights
 
 
-def xsmom_net_returns(data: dict, params: XsmomParams | None = None,
-                      fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                      funding_bps: float = 0.0) -> pd.Series:
+def xsmom_net_returns(
+    data: dict,
+    params: XsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+) -> pd.Series:
     """
     Per-bar net return of the dollar-neutral XSMOM book (gross - costs), indexed
     by the common bar index. Each asset's weight earns its own t->t+1 return;
@@ -120,9 +127,14 @@ def xsmom_net_returns(data: dict, params: XsmomParams | None = None,
     return (gross - costs - funding).fillna(0.0)
 
 
-def backtest_xsmom(data: dict, params: XsmomParams | None = None,
-                   fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                   funding_bps: float = 0.0, initial_equity: float = 10_000.0) -> dict:
+def backtest_xsmom(
+    data: dict,
+    params: XsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+    initial_equity: float = 10_000.0,
+) -> dict:
     """Vectorised, leak-free XSMOM backtest. Returns a metrics dict + equity."""
     p = params or XsmomParams()
     net = xsmom_net_returns(data, p, fee_bps, slippage_bps, funding_bps)

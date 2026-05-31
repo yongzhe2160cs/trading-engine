@@ -31,6 +31,7 @@ Usage:
     a.alert_signal("ETH/USDT", "long", 0.82)
     a.alert_drawdown(0.11)            # fires the 5% and 10% thresholds once each
 """
+
 from __future__ import annotations
 
 import json
@@ -45,8 +46,12 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 
 from config.settings import (
-    ALERT_WEBHOOK_URL, NTFY_TOPIC, NTFY_SERVER,
-    ALERT_LOG_FILE, ALERT_DB_FILE, ALERT_THROTTLE_SEC,
+    ALERT_WEBHOOK_URL,
+    NTFY_TOPIC,
+    NTFY_SERVER,
+    ALERT_LOG_FILE,
+    ALERT_DB_FILE,
+    ALERT_THROTTLE_SEC,
 )
 from utils.logger import get_logger
 
@@ -80,7 +85,7 @@ def _default_http_post(url: str, data: bytes, headers: dict) -> int:
 
 @dataclass
 class Alert:
-    ts: str          # ISO-8601 UTC
+    ts: str  # ISO-8601 UTC
     type: str
     level: str
     title: str
@@ -114,11 +119,12 @@ class Alerter:
             self._clock = clock
         else:
             import time
+
             self._clock = time.time
 
         self._lock = threading.Lock()
-        self._last_sent: dict[str, float] = {}        # dedup_key -> last send ts
-        self._dd_alerted: set[float] = set()          # drawdown thresholds fired
+        self._last_sent: dict[str, float] = {}  # dedup_key -> last send ts
+        self._dd_alerted: set[float] = set()  # drawdown thresholds fired
         self._last_gate_status: Optional[bool] = None  # last seen deploy-gate state
         self._last_summary_day: Optional[date] = None  # last daily-summary date
 
@@ -134,8 +140,7 @@ class Alerter:
     def _init_db(self) -> None:
         try:
             with self._connect() as conn:
-                conn.execute(
-                    """
+                conn.execute("""
                     CREATE TABLE IF NOT EXISTS alerts (
                         id      INTEGER PRIMARY KEY AUTOINCREMENT,
                         ts      TEXT NOT NULL,
@@ -145,8 +150,7 @@ class Alerter:
                         message TEXT NOT NULL,
                         data    TEXT NOT NULL DEFAULT '{}'
                     )
-                    """
-                )
+                    """)
         except Exception as e:
             log.error(f"alert DB init failed: {e}")
 
@@ -156,8 +160,14 @@ class Alerter:
                 conn.execute(
                     "INSERT INTO alerts (ts, type, level, title, message, data) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
-                    (alert.ts, alert.type, alert.level, alert.title,
-                     alert.message, json.dumps(alert.data)),
+                    (
+                        alert.ts,
+                        alert.type,
+                        alert.level,
+                        alert.title,
+                        alert.message,
+                        json.dumps(alert.data),
+                    ),
                 )
                 # keep only the most recent HISTORY_LIMIT rows
                 conn.execute(
@@ -195,8 +205,8 @@ class Alerter:
         """Generic JSON POST compatible with Slack (`text`) and Discord (`content`)."""
         body = f"{alert.title}\n{alert.message}" if alert.message else alert.title
         payload = {
-            "text": body,          # Slack
-            "content": body,       # Discord
+            "text": body,  # Slack
+            "content": body,  # Discord
             "title": alert.title,
             "type": alert.type,
             "level": alert.level,
@@ -224,9 +234,7 @@ class Alerter:
             "Content-Type": "text/plain; charset=utf-8",
         }
         try:
-            status = self._http_post(
-                url, (alert.message or alert.title).encode(), headers
-            )
+            status = self._http_post(url, (alert.message or alert.title).encode(), headers)
             return 200 <= status < 300
         except (URLError, Exception) as e:
             log.warning(f"ntfy send failed: {e}")
@@ -236,8 +244,10 @@ class Alerter:
         """Append the alert to alerts.log — the no-transport / all-failed sink."""
         try:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
-            line = (f"{alert.ts} [{alert.level.upper()}] {alert.type} | "
-                    f"{alert.title} | {alert.message}\n")
+            line = (
+                f"{alert.ts} [{alert.level.upper()}] {alert.type} | "
+                f"{alert.title} | {alert.message}\n"
+            )
             with self.log_file.open("a", encoding="utf-8") as f:
                 f.write(line)
         except Exception as e:
@@ -267,15 +277,19 @@ class Alerter:
             if throttle:
                 last = self._last_sent.get(key)
                 if last is not None and (now - last) < self.throttle_sec:
-                    log.debug(f"alert throttled: {key} "
-                              f"({now - last:.0f}s < {self.throttle_sec:.0f}s)")
+                    log.debug(
+                        f"alert throttled: {key} " f"({now - last:.0f}s < {self.throttle_sec:.0f}s)"
+                    )
                     return False
             self._last_sent[key] = now
 
         alert = Alert(
             ts=datetime.now(timezone.utc).isoformat(),
-            type=type, level=level, title=title,
-            message=message, data=data or {},
+            type=type,
+            level=level,
+            title=title,
+            message=message,
+            data=data or {},
         )
         self._persist(alert)
 
@@ -301,31 +315,42 @@ class Alerter:
             data={"asset": asset, "direction": direction, "strength": strength},
         )
 
-    def alert_position_opened(self, symbol: str, side: str, size: float,
-                              entry: float, sl: float, tp: float) -> bool:
+    def alert_position_opened(
+        self, symbol: str, side: str, size: float, entry: float, sl: float, tp: float
+    ) -> bool:
         rr = abs(tp - entry) / abs(entry - sl) if abs(entry - sl) > 0 else 0.0
         return self.send(
             type="position_open",
             title=f"📈 Position opened: {symbol}",
-            message=(f"{side.upper()} {size:.4f} @ {entry:.2f}\n"
-                     f"SL {sl:.2f}  TP {tp:.2f}  R:R {rr:.2f}"),
+            message=(
+                f"{side.upper()} {size:.4f} @ {entry:.2f}\n"
+                f"SL {sl:.2f}  TP {tp:.2f}  R:R {rr:.2f}"
+            ),
             level="info",
             dedup_key=f"position_open:{symbol}",
-            data={"symbol": symbol, "side": side, "size": size,
-                  "entry": entry, "sl": sl, "tp": tp, "rr": rr},
+            data={
+                "symbol": symbol,
+                "side": side,
+                "size": size,
+                "entry": entry,
+                "sl": sl,
+                "tp": tp,
+                "rr": rr,
+            },
         )
 
-    def alert_position_closed(self, symbol: str, side: str, pnl: float,
-                              pnl_pct: float, reason: str) -> bool:
+    def alert_position_closed(
+        self, symbol: str, side: str, pnl: float, pnl_pct: float, reason: str
+    ) -> bool:
         return self.send(
             type="position_close",
             title=f"📉 Position closed: {symbol}",
-            message=(f"{side.upper()} | PnL {pnl:+.2f} USDT ({pnl_pct:+.2%})\n"
-                     f"Reason: {reason}"),
+            message=(
+                f"{side.upper()} | PnL {pnl:+.2f} USDT ({pnl_pct:+.2%})\n" f"Reason: {reason}"
+            ),
             level="success" if pnl > 0 else "warning",
             dedup_key=f"position_close:{symbol}",
-            data={"symbol": symbol, "side": side, "pnl": pnl,
-                  "pnl_pct": pnl_pct, "reason": reason},
+            data={"symbol": symbol, "side": side, "pnl": pnl, "pnl_pct": pnl_pct, "reason": reason},
         )
 
     def alert_drawdown(self, dd: float) -> list[float]:
@@ -376,14 +401,13 @@ class Alerter:
             return False
         return self.send(
             type="gate_status",
-            title=("✅ Deploy gate now PASS" if passed
-                   else "🛑 Deploy gate now FAIL"),
+            title=("✅ Deploy gate now PASS" if passed else "🛑 Deploy gate now FAIL"),
             message=f"Gate status changed: {'FAIL' if prev else 'PASS'} → "
-                    f"{'PASS' if passed else 'FAIL'}",
+            f"{'PASS' if passed else 'FAIL'}",
             level="success" if passed else "critical",
             dedup_key="gate_status",
             data={"passed": bool(passed), "previous": bool(prev)},
-            throttle=False,   # transitions are inherently rare; never suppress
+            throttle=False,  # transitions are inherently rare; never suppress
         )
 
     def alert_daily_pnl(self, pnl: float, pnl_pct: float, equity: float) -> bool:
@@ -391,15 +415,13 @@ class Alerter:
         return self.send(
             type="daily_pnl",
             title="🗓️ Daily P&L summary",
-            message=(f"PnL {pnl:+.2f} USDT ({pnl_pct:+.2%})\n"
-                     f"Equity {equity:.2f} USDT"),
+            message=(f"PnL {pnl:+.2f} USDT ({pnl_pct:+.2%})\n" f"Equity {equity:.2f} USDT"),
             level="info",
             dedup_key="daily_pnl",
             data={"pnl": pnl, "pnl_pct": pnl_pct, "equity": equity},
         )
 
-    def maybe_daily_summary(self, now: datetime, pnl: float, pnl_pct: float,
-                            equity: float) -> bool:
+    def maybe_daily_summary(self, now: datetime, pnl: float, pnl_pct: float, equity: float) -> bool:
         """
         Fire the daily summary once per UTC day, the first time it's called on
         a new date. The live loop calls this every tick; it self-gates on date.

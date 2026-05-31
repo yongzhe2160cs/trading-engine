@@ -31,6 +31,7 @@ Saves CSV: data/cache/<base>_onchain.csv  with columns
 Usage:  python3 data/download_onchain.py --assets btc eth --start 2021-01-01
 Exits non-zero if nothing downloaded.
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -57,11 +58,12 @@ METRICS = {
 }
 
 
-def _fetch_page(asset: str, metrics: str, start: str, end: str,
-                next_url: str | None) -> dict:
-    url = next_url or (f"{API}?assets={asset}&metrics={metrics}"
-                       f"&frequency=1d&start_time={start}&end_time={end}"
-                       f"&page_size=10000")
+def _fetch_page(asset: str, metrics: str, start: str, end: str, next_url: str | None) -> dict:
+    url = next_url or (
+        f"{API}?assets={asset}&metrics={metrics}"
+        f"&frequency=1d&start_time={start}&end_time={end}"
+        f"&page_size=10000"
+    )
     for attempt in range(5):
         try:
             req = urllib.request.Request(url, headers=_UA)
@@ -70,11 +72,11 @@ def _fetch_page(asset: str, metrics: str, start: str, end: str,
         except urllib.error.HTTPError as e:
             if e.code == 403:
                 raise RuntimeError("forbidden (metric not on community tier)")
-            wait = 2 ** attempt
+            wait = 2**attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
             time.sleep(wait)
         except (urllib.error.URLError, TimeoutError) as e:
-            wait = 2 ** attempt
+            wait = 2**attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
             time.sleep(wait)
     raise RuntimeError(f"failed to fetch on-chain {asset}")
@@ -109,8 +111,7 @@ def download(asset: str, start: str, end: str, out_dir: Path) -> int:
             rec = records[t]
             fi, fo = rec.get("flow_in"), rec.get("flow_out")
             rec["net_flow"] = (fi - fo) if (fi is not None and fo is not None) else None
-            ts_ms = int(datetime.fromisoformat(t.replace("Z", "+00:00"))
-                        .timestamp() * 1000)
+            ts_ms = int(datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() * 1000)
             w.writerow([ts_ms] + [rec.get(c, "") for c in cols])
     print(f"{asset}: wrote {len(records)} daily on-chain rows -> {out.name}")
     return len(records)
@@ -119,6 +120,7 @@ def download(asset: str, start: str, end: str, out_dir: Path) -> int:
 def load_onchain_csv(asset: str):
     """Load a saved on-chain CSV → DataFrame indexed by UTC timestamp."""
     import pandas as pd
+
     path = CACHE / f"{asset}_onchain.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)

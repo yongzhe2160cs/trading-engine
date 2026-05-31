@@ -28,6 +28,7 @@ Methodology (all causal / leak-free):
 `research_asset()` returns a list of per-feature result dicts; the CLI prints a
 ranked table per asset. A feature is flagged PREDICTIVE only at HAC p < 0.05.
 """
+
 from __future__ import annotations
 import sys
 from pathlib import Path
@@ -39,8 +40,8 @@ import pandas as pd
 
 from analysis.significance import newey_west_se_slope
 
-
 # ── feature construction (causal) ────────────────────────────────────────────
+
 
 def expanding_z(s: pd.Series, min_periods: int = 60) -> pd.Series:
     """Expanding z-score using only past+present data (no look-ahead)."""
@@ -65,6 +66,7 @@ def make_features(sig: pd.Series, vov_window: int = 14) -> dict[str, pd.Series]:
 
 # ── data assembly ────────────────────────────────────────────────────────────
 
+
 def daily_close(df: pd.DataFrame) -> pd.Series:
     """Resample an hourly OHLCV frame to a daily close (00:00 UTC label)."""
     return df["close"].astype(float).resample("1D").last().dropna()
@@ -86,8 +88,7 @@ def quintile_spread(feat: pd.Series, fwd: pd.Series) -> float:
     return float((top - bot) * 1e4)  # bps
 
 
-def research_signal(name: str, sig: pd.Series, fwd: pd.Series,
-                    vov_window: int = 14) -> list[dict]:
+def research_signal(name: str, sig: pd.Series, fwd: pd.Series, vov_window: int = 14) -> list[dict]:
     """Run the HAC predictive-regression battery for one raw signal series."""
     out = []
     for feat_name, feat in make_features(sig, vov_window).items():
@@ -95,16 +96,18 @@ def research_signal(name: str, sig: pd.Series, fwd: pd.Series,
         if len(d) < 100:
             continue
         reg = newey_west_se_slope(d["f"].to_numpy(), d["r"].to_numpy())
-        out.append({
-            "signal": name,
-            "feature": feat_name,
-            "n": reg["n"],
-            "slope_t": round(reg["t"], 2),
-            "p": round(reg["p"], 4),
-            "r2": round(reg["r2"], 5),
-            "q_spread_bps": round(quintile_spread(feat, fwd), 1),
-            "predictive": reg["p"] < 0.05,
-        })
+        out.append(
+            {
+                "signal": name,
+                "feature": feat_name,
+                "n": reg["n"],
+                "slope_t": round(reg["t"], 2),
+                "p": round(reg["p"], 4),
+                "r2": round(reg["r2"], 5),
+                "q_spread_bps": round(quintile_spread(feat, fwd), 1),
+                "predictive": reg["p"] < 0.05,
+            }
+        )
     return out
 
 
@@ -155,8 +158,9 @@ def assemble_signals(asset: str, cache: Path) -> dict[str, pd.Series]:
     return sigs
 
 
-def research_asset(asset: str, ohlcv: pd.DataFrame, cache: Path,
-                   horizon_days: int = 1) -> list[dict]:
+def research_asset(
+    asset: str, ohlcv: pd.DataFrame, cache: Path, horizon_days: int = 1
+) -> list[dict]:
     """Full predictive battery for one asset across all available signals."""
     close = daily_close(ohlcv)
     fwd = (close.shift(-horizon_days) / close - 1.0).dropna()
@@ -196,16 +200,22 @@ def main():
         rows = research_asset(a, data[sym], cache)
         rows.sort(key=lambda r: abs(r["slope_t"]), reverse=True)
         print(f"\n### {a}  ({len(rows)} features tested)")
-        print(f"{'signal':<10}{'feature':<8}{'n':>6}{'t':>8}{'p':>9}"
-              f"{'r2':>9}{'q_spread':>11}  flag")
+        print(
+            f"{'signal':<10}{'feature':<8}{'n':>6}{'t':>8}{'p':>9}"
+            f"{'r2':>9}{'q_spread':>11}  flag"
+        )
         for r in rows:
             flag = "** PREDICTIVE" if r["predictive"] else ""
-            print(f"{r['signal']:<10}{r['feature']:<8}{r['n']:>6}"
-                  f"{r['slope_t']:>8.2f}{r['p']:>9.4f}{r['r2']:>9.5f}"
-                  f"{r['q_spread_bps']:>10.1f}b  {flag}")
+            print(
+                f"{r['signal']:<10}{r['feature']:<8}{r['n']:>6}"
+                f"{r['slope_t']:>8.2f}{r['p']:>9.4f}{r['r2']:>9.5f}"
+                f"{r['q_spread_bps']:>10.1f}b  {flag}"
+            )
     print("\n" + "=" * 84)
-    print("PREDICTIVE = HAC two-sided p < 0.05. q_spread = top-minus-bottom "
-          "quintile mean next-day return (bps).")
+    print(
+        "PREDICTIVE = HAC two-sided p < 0.05. q_spread = top-minus-bottom "
+        "quintile mean next-day return (bps)."
+    )
 
 
 if __name__ == "__main__":

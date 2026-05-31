@@ -23,6 +23,7 @@ longer-history replacement).
 Usage:  python3 data/download_funding_history.py --symbols BTC ETH SOL
 Exits non-zero if nothing downloaded (offline).
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -48,7 +49,7 @@ def _get(url: str, timeout: int = 40) -> bytes:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read()
         except (urllib.error.URLError, TimeoutError) as e:
-            wait = 2 ** attempt
+            wait = 2**attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
             time.sleep(wait)
     raise RuntimeError(f"failed to GET {url}")
@@ -107,10 +108,12 @@ def download_symbol(base: str) -> int:
         for ts in sorted(rows):
             w.writerow([ts, rows[ts]])
     from datetime import datetime, timezone
+
     s0 = datetime.fromtimestamp(min(rows) / 1000, timezone.utc)
     s1 = datetime.fromtimestamp(max(rows) / 1000, timezone.utc)
-    print(f"{base}: wrote {len(rows)} funding rows -> {out.name} "
-          f"({s0:%Y-%m-%d} → {s1:%Y-%m-%d})")
+    print(
+        f"{base}: wrote {len(rows)} funding rows -> {out.name} " f"({s0:%Y-%m-%d} → {s1:%Y-%m-%d})"
+    )
     return len(rows)
 
 
@@ -118,11 +121,13 @@ def load_funding_full(base: str):
     """Load the full-history funding CSV → pd.Series(signed per-interval rate,
     UTC index). POSITIVE = longs pay (crowded long)."""
     import pandas as pd
+
     path = CACHE / f"{base}_USDT_funding_full.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
-    return pd.Series(df["funding_rate"].astype(float).values, index=idx,
-                     name="funding_rate").sort_index()
+    return pd.Series(
+        df["funding_rate"].astype(float).values, index=idx, name="funding_rate"
+    ).sort_index()
 
 
 def main():

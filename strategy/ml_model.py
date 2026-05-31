@@ -31,6 +31,7 @@ Two heads:
 LightGBM is the backend (installed on demand). The CV, OOS assembly and feature
 importance are backend-agnostic enough to swap in XGBoost if ever needed.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -63,23 +64,25 @@ class MLParams:
         seed: RNG seed for reproducibility.
         features: Feature columns to train on.
     """
-    n_splits: int = 8                 # walk-forward folds
-    min_train_frac: float = 0.4       # first fold trains on this fraction of bars
+
+    n_splits: int = 8  # walk-forward folds
+    min_train_frac: float = 0.4  # first fold trains on this fraction of bars
     n_estimators: int = 300
     learning_rate: float = 0.03
     num_leaves: int = 31
     max_depth: int = -1
-    min_child_samples: int = 200      # strong regularisation — noisy 1h labels
+    min_child_samples: int = 200  # strong regularisation — noisy 1h labels
     subsample: float = 0.8
     colsample_bytree: float = 0.8
     reg_lambda: float = 1.0
-    prob_threshold: float = 0.5       # P(up) above this => long, below => short
+    prob_threshold: float = 0.5  # P(up) above this => long, below => short
     seed: int = 0
     features: tuple[str, ...] = field(default_factory=lambda: tuple(FEATURE_COLUMNS))
 
 
 def _lgb():
     import lightgbm as lgb
+
     return lgb
 
 
@@ -101,8 +104,7 @@ def expanding_splits(n: int, n_splits: int, min_train_frac: float):
         train_end = test_end
 
 
-def _fit_one(stacked: pd.DataFrame, p: MLParams, train_end: int,
-             test_start: int, test_end: int):
+def _fit_one(stacked: pd.DataFrame, p: MLParams, train_end: int, test_start: int, test_end: int):
     """Fit classifier+regressor on rows [0, train_end), predict [test_start,
     test_end). Returns (test_slice_index_positions, p_up, e_ret, importances)."""
     lgb = _lgb()
@@ -121,11 +123,20 @@ def _fit_one(stacked: pd.DataFrame, p: MLParams, train_end: int,
     cat = [c for c in CATEGORICAL if c in feats]
     Xtr = tr.loc[keep, feats]
 
-    common = dict(n_estimators=p.n_estimators, learning_rate=p.learning_rate,
-                  num_leaves=p.num_leaves, max_depth=p.max_depth,
-                  min_child_samples=p.min_child_samples, subsample=p.subsample,
-                  colsample_bytree=p.colsample_bytree, reg_lambda=p.reg_lambda,
-                  subsample_freq=1, random_state=p.seed, n_jobs=-1, verbosity=-1)
+    common = dict(
+        n_estimators=p.n_estimators,
+        learning_rate=p.learning_rate,
+        num_leaves=p.num_leaves,
+        max_depth=p.max_depth,
+        min_child_samples=p.min_child_samples,
+        subsample=p.subsample,
+        colsample_bytree=p.colsample_bytree,
+        reg_lambda=p.reg_lambda,
+        subsample_freq=1,
+        random_state=p.seed,
+        n_jobs=-1,
+        verbosity=-1,
+    )
 
     clf = lgb.LGBMClassifier(**common)
     clf.fit(Xtr, y_cls.loc[keep], categorical_feature=cat or "auto")
@@ -150,11 +161,9 @@ def walk_forward_predict(stacked: pd.DataFrame, params: MLParams | None = None):
     p = params or MLParams()
     n = len(stacked)
     rows, imps = [], []
-    for train_end, test_start, test_end in expanding_splits(
-            n, p.n_splits, p.min_train_frac):
+    for train_end, test_start, test_end in expanding_splits(n, p.n_splits, p.min_train_frac):
         idx, p_up, e_ret, imp = _fit_one(stacked, p, train_end, test_start, test_end)
-        block = stacked.iloc[test_start:test_end][
-            ["asset", "ts", "y_ret", "fwd_ret"]].copy()
+        block = stacked.iloc[test_start:test_end][["asset", "ts", "y_ret", "fwd_ret"]].copy()
         block["p_up"] = p_up
         block["e_ret"] = e_ret
         block["signal"] = 2.0 * p_up - 1.0
@@ -173,5 +182,9 @@ def classification_metrics(oos: pd.DataFrame, threshold: float = 0.5) -> dict:
     actual_up = m["y_ret"] > 0
     acc = float((pred_up == actual_up).mean()) if len(m) else float("nan")
     base = float(actual_up.mean()) if len(m) else float("nan")
-    return {"n": int(len(m)), "accuracy": acc, "base_rate_up": base,
-            "edge_vs_base": acc - max(base, 1.0 - base)}
+    return {
+        "n": int(len(m)),
+        "accuracy": acc,
+        "base_rate_up": base,
+        "edge_vs_base": acc - max(base, 1.0 - base),
+    }

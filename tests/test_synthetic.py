@@ -3,6 +3,7 @@ Tests for data/synthetic.py — verify the generators produce valid OHLCV and
 that the realistic generator actually exhibits the stylised facts it claims
 (volatility clustering + return autocorrelation).
 """
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -48,7 +49,7 @@ class TestStylisedFacts:
         """Squared returns should be positively autocorrelated (GARCH effect)."""
         df = make_realistic_series(days=400, seed=3)
         ret = np.log(df["close"]).diff().dropna().values
-        ac_sq = _autocorr(ret ** 2, lag=1)
+        ac_sq = _autocorr(ret**2, lag=1)
         assert ac_sq > 0.05, f"no vol clustering: ac(r^2)={ac_sq:.3f}"
 
     def test_realistic_has_more_vol_clustering_than_gbm(self):
@@ -56,12 +57,12 @@ class TestStylisedFacts:
         g = make_gbm_series(days=400, seed=8)
         ret_r = np.log(r["close"]).diff().dropna().values
         ret_g = np.log(g["close"]).diff().dropna().values
-        assert _autocorr(ret_r ** 2) > _autocorr(ret_g ** 2)
+        assert _autocorr(ret_r**2) > _autocorr(ret_g**2)
 
     def test_fat_tails(self):
         """Student-t innovations → excess kurtosis vs the normal (3)."""
         df = make_realistic_series(days=400, seed=4, df_t=4.0)
         ret = np.log(df["close"]).diff().dropna().values
         ret = (ret - ret.mean()) / ret.std()
-        kurt = np.mean(ret ** 4)
+        kurt = np.mean(ret**4)
         assert kurt > 3.5, f"kurtosis {kurt:.2f} not fat-tailed"

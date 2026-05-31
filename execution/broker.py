@@ -6,12 +6,11 @@ ccxt is imported lazily (inside make_exchange) so this module — and the live
 trader that imports it — can be imported and unit-tested with a mock broker
 in environments where ccxt is not installed.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
-from config.settings import (
-    EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
-)
+from config.settings import EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
 from utils.logger import get_logger
 
 log = get_logger("broker")
@@ -32,12 +31,15 @@ class PositionQuery:
 
 def make_exchange(testnet: bool = TESTNET):
     import ccxt
-    ex = getattr(ccxt, EXCHANGE_ID)({
-        "apiKey": API_KEY,
-        "secret": API_SECRET,
-        "enableRateLimit": True,
-        "options": {"defaultType": "linear"},
-    })
+
+    ex = getattr(ccxt, EXCHANGE_ID)(
+        {
+            "apiKey": API_KEY,
+            "secret": API_SECRET,
+            "enableRateLimit": True,
+            "options": {"defaultType": "linear"},
+        }
+    )
     if testnet:
         ex.set_sandbox_mode(True)
         log.info("[yellow]Using Bybit TESTNET[/yellow]")
@@ -90,7 +92,7 @@ class Broker:
     def place_order(
         self,
         symbol: str,
-        side: str,          # "buy" | "sell"
+        side: str,  # "buy" | "sell"
         size: float,
         sl_price: float,
         tp_price: float,
@@ -110,7 +112,7 @@ class Broker:
         to a market order when the passive order doesn't fill in time.
         """
         params = {
-            "stopLoss":   str(round(sl_price, 4)),
+            "stopLoss": str(round(sl_price, 4)),
             "takeProfit": str(round(tp_price, 4)),
             "timeInForce": "GoodTillCancel",
             "reduceOnly": False,
@@ -125,16 +127,18 @@ class Broker:
 
         try:
             order = self.ex.create_order(
-                symbol    = symbol,
-                type      = order_type,
-                side      = side,
-                amount    = round(size, 4),
-                price     = price,
-                params    = params,
+                symbol=symbol,
+                type=order_type,
+                side=side,
+                amount=round(size, 4),
+                price=price,
+                params=params,
             )
             tif = params["timeInForce"]
-            log.info(f"[green]Order placed ({tif}): {side} {size:.4f} {symbol} "
-                     f"| SL {sl_price:.4f} | TP {tp_price:.4f} | id {order['id']}[/green]")
+            log.info(
+                f"[green]Order placed ({tif}): {side} {size:.4f} {symbol} "
+                f"| SL {sl_price:.4f} | TP {tp_price:.4f} | id {order['id']}[/green]"
+            )
             return order
         except Exception as e:
             log.error(f"place_order failed {symbol}: {e}")
@@ -183,11 +187,11 @@ class Broker:
         close_side = "sell" if side == "long" else "buy"
         try:
             order = self.ex.create_order(
-                symbol  = symbol,
-                type    = "market",
-                side    = close_side,
-                amount  = round(size, 4),
-                params  = {"reduceOnly": True},
+                symbol=symbol,
+                type="market",
+                side=close_side,
+                amount=round(size, 4),
+                params={"reduceOnly": True},
             )
             log.info(f"[cyan]Closed {symbol} {side} {size:.4f}[/cyan]")
             return order
@@ -195,12 +199,16 @@ class Broker:
             log.error(f"close_position {symbol}: {e}")
             return None
 
-    def place_market_order(self, symbol: str, side: str, size: float,
-                           reduce_only: bool = False) -> dict | None:
+    def place_market_order(
+        self, symbol: str, side: str, size: float, reduce_only: bool = False
+    ) -> dict | None:
         """Place a plain market order, used by continuous target rebalancers."""
         try:
             return self.ex.create_order(
-                symbol=symbol, type="market", side=side, amount=round(size, 4),
+                symbol=symbol,
+                type="market",
+                side=side,
+                amount=round(size, 4),
                 params={"reduceOnly": reduce_only},
             )
         except Exception as e:
@@ -214,11 +222,13 @@ class Broker:
         """
         raw_symbol = symbol.replace("/", "").replace(":USDT", "")
         try:
-            self.ex.private_post_v5_position_trading_stop({
-                "category": "linear",
-                "symbol":   raw_symbol,
-                "stopLoss": str(round(sl_price, 4)),
-            })
+            self.ex.private_post_v5_position_trading_stop(
+                {
+                    "category": "linear",
+                    "symbol": raw_symbol,
+                    "stopLoss": str(round(sl_price, 4)),
+                }
+            )
             log.debug(f"SL updated {symbol} → {sl_price:.4f}")
             return True
         except Exception as e:
@@ -262,9 +272,15 @@ class PostOnlyExecutor:
         st = self._pending.get(symbol)
         return st["attempts"] if st else 0
 
-    def execute(self, symbol: str, side: str, size: float,
-                sl_price: float, tp_price: float,
-                limit_price: float) -> dict | None:
+    def execute(
+        self,
+        symbol: str,
+        side: str,
+        size: float,
+        sl_price: float,
+        tp_price: float,
+        limit_price: float,
+    ) -> dict | None:
         """Advance the post-only state machine for *symbol* by one bar.
 
         Returns the filled order (maker or market fallback) or None if the
@@ -287,8 +303,14 @@ class PostOnlyExecutor:
         # 2. Decide this bar: another passive attempt, or the market fallback.
         if attempts < self.fallback_bars:
             order = self.broker.place_order(
-                symbol, side, size, sl_price, tp_price,
-                order_type="limit", limit_price=limit_price, post_only=True,
+                symbol,
+                side,
+                size,
+                sl_price,
+                tp_price,
+                order_type="limit",
+                limit_price=limit_price,
+                post_only=True,
             )
             attempts += 1
             if order is None:
@@ -301,15 +323,24 @@ class PostOnlyExecutor:
                 return order
             # Resting passively; remember it and wait for the next bar.
             self._pending[symbol] = {"order": order, "attempts": attempts}
-            log.info(f"[yellow]{symbol}: post-only resting "
-                     f"(attempt {attempts}/{self.fallback_bars})[/yellow]")
+            log.info(
+                f"[yellow]{symbol}: post-only resting "
+                f"(attempt {attempts}/{self.fallback_bars})[/yellow]"
+            )
             return None
 
         # 3. Fallback: cross the spread as a taker to guarantee the fill.
-        log.info(f"[cyan]{symbol}: post-only exhausted after {attempts} bars "
-                 f"— market fallback[/cyan]")
+        log.info(
+            f"[cyan]{symbol}: post-only exhausted after {attempts} bars "
+            f"— market fallback[/cyan]"
+        )
         order = self.broker.place_order(
-            symbol, side, size, sl_price, tp_price, order_type="market",
+            symbol,
+            side,
+            size,
+            sl_price,
+            tp_price,
+            order_type="market",
         )
         self._pending.pop(symbol, None)
         return order

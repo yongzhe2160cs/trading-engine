@@ -32,6 +32,7 @@ fishing that an open sweep would invite.
 
 Run: python3 run_tsmom_enhance_compare.py --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -47,8 +48,7 @@ from strategy.tsmom import TsmomParams
 from analysis.significance import significance_report, annualised_sharpe
 from analysis.tsmom_gate import sol_fold_verdict, _daily, _net, SOL, MAJORS
 
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
 
 
 def _variants() -> dict:
@@ -66,15 +66,15 @@ def _variants() -> dict:
     V["multiscale 1h/4h/1d"] = TsmomParams(lookback=720, vol_scales=(1, 4, 24), **base)
     V["multiscale 1h/1d"] = TsmomParams(lookback=720, vol_scales=(1, 24), **base)
     # combined best-of (only meaningful if individuals look promising)
-    V["skip=48 + decay hl=360"] = TsmomParams(lookback=720, skip=48,
-                                              decay_halflife=360, **base)
+    V["skip=48 + decay hl=360"] = TsmomParams(lookback=720, skip=48, decay_halflife=360, **base)
     return V
 
 
 def _book_daily(data, params, fee_bps, slip, fund, iv_overlay="none") -> pd.Series:
     """Equal-capital majors book, daily net returns (matches the deploy gate)."""
-    daily = {s: _daily(_net(s, df, params, fee_bps, slip, fund, iv_overlay))
-             for s, df in data.items()}
+    daily = {
+        s: _daily(_net(s, df, params, fee_bps, slip, fund, iv_overlay)) for s, df in data.items()
+    }
     return pd.DataFrame(daily).dropna(how="any").mean(axis=1)
 
 
@@ -89,13 +89,17 @@ def _maxdd(book: pd.Series) -> float:
     return float(((eq - eq.cummax()) / eq.cummax()).min())
 
 
-def evaluate(data, params, base_daily, fee_bps, slip, fund, n_boot, folds,
-             iv_overlay="none") -> dict:
+def evaluate(
+    data, params, base_daily, fee_bps, slip, fund, n_boot, folds, iv_overlay="none"
+) -> dict:
     book = _book_daily(data, params, fee_bps, slip, fund, iv_overlay)
     rep = significance_report(book.to_numpy(), 365, n_boot=n_boot)
     gate_book_pass = (rep["nw_p"] < 0.05) and (rep["boot_ci_low"] > 0)
-    sol = sol_fold_verdict(data[SOL], params, fee_bps, slip, fund, folds) \
-        if SOL in data else {"verdict": "INSUFFICIENT", "t": None}
+    sol = (
+        sol_fold_verdict(data[SOL], params, fee_bps, slip, fund, folds)
+        if SOL in data
+        else {"verdict": "INSUFFICIENT", "t": None}
+    )
     fold_pass = sol.get("verdict") == "PASS"
 
     # paired incremental test: variant minus baseline, on the common daily grid
@@ -104,12 +108,18 @@ def evaluate(data, params, base_daily, fee_bps, slip, fund, n_boot, folds,
     adds_value = (inc["nw_p"] < 0.05) and (inc["mean_per_period"] > 0)
 
     return {
-        "sharpe": rep["sharpe_ann"], "nw_p": rep["nw_p"],
-        "ci_low": rep["boot_ci_low"], "ci_high": rep["boot_ci_high"],
-        "maxdd": _maxdd(book), "oos_sharpe": _holdout_sharpe(book),
-        "sol_t": sol.get("t"), "gate_pass": bool(gate_book_pass and fold_pass),
-        "inc_mean_bp": inc["mean_per_period"] * 1e4, "inc_t": inc["nw_t"],
-        "inc_p": inc["nw_p"], "adds_value": adds_value,
+        "sharpe": rep["sharpe_ann"],
+        "nw_p": rep["nw_p"],
+        "ci_low": rep["boot_ci_low"],
+        "ci_high": rep["boot_ci_high"],
+        "maxdd": _maxdd(book),
+        "oos_sharpe": _holdout_sharpe(book),
+        "sol_t": sol.get("t"),
+        "gate_pass": bool(gate_book_pass and fold_pass),
+        "inc_mean_bp": inc["mean_per_period"] * 1e4,
+        "inc_t": inc["nw_t"],
+        "inc_p": inc["nw_p"],
+        "adds_value": adds_value,
         "keep": bool(gate_book_pass and fold_pass and adds_value),
     }
 
@@ -135,24 +145,30 @@ def main():
     base_daily = _book_daily(data, DEPLOY, fee, slip, fund)
     base = evaluate(data, DEPLOY, base_daily, fee, slip, fund, args.n_boot, args.folds)
 
-    print(f"\nTSMOM SIGNAL-ENHANCEMENT EVALUATION — baseline lb=720, daily rebalance, "
-          f"lev 1.0, funding {fund} bp/8h, {len(base_daily)} daily obs\n" + "=" * 116)
-    hdr = (f"  {'variant':<26} {'Sharpe':>7} {'HACp':>6} {'95%CI':>15} "
-           f"{'maxDD':>7} {'OOS Sh':>7} {'SOLt':>5} {'gate':>5} "
-           f"{'+bp/d':>7} {'incT':>6} {'incP':>6} {'verdict':>9}")
+    print(
+        f"\nTSMOM SIGNAL-ENHANCEMENT EVALUATION — baseline lb=720, daily rebalance, "
+        f"lev 1.0, funding {fund} bp/8h, {len(base_daily)} daily obs\n" + "=" * 116
+    )
+    hdr = (
+        f"  {'variant':<26} {'Sharpe':>7} {'HACp':>6} {'95%CI':>15} "
+        f"{'maxDD':>7} {'OOS Sh':>7} {'SOLt':>5} {'gate':>5} "
+        f"{'+bp/d':>7} {'incT':>6} {'incP':>6} {'verdict':>9}"
+    )
     print(hdr + "\n" + "-" * 116)
 
     def row(label, r, is_base=False):
         ci = f"[{r['ci_low']:+.2f},{r['ci_high']:+.2f}]"
         verdict = "BASELINE" if is_base else ("KEEP" if r["keep"] else "refuted")
         gate = "PASS" if r["gate_pass"] else "fail"
-        inc = ("  —    " if is_base else f"{r['inc_mean_bp']:>+6.2f}")
-        inct = ("  —  " if is_base else f"{r['inc_t']:>+5.2f}")
-        incp = ("  —  " if is_base else f"{r['inc_p']:>5.3f}")
-        print(f"  {label:<26} {r['sharpe']:>+7.2f} {r['nw_p']:>6.3f} {ci:>15} "
-              f"{r['maxdd']*100:>+6.1f}% {r['oos_sharpe']:>+7.2f} "
-              f"{(r['sol_t'] or 0):>5.2f} {gate:>5} {inc:>7} {inct:>6} {incp:>6} "
-              f"{verdict:>9}")
+        inc = "  —    " if is_base else f"{r['inc_mean_bp']:>+6.2f}"
+        inct = "  —  " if is_base else f"{r['inc_t']:>+5.2f}"
+        incp = "  —  " if is_base else f"{r['inc_p']:>5.3f}"
+        print(
+            f"  {label:<26} {r['sharpe']:>+7.2f} {r['nw_p']:>6.3f} {ci:>15} "
+            f"{r['maxdd']*100:>+6.1f}% {r['oos_sharpe']:>+7.2f} "
+            f"{(r['sol_t'] or 0):>5.2f} {gate:>5} {inc:>7} {inct:>6} {incp:>6} "
+            f"{verdict:>9}"
+        )
 
     row("baseline (deploy)", base, is_base=True)
 
@@ -167,8 +183,9 @@ def main():
     for mode in ("derisk", "tilt"):
         try:
             book = _book_daily(data, DEPLOY, fee, slip, fund, iv_overlay=mode)
-            r = evaluate(data, DEPLOY, base_daily, fee, slip, fund, args.n_boot,
-                         args.folds, iv_overlay=mode)
+            r = evaluate(
+                data, DEPLOY, base_daily, fee, slip, fund, args.n_boot, args.folds, iv_overlay=mode
+            )
             row(f"regime IV ({mode})", r)
             if r["keep"]:
                 kept.append(f"regime IV ({mode})")
@@ -176,10 +193,14 @@ def main():
             print(f"  regime IV ({mode}): DVOL data not found, skipped")
 
     print("=" * 116)
-    print("KEEP rule: variant clears the deploy gate (book HAC p<0.05 & boot CI>0 & "
-          "SOL fold |t|>=2)\n           AND the paired incremental series "
-          "(variant - baseline) is HAC-significant & positive.")
-    print(f"\nKEPT: {kept if kept else 'NONE — no enhancement adds significant value over the baseline'}")
+    print(
+        "KEEP rule: variant clears the deploy gate (book HAC p<0.05 & boot CI>0 & "
+        "SOL fold |t|>=2)\n           AND the paired incremental series "
+        "(variant - baseline) is HAC-significant & positive."
+    )
+    print(
+        f"\nKEPT: {kept if kept else 'NONE — no enhancement adds significant value over the baseline'}"
+    )
     return 0
 
 

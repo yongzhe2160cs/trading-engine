@@ -8,6 +8,7 @@ the repo-relative default and the pure filename helper.
 
 ccxt is imported at module load; the whole module skips cleanly if it's absent.
 """
+
 import os
 
 import pytest

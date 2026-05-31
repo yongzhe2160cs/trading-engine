@@ -12,6 +12,7 @@ hold -- any positive risk-adjusted return is pure spread-reversion alpha.
 
 Run: python3 run_statarb_compare.py --dir data/cache
 """
+
 from __future__ import annotations
 import argparse
 import sys
@@ -23,17 +24,19 @@ from data.csv_loader import load_ohlcv_csv
 from strategy.stat_arb import StatArbParams, backtest_stat_arb
 
 CONFIGS = {
-    "z 2.0/0.5":  StatArbParams(entry_z=2.0, exit_z=0.5),
-    "z 2.5/0.5":  StatArbParams(entry_z=2.5, exit_z=0.5),
+    "z 2.0/0.5": StatArbParams(entry_z=2.0, exit_z=0.5),
+    "z 2.5/0.5": StatArbParams(entry_z=2.5, exit_z=0.5),
     "z 1.5/0.25": StatArbParams(entry_z=1.5, exit_z=0.25),
-    "z 2.0/0.0":  StatArbParams(entry_z=2.0, exit_z=0.0),
+    "z 2.0/0.0": StatArbParams(entry_z=2.0, exit_z=0.0),
 }
 
 
 def _fmt(m: dict) -> str:
-    return (f"ret={m['total_return']*100:>7.1f}% sharpe={m['sharpe']:>6.2f} "
-            f"maxDD={m['max_drawdown']*100:>6.1f}% calmar={m['calmar']:>5.2f} "
-            f"expo={m['exposure']*100:>4.0f}% n={m['n_trades']:>4}")
+    return (
+        f"ret={m['total_return']*100:>7.1f}% sharpe={m['sharpe']:>6.2f} "
+        f"maxDD={m['max_drawdown']*100:>6.1f}% calmar={m['calmar']:>5.2f} "
+        f"expo={m['exposure']*100:>4.0f}% n={m['n_trades']:>4}"
+    )
 
 
 def main():
@@ -54,9 +57,11 @@ def main():
     btc_is, eth_is = btc.iloc[:split], eth.iloc[:split]
     btc_oos, eth_oos = btc.iloc[split:], eth.iloc[split:]
 
-    print(f"\n{'='*100}\nBTC-ETH stat-arb | {common[0].date()}->{common[-1].date()} "
-          f"({len(common)} aligned bars) | IS {len(btc_is)} / OOS {len(btc_oos)}\n"
-          f"benchmark = 0 (market-neutral book)\n{'='*100}")
+    print(
+        f"\n{'='*100}\nBTC-ETH stat-arb | {common[0].date()}->{common[-1].date()} "
+        f"({len(common)} aligned bars) | IS {len(btc_is)} / OOS {len(btc_oos)}\n"
+        f"benchmark = 0 (market-neutral book)\n{'='*100}"
+    )
     for name, p in CONFIGS.items():
         m_is = backtest_stat_arb(btc_is, eth_is, p, initial_equity=args.equity)
         m_oos = backtest_stat_arb(btc_oos, eth_oos, p, initial_equity=args.equity)

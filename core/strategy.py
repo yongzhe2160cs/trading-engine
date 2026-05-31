@@ -1,10 +1,12 @@
 import pandas as pd
 from abc import ABC, abstractmethod
 
+
 class BaseStrategy(ABC):
     """
     Abstract Base Class for all trading strategies.
     """
+
     def __init__(self, name="BaseStrategy"):
         self.name = name
 
@@ -26,6 +28,7 @@ class BaseStrategy(ABC):
         """
         pass
 
+
 class VATFMRStrategy(BaseStrategy):
     """
     Volatility-Adjusted Trend-Following & Mean-Reversion (VATFMR) Strategy.
@@ -35,19 +38,22 @@ class VATFMRStrategy(BaseStrategy):
       - Bollinger Bands (20, 2) + RSI (14) for mean-reversion entries.
       - ATR (14) for dynamic stop-loss distance and position sizing.
     """
-    def __init__(self,
-                 ema_long_period=200,
-                 ema_fast_period=9,
-                 ema_slow_period=21,
-                 bb_period=20,
-                 bb_std=2.0,
-                 rsi_period=14,
-                 rsi_oversold=30,
-                 rsi_overbought=70,
-                 atr_period=14,
-                 atr_multiplier=2.5,
-                 risk_pc=0.015, # Risk 1.5% of equity per trade
-                 enable_shorting=False):
+
+    def __init__(
+        self,
+        ema_long_period=200,
+        ema_fast_period=9,
+        ema_slow_period=21,
+        bb_period=20,
+        bb_std=2.0,
+        rsi_period=14,
+        rsi_oversold=30,
+        rsi_overbought=70,
+        atr_period=14,
+        atr_multiplier=2.5,
+        risk_pc=0.015,  # Risk 1.5% of equity per trade
+        enable_shorting=False,
+    ):
         super().__init__(name="VATFMR")
         self.ema_long_period = ema_long_period
         self.ema_fast_period = ema_fast_period
@@ -69,33 +75,33 @@ class VATFMRStrategy(BaseStrategy):
         df = df.copy()
 
         # 1. EMAs
-        df['ema_long'] = df['close'].ewm(span=self.ema_long_period, adjust=False).mean()
-        df['ema_fast'] = df['close'].ewm(span=self.ema_fast_period, adjust=False).mean()
-        df['ema_slow'] = df['close'].ewm(span=self.ema_slow_period, adjust=False).mean()
+        df["ema_long"] = df["close"].ewm(span=self.ema_long_period, adjust=False).mean()
+        df["ema_fast"] = df["close"].ewm(span=self.ema_fast_period, adjust=False).mean()
+        df["ema_slow"] = df["close"].ewm(span=self.ema_slow_period, adjust=False).mean()
 
         # 2. RSI
-        delta = df['close'].diff()
+        delta = df["close"].diff()
         gain = (delta.where(delta > 0, 0)).rolling(window=self.rsi_period).mean()
         loss = (-delta.where(delta < 0, 0)).rolling(window=self.rsi_period).mean()
         rs = gain / (loss + 1e-10)
-        df['rsi'] = 100 - (100 / (1 + rs))
+        df["rsi"] = 100 - (100 / (1 + rs))
 
         # 3. Bollinger Bands
-        df['bb_mid'] = df['close'].rolling(window=self.bb_period).mean()
-        df['bb_std'] = df['close'].rolling(window=self.bb_period).std()
-        df['bb_upper'] = df['bb_mid'] + (self.bb_std * df['bb_std'])
-        df['bb_lower'] = df['bb_mid'] - (self.bb_std * df['bb_std'])
-        df['bb_bandwidth'] = (df['bb_upper'] - df['bb_lower']) / (df['bb_mid'] + 1e-10)
+        df["bb_mid"] = df["close"].rolling(window=self.bb_period).mean()
+        df["bb_std"] = df["close"].rolling(window=self.bb_period).std()
+        df["bb_upper"] = df["bb_mid"] + (self.bb_std * df["bb_std"])
+        df["bb_lower"] = df["bb_mid"] - (self.bb_std * df["bb_std"])
+        df["bb_bandwidth"] = (df["bb_upper"] - df["bb_lower"]) / (df["bb_mid"] + 1e-10)
 
         # 4. ATR (Average True Range)
-        df['tr1'] = df['high'] - df['low']
-        df['tr2'] = (df['high'] - df['close'].shift(1)).abs()
-        df['tr3'] = (df['low'] - df['close'].shift(1)).abs()
-        df['tr'] = df[['tr1', 'tr2', 'tr3']].max(axis=1)
-        df['atr'] = df['tr'].rolling(window=self.atr_period).mean()
+        df["tr1"] = df["high"] - df["low"]
+        df["tr2"] = (df["high"] - df["close"].shift(1)).abs()
+        df["tr3"] = (df["low"] - df["close"].shift(1)).abs()
+        df["tr"] = df[["tr1", "tr2", "tr3"]].max(axis=1)
+        df["atr"] = df["tr"].rolling(window=self.atr_period).mean()
 
         # Cleanup temporary columns
-        df.drop(columns=['tr1', 'tr2', 'tr3', 'tr'], inplace=True, errors='ignore')
+        df.drop(columns=["tr1", "tr2", "tr3", "tr"], inplace=True, errors="ignore")
 
         # Fill NaN values with sensible defaults.
         # Forward-fill ONLY -- never bfill. Backfilling would pull
@@ -111,25 +117,27 @@ class VATFMRStrategy(BaseStrategy):
         Requires indicators to have been calculated already.
         """
         # Ensure we have enough data
-        if current_idx < max(self.ema_long_period, self.bb_period, self.rsi_period, self.atr_period):
+        if current_idx < max(
+            self.ema_long_period, self.bb_period, self.rsi_period, self.atr_period
+        ):
             return 0
 
         row = df.iloc[current_idx]
         prev_row = df.iloc[current_idx - 1]
 
-        close = row['close']
-        prev_close = prev_row['close']
+        close = row["close"]
+        prev_close = prev_row["close"]
 
-        ema_long = row['ema_long']
-        ema_fast = row['ema_fast']
-        ema_slow = row['ema_slow']
-        prev_ema_fast = prev_row['ema_fast']
-        prev_ema_slow = prev_row['ema_slow']
+        ema_long = row["ema_long"]
+        ema_fast = row["ema_fast"]
+        ema_slow = row["ema_slow"]
+        prev_ema_fast = prev_row["ema_fast"]
+        prev_ema_slow = prev_row["ema_slow"]
 
-        rsi = row['rsi']
-        bb_upper = row['bb_upper']
-        bb_lower = row['bb_lower']
-        bb_bandwidth = row['bb_bandwidth']
+        rsi = row["rsi"]
+        bb_upper = row["bb_upper"]
+        bb_lower = row["bb_lower"]
+        bb_bandwidth = row["bb_bandwidth"]
 
         # Define market regime (consolidating vs. trending)
         # Standard threshold for BB bandwidth indicating low volatility / range-bound is 5% or simply the lower quartile.
@@ -139,21 +147,26 @@ class VATFMRStrategy(BaseStrategy):
         # Long entry if price is above 200 EMA, and fast EMA crosses above slow EMA
         ema_crossover_long = (prev_ema_fast <= prev_ema_slow) and (ema_fast > ema_slow)
         if close > ema_long and ema_crossover_long and rsi < self.rsi_overbought:
-            return 1 # BUY
+            return 1  # BUY
 
         # Short entry if price is below 200 EMA, fast EMA crosses below slow EMA
         ema_crossover_short = (prev_ema_fast >= prev_ema_slow) and (ema_fast < ema_slow)
-        if self.enable_shorting and close < ema_long and ema_crossover_short and rsi > self.rsi_oversold:
-            return -1 # SELL / SHORT
+        if (
+            self.enable_shorting
+            and close < ema_long
+            and ema_crossover_short
+            and rsi > self.rsi_oversold
+        ):
+            return -1  # SELL / SHORT
 
         # --- MEAN-REVERSION LOGIC ---
         # If market is consolidating (no strong trend or extreme Bollinger Band squeeze)
         # Buy oversold levels at Bollinger Band bottom
         if rsi < self.rsi_oversold and close <= bb_lower:
-            return 1 # BUY (Long)
+            return 1  # BUY (Long)
 
         # Sell overbought levels at Bollinger Band top
         if self.enable_shorting and rsi > self.rsi_overbought and close >= bb_upper:
-            return -1 # SELL / SHORT
+            return -1  # SELL / SHORT
 
-        return 0 # NEUTRAL
+        return 0  # NEUTRAL

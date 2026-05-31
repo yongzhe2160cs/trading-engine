@@ -2,6 +2,7 @@
 Tests for config/validate.py — parameter sanity checks that catch
 misconfiguration before a position is opened.
 """
+
 import pytest
 from config.settings import StrategyParams, RiskParams
 from config.validate import validate_config, ConfigError
@@ -47,7 +48,7 @@ class TestValidateConfig:
         assert any("rsi" in i.lower() and "ERROR" in i for i in issues)
 
     def test_rsi_ob_trending_le_rsi_ob_is_warning(self):
-        p = StrategyParams(rsi_ob=65, rsi_ob_trending=60)   # backwards
+        p = StrategyParams(rsi_ob=65, rsi_ob_trending=60)  # backwards
         issues = validate_config(p, RiskParams())
         assert any("rsi_ob_trending" in i for i in issues)
 
@@ -122,22 +123,24 @@ class TestHTFAdx:
         """With htf_adx=True, add_indicators should produce a 4h-smoothed adx column."""
         from tests.conftest import _make_ohlcv
         from strategy.indicators import add_indicators
+
         p = StrategyParams(htf_adx=True)
         df = add_indicators(_make_ohlcv(500, seed=1), p)
         # adx column should be present and have lower variance than 1h ADX
         assert "adx" in df.columns
-        assert df["adx"].dropna().std() >= 0   # just verify it runs
+        assert df["adx"].dropna().std() >= 0  # just verify it runs
 
     def test_htf_adx_smoother_than_1h_adx(self):
         """HTF ADX should change less frequently (forward-fill creates constant runs)."""
         from tests.conftest import _make_ohlcv
         from strategy.indicators import add_indicators
+
         df_raw = _make_ohlcv(1000, trend=0.001, vol=0.005, seed=3)
         df_htf = add_indicators(df_raw, StrategyParams(htf_adx=True))
-        df_1h  = add_indicators(df_raw, StrategyParams(htf_adx=False))
+        df_1h = add_indicators(df_raw, StrategyParams(htf_adx=False))
         # 4h ADX is constant within each 4h block (forward-filled) → more unchanged bars
         unchanged_htf = (df_htf["adx"].diff().abs() < 1e-10).mean()
-        unchanged_1h  = (df_1h["adx"].diff().abs() < 1e-10).mean()
-        assert unchanged_htf > unchanged_1h, (
-            "HTF ADX should have more unchanged bars (forward-fill) than 1h ADX"
-        )
+        unchanged_1h = (df_1h["adx"].diff().abs() < 1e-10).mean()
+        assert (
+            unchanged_htf > unchanged_1h
+        ), "HTF ADX should have more unchanged bars (forward-fill) than 1h ADX"

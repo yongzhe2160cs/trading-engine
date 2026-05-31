@@ -25,6 +25,7 @@ The Kalman implementation is a standard random-walk-coefficients regression
 filter (cf. Chan, "Algorithmic Trading", Kalman pairs chapter). Dependency-light
 (pure numpy) and fully causal.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -55,27 +56,27 @@ class StatArbParams:
         slippage_bps: Slippage per leg per fill, in bps.
         n_legs: Number of legs (ETH + BTC = 2).
     """
-    entry_z: float = 2.0        # open when |z| >= this
-    exit_z: float = 0.5         # close when |z| <= this
-    stop_z: float = 4.0         # hard stop: bail if |z| >= this (divergence widening)
-    delta: float = 1e-6         # state-transition covariance scale (coeff drift speed).
-                                # Small => hedge ratio drifts slowly, so the mean-
-                                # reverting spread stays in the innovation instead of
-                                # being absorbed by a fast-drifting intercept (which
-                                # would leave near-zero, untradeable innovations).
-                                # 1e-6 keeps beta recovery intact while giving robust
-                                # z-score excursions; 1e-4 over-adapts, 1e-7 starts to
-                                # corrupt the hedge-ratio estimate.
-    obs_cov: float = 1e-3       # observation noise variance R
-    z_window: int = 100         # rolling window to standardise the innovation
-    warmup: int = 200           # bars to let the filter converge before trading
-    fee_bps: float = 5.5        # taker fee per leg per fill
-    slippage_bps: float = 2.0   # per leg per fill
-    n_legs: int = 2             # ETH + BTC
+
+    entry_z: float = 2.0  # open when |z| >= this
+    exit_z: float = 0.5  # close when |z| <= this
+    stop_z: float = 4.0  # hard stop: bail if |z| >= this (divergence widening)
+    delta: float = 1e-6  # state-transition covariance scale (coeff drift speed).
+    # Small => hedge ratio drifts slowly, so the mean-
+    # reverting spread stays in the innovation instead of
+    # being absorbed by a fast-drifting intercept (which
+    # would leave near-zero, untradeable innovations).
+    # 1e-6 keeps beta recovery intact while giving robust
+    # z-score excursions; 1e-4 over-adapts, 1e-7 starts to
+    # corrupt the hedge-ratio estimate.
+    obs_cov: float = 1e-3  # observation noise variance R
+    z_window: int = 100  # rolling window to standardise the innovation
+    warmup: int = 200  # bars to let the filter converge before trading
+    fee_bps: float = 5.5  # taker fee per leg per fill
+    slippage_bps: float = 2.0  # per leg per fill
+    n_legs: int = 2  # ETH + BTC
 
 
-def kalman_hedge(y: np.ndarray, x: np.ndarray,
-                 delta: float = 1e-6, obs_cov: float = 1e-3):
+def kalman_hedge(y: np.ndarray, x: np.ndarray, delta: float = 1e-6, obs_cov: float = 1e-3):
     """
     Online Kalman filter for the dynamic regression  y_t = beta_t*x_t + alpha_t.
 
@@ -86,21 +87,21 @@ def kalman_hedge(y: np.ndarray, x: np.ndarray,
     n = len(y)
     beta = np.zeros(n)
     alpha = np.zeros(n)
-    e = np.zeros(n)       # innovation (prediction error)
-    q = np.zeros(n)       # innovation variance
+    e = np.zeros(n)  # innovation (prediction error)
+    q = np.zeros(n)  # innovation variance
 
-    theta = np.zeros(2)   # state mean [beta, alpha]
+    theta = np.zeros(2)  # state mean [beta, alpha]
     P = np.zeros((2, 2))  # state covariance
     Wt = delta / (1.0 - delta) * np.eye(2)
     R = obs_cov
 
     for t in range(n):
-        F = np.array([x[t], 1.0])     # observation matrix [x_t, 1]
-        P_pred = P + Wt               # predict (theta unchanged: random walk)
+        F = np.array([x[t], 1.0])  # observation matrix [x_t, 1]
+        P_pred = P + Wt  # predict (theta unchanged: random walk)
         y_hat = F @ theta
         q_t = F @ P_pred @ F + R
         e_t = y[t] - y_hat
-        K = (P_pred @ F) / q_t        # Kalman gain
+        K = (P_pred @ F) / q_t  # Kalman gain
         theta = theta + K * e_t
         P = P_pred - np.outer(K, F @ P_pred)
 
@@ -112,8 +113,9 @@ def kalman_hedge(y: np.ndarray, x: np.ndarray,
     return beta, alpha, e, q
 
 
-def stat_arb_signals(btc: pd.Series, eth: pd.Series,
-                     params: StatArbParams | None = None) -> pd.DataFrame:
+def stat_arb_signals(
+    btc: pd.Series, eth: pd.Series, params: StatArbParams | None = None
+) -> pd.DataFrame:
     """
     Compute the Kalman hedge ratio, spread z-score, and mean-reversion signal.
 
@@ -145,9 +147,9 @@ def stat_arb_signals(btc: pd.Series, eth: pd.Series,
         zt = zv[t]
         if cur == 0:
             if zt >= p.entry_z:
-                cur = -1            # spread high -> short ETH
+                cur = -1  # spread high -> short ETH
             elif zt <= -p.entry_z:
-                cur = 1             # spread low -> long ETH
+                cur = 1  # spread low -> long ETH
         else:
             if abs(zt) <= p.exit_z or abs(zt) >= p.stop_z:
                 cur = 0
@@ -159,9 +161,12 @@ def stat_arb_signals(btc: pd.Series, eth: pd.Series,
     )
 
 
-def backtest_stat_arb(btc: pd.Series, eth: pd.Series,
-                      params: StatArbParams | None = None,
-                      initial_equity: float = 10_000.0) -> dict:
+def backtest_stat_arb(
+    btc: pd.Series,
+    eth: pd.Series,
+    params: StatArbParams | None = None,
+    initial_equity: float = 10_000.0,
+) -> dict:
     """
     Backtest the dollar-neutral BTC-ETH pair on close-to-close returns.
 
@@ -174,7 +179,7 @@ def backtest_stat_arb(btc: pd.Series, eth: pd.Series,
     p = params or StatArbParams()
     sig = stat_arb_signals(btc, eth, p)
 
-    eth_ret = eth.pct_change().shift(-1)      # t->t+1 return, aligned to decision bar
+    eth_ret = eth.pct_change().shift(-1)  # t->t+1 return, aligned to decision bar
     btc_ret = btc.pct_change().shift(-1)
     beta = sig["beta"]
     pos = sig["position"]

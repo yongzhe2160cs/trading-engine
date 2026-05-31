@@ -18,6 +18,7 @@ Public surface (all pure functions, easy to unit-test on synthetic series):
     efficiency_ratio(close, window)        Kaufman trend/chop regime measure
     trade_ledger(data, params, ...)        round-trip trades for CSV export
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -29,8 +30,8 @@ from strategy.tsmom import (
     tsmom_net_returns,
 )
 
-
 # ── Live signal strength ───────────────────────────────────────────────────────
+
 
 def signal_strengths(data: dict, params: TsmomParams | None = None) -> list[dict]:
     """One row per asset describing the *current* TSMOM signal: the raw trailing
@@ -47,30 +48,36 @@ def signal_strengths(data: dict, params: TsmomParams | None = None) -> list[dict
         # Raw trailing return over the lookback — the momentum the sign keys off.
         lb = p.lookback
         momentum = (
-            float(close.iloc[-1] / close.iloc[-1 - lb] - 1.0)
-            if len(close) > lb else float("nan")
+            float(close.iloc[-1] / close.iloc[-1 - lb] - 1.0) if len(close) > lb else float("nan")
         )
         cap = p.max_leverage or 1.0
         strength = min(abs(pos) / cap, 1.0) * 100.0 if cap else 0.0
-        out.append({
-            "symbol": sym,
-            "asof": df.index[-1],
-            "momentum": momentum,
-            "direction": float(last["direction"]),
-            "vol": float(last["vol"]) if pd.notna(last["vol"]) else float("nan"),
-            "weight": float(last["weight"]),
-            "position": pos,
-            "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
-            "strength": strength,
-        })
+        out.append(
+            {
+                "symbol": sym,
+                "asof": df.index[-1],
+                "momentum": momentum,
+                "direction": float(last["direction"]),
+                "vol": float(last["vol"]) if pd.notna(last["vol"]) else float("nan"),
+                "weight": float(last["weight"]),
+                "position": pos,
+                "side": "LONG" if pos > 0 else "SHORT" if pos < 0 else "FLAT",
+                "strength": strength,
+            }
+        )
     return out
 
 
 # ── Per-asset panel (the building block for attribution & benchmark) ────────────
 
-def book_panel(data: dict, params: TsmomParams | None = None,
-               fee_bps: float = 5.5, slippage_bps: float = 5.0,
-               funding_bps: float = 0.0) -> dict:
+
+def book_panel(
+    data: dict,
+    params: TsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+) -> dict:
     """Align every leg on the common index and return the matrices the rest of
     this module decomposes:
 
@@ -103,13 +110,18 @@ def book_panel(data: dict, params: TsmomParams | None = None,
     book_ret = contrib.sum(axis=1)
     equity = (1.0 + book_ret).cumprod()
     return {
-        "positions": positions, "net": net, "close": closes,
-        "contrib": contrib, "book_ret": book_ret, "equity": equity,
+        "positions": positions,
+        "net": net,
+        "close": closes,
+        "contrib": contrib,
+        "book_ret": book_ret,
+        "equity": equity,
         "n_assets": n_assets,
     }
 
 
 # ── Regime classification (strategy-independent) ────────────────────────────────
+
 
 def efficiency_ratio(close: pd.Series, window: int = 168) -> pd.Series:
     """Kaufman efficiency ratio: |net move over window| / sum of |bar moves|, in
@@ -120,8 +132,7 @@ def efficiency_ratio(close: pd.Series, window: int = 168) -> pd.Series:
     return (change / path).replace([np.inf, -np.inf], np.nan)
 
 
-def regime_labels(close: pd.DataFrame, window: int = 168,
-                  threshold: float = 0.30) -> pd.DataFrame:
+def regime_labels(close: pd.DataFrame, window: int = 168, threshold: float = 0.30) -> pd.DataFrame:
     """Per-asset 'trending' / 'choppy' label aligned to ``close``. Trending iff
     the efficiency ratio over ``window`` bars is >= ``threshold``."""
     er = close.apply(lambda c: efficiency_ratio(c, window))
@@ -130,8 +141,8 @@ def regime_labels(close: pd.DataFrame, window: int = 168,
 
 # ── Performance attribution ─────────────────────────────────────────────────────
 
-def _bucketise(contrib: pd.DataFrame, labels: pd.DataFrame,
-               names: dict) -> list[dict]:
+
+def _bucketise(contrib: pd.DataFrame, labels: pd.DataFrame, names: dict) -> list[dict]:
     """Sum each leg's additive return contribution into the buckets named by the
     per-cell ``labels`` frame (same shape as ``contrib``). Returns rows sorted by
     contribution descending, each with its share of the total."""
@@ -146,19 +157,27 @@ def _bucketise(contrib: pd.DataFrame, labels: pd.DataFrame,
         sums[key] = sums.get(key, 0.0) + float(c)
         counts[key] = counts.get(key, 0) + 1
     total = sum(sums.values())
-    rows = [{
-        "bucket": k,
-        "contribution": round(v, 6),
-        "pct_of_total": round(v / total, 4) if total else 0.0,
-        "n_bars": counts[k],
-    } for k, v in sums.items()]
+    rows = [
+        {
+            "bucket": k,
+            "contribution": round(v, 6),
+            "pct_of_total": round(v / total, 4) if total else 0.0,
+            "n_bars": counts[k],
+        }
+        for k, v in sums.items()
+    ]
     return sorted(rows, key=lambda r: r["contribution"], reverse=True)
 
 
-def attribution(data: dict, params: TsmomParams | None = None,
-                fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                funding_bps: float = 0.0, regime_window: int = 168,
-                regime_threshold: float = 0.30) -> dict:
+def attribution(
+    data: dict,
+    params: TsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+    regime_window: int = 168,
+    regime_threshold: float = 0.30,
+) -> dict:
     """Decompose the book's total return four independent ways: by asset, by
     signal direction (long vs short leg), by calendar year, and by market regime
     (trending vs choppy). Each breakdown is additive — its contributions sum to
@@ -172,25 +191,30 @@ def attribution(data: dict, params: TsmomParams | None = None,
     idx = contrib.index
 
     # By asset — each column is already one asset.
-    by_asset = [{
-        "bucket": sym,
-        "contribution": round(float(contrib[sym].sum()), 6),
-        "pct_of_total": round(float(contrib[sym].sum() / contrib.values.sum()), 4)
-        if contrib.values.sum() else 0.0,
-        "n_bars": int((positions[sym] != 0).sum()),
-    } for sym in contrib.columns]
+    by_asset = [
+        {
+            "bucket": sym,
+            "contribution": round(float(contrib[sym].sum()), 6),
+            "pct_of_total": (
+                round(float(contrib[sym].sum() / contrib.values.sum()), 4)
+                if contrib.values.sum()
+                else 0.0
+            ),
+            "n_bars": int((positions[sym] != 0).sum()),
+        }
+        for sym in contrib.columns
+    ]
     by_asset.sort(key=lambda r: r["contribution"], reverse=True)
 
     # By direction — label each cell by the sign of that leg's held position.
-    dir_labels = (np.sign(positions)
-                  .replace({1.0: "long", -1.0: "short", 0.0: None})
-                  [contrib.columns])
+    dir_labels = np.sign(positions).replace({1.0: "long", -1.0: "short", 0.0: None})[
+        contrib.columns
+    ]
     by_direction = _bucketise(contrib, dir_labels, {})
 
     # By regime — trending vs choppy per asset/bar (strategy-independent).
     reg = regime_labels(closes, regime_window, regime_threshold)
-    reg_named = (reg.replace({True: "trending", False: "choppy"})
-                 .reindex(columns=contrib.columns))
+    reg_named = reg.replace({True: "trending", False: "choppy"}).reindex(columns=contrib.columns)
     by_regime = _bucketise(contrib, reg_named, {})
 
     # By year — book per-bar return grouped by calendar year.
@@ -199,12 +223,14 @@ def attribution(data: dict, params: TsmomParams | None = None,
     by_year = []
     for yr, grp in book_ret.groupby(idx.year):
         s = float(grp.sum())
-        by_year.append({
-            "bucket": str(int(yr)),
-            "contribution": round(s, 6),
-            "pct_of_total": round(s / total, 4) if total else 0.0,
-            "n_bars": int(len(grp)),
-        })
+        by_year.append(
+            {
+                "bucket": str(int(yr)),
+                "contribution": round(s, 6),
+                "pct_of_total": round(s / total, 4) if total else 0.0,
+                "n_bars": int(len(grp)),
+            }
+        )
 
     return {
         "total_return_additive": round(total, 6),
@@ -213,15 +239,16 @@ def attribution(data: dict, params: TsmomParams | None = None,
         "by_direction": by_direction,
         "by_year": by_year,
         "by_regime": by_regime,
-        "config": {"regime_window": regime_window,
-                   "regime_threshold": regime_threshold},
+        "config": {"regime_window": regime_window, "regime_threshold": regime_threshold},
     }
 
 
 # ── Drawdown anatomy ────────────────────────────────────────────────────────────
 
-def drawdown_periods(equity: pd.Series, top: int | None = None,
-                     min_depth: float = 0.005) -> list[dict]:
+
+def drawdown_periods(
+    equity: pd.Series, top: int | None = None, min_depth: float = 0.005
+) -> list[dict]:
     """Every distinct underwater episode of the equity curve, each described by
     its peak (start) date, trough date, recovery date (None if still underwater),
     depth (negative fraction) and durations. Episodes shallower than ``min_depth``
@@ -246,8 +273,9 @@ def drawdown_periods(equity: pd.Series, top: int | None = None,
         val = float(val)
         if val >= peak_val:
             if in_dd:
-                periods.append(_dd_row(start_date, start_peak, trough_date,
-                                       trough_val, date, ongoing=False))
+                periods.append(
+                    _dd_row(start_date, start_peak, trough_date, trough_val, date, ongoing=False)
+                )
                 in_dd = False
             peak_val = val
             peak_date = date
@@ -263,21 +291,25 @@ def drawdown_periods(equity: pd.Series, top: int | None = None,
                 trough_date = date
 
     if in_dd:  # still underwater at the end of the series — not yet recovered
-        periods.append(_dd_row(start_date, start_peak, trough_date, trough_val,
-                               None, ongoing=True))
+        periods.append(_dd_row(start_date, start_peak, trough_date, trough_val, None, ongoing=True))
 
     periods = [p for p in periods if abs(p["depth"]) >= min_depth]
     periods.sort(key=lambda r: r["depth"])  # most negative (deepest) first
     return periods[:top] if top else periods
 
 
-def _dd_row(start_date, start_peak, trough_date, trough_val, recovery_date,
-            ongoing: bool) -> dict:
+def _dd_row(start_date, start_peak, trough_date, trough_val, recovery_date, ongoing: bool) -> dict:
     depth = (trough_val - start_peak) / start_peak if start_peak else 0.0
-    to_trough_days = (pd.Timestamp(trough_date) - pd.Timestamp(start_date)).total_seconds() / 86400.0
+    to_trough_days = (
+        pd.Timestamp(trough_date) - pd.Timestamp(start_date)
+    ).total_seconds() / 86400.0
     if recovery_date is not None:
-        total_days = (pd.Timestamp(recovery_date) - pd.Timestamp(start_date)).total_seconds() / 86400.0
-        recovery_days = (pd.Timestamp(recovery_date) - pd.Timestamp(trough_date)).total_seconds() / 86400.0
+        total_days = (
+            pd.Timestamp(recovery_date) - pd.Timestamp(start_date)
+        ).total_seconds() / 86400.0
+        recovery_days = (
+            pd.Timestamp(recovery_date) - pd.Timestamp(trough_date)
+        ).total_seconds() / 86400.0
     else:
         total_days = None
         recovery_days = None
@@ -295,8 +327,10 @@ def _dd_row(start_date, start_peak, trough_date, trough_val, recovery_date,
 
 # ── Buy-and-hold benchmark ──────────────────────────────────────────────────────
 
-def buy_and_hold(close: pd.Series, index: pd.DatetimeIndex,
-                 initial_equity: float = 1.0) -> pd.Series:
+
+def buy_and_hold(
+    close: pd.Series, index: pd.DatetimeIndex, initial_equity: float = 1.0
+) -> pd.Series:
     """Buy-and-hold equity for ``close`` reindexed onto the book's ``index``
     (forward-filled), normalised so the first bar equals ``initial_equity``."""
     aligned = close.reindex(index, method="ffill")
@@ -305,8 +339,9 @@ def buy_and_hold(close: pd.Series, index: pd.DatetimeIndex,
     return initial_equity * aligned / base if base else aligned * 0.0
 
 
-def benchmark_stats(strat_ret: pd.Series, bench_ret: pd.Series,
-                    bars_per_year: int = 24 * 365) -> dict:
+def benchmark_stats(
+    strat_ret: pd.Series, bench_ret: pd.Series, bars_per_year: int = 24 * 365
+) -> dict:
     """CAPM-style stats of a strategy return series vs a benchmark return series
     (both per-bar, aligned on their common index):
 
@@ -331,7 +366,9 @@ def benchmark_stats(strat_ret: pd.Series, bench_ret: pd.Series,
     up = b > 0
     down = b < 0
     up_capture = float(s[up].mean() / b[up].mean()) if up.any() and b[up].mean() != 0 else 0.0
-    down_capture = float(s[down].mean() / b[down].mean()) if down.any() and b[down].mean() != 0 else 0.0
+    down_capture = (
+        float(s[down].mean() / b[down].mean()) if down.any() and b[down].mean() != 0 else 0.0
+    )
 
     return {
         "beta": round(beta, 4),
@@ -345,6 +382,7 @@ def benchmark_stats(strat_ret: pd.Series, bench_ret: pd.Series,
 
 
 # ── Trade ledger (for CSV export) ───────────────────────────────────────────────
+
 
 def trade_ledger(data: dict, params: TsmomParams | None = None) -> list[dict]:
     """Reconstruct round-trip trades from the held position path of each leg: a
@@ -379,17 +417,19 @@ def trade_ledger(data: dict, params: TsmomParams | None = None) -> list[dict]:
             exit_price = float(close.iloc[exit_i])
             direction = 1 if run_side > 0 else -1
             ret = direction * (exit_price / entry_price - 1.0) if entry_price else 0.0
-            rows.append({
-                "symbol": sym,
-                "side": "LONG" if direction > 0 else "SHORT",
-                "entry_time": str(idx[i]),
-                "exit_time": str(idx[exit_i]),
-                "entry_price": round(entry_price, 6),
-                "exit_price": round(exit_price, 6),
-                "bars_held": int(exit_i - i),
-                "avg_target": round(float(pos.iloc[i:j + 1].mean()), 4),
-                "return_pct": round(ret * 100.0, 4),
-            })
+            rows.append(
+                {
+                    "symbol": sym,
+                    "side": "LONG" if direction > 0 else "SHORT",
+                    "entry_time": str(idx[i]),
+                    "exit_time": str(idx[exit_i]),
+                    "entry_price": round(entry_price, 6),
+                    "exit_price": round(exit_price, 6),
+                    "bars_held": int(exit_i - i),
+                    "avg_target": round(float(pos.iloc[i : j + 1].mean()), 4),
+                    "return_pct": round(ret * 100.0, 4),
+                }
+            )
             i = j + 1
     rows.sort(key=lambda r: r["entry_time"])
     return rows

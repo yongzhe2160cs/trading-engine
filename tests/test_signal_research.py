@@ -6,11 +6,16 @@ The load-bearing property is no-look-ahead: every feature at bar t must be
 computable from data up to t only (truncation invariance). We also check that the
 battery correctly flags a planted predictive signal and clears pure noise.
 """
+
 import numpy as np
 import pandas as pd
 
 from analysis.signal_research import (
-    expanding_z, make_features, quintile_spread, research_signal, daily_close,
+    expanding_z,
+    make_features,
+    quintile_spread,
+    research_signal,
+    daily_close,
 )
 
 
@@ -21,6 +26,7 @@ def _daily(n=800, seed=0):
 
 
 # ── causal features ──────────────────────────────────────────────────────────
+
 
 def test_expanding_z_truncation_invariant():
     s, _, _ = _daily()
@@ -49,6 +55,7 @@ def test_make_features_keys():
 
 
 # ── battery behaviour ────────────────────────────────────────────────────────
+
 
 def test_research_flags_planted_signal():
     # Build a signal whose LEVEL genuinely predicts next-day return.
@@ -81,11 +88,11 @@ def test_quintile_spread_sign_tracks_relationship():
 
 # ── daily resample helper ────────────────────────────────────────────────────
 
+
 def test_daily_close_takes_last_print():
     idx = pd.date_range("2022-01-01", periods=48, freq="1h", tz="UTC")
     close = pd.Series(np.arange(48, dtype=float), index=idx)
-    df = pd.DataFrame({"open": close, "high": close, "low": close,
-                       "close": close, "volume": 1.0})
+    df = pd.DataFrame({"open": close, "high": close, "low": close, "close": close, "volume": 1.0})
     d = daily_close(df)
     # day 0 last hourly close is hour 23 -> value 23; day 1 -> hour 47 -> 47
     assert d.iloc[0] == 23.0

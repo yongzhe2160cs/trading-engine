@@ -1,4 +1,5 @@
 """Tests for the edge-gate significance verdict (pure stats, no backtest)."""
+
 from analysis.edge_gate import verdict_from_sharpes
 
 

@@ -22,6 +22,7 @@ Position fills are modelled simply but honestly:
 The price source is injectable (``price_fn``) so the simulation is fully
 testable without network access.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -39,7 +40,7 @@ PAPER_LOG = LOG_DIR / "paper_trades.log"
 @dataclass
 class PaperPosition:
     symbol: str
-    side: str        # "long" | "short"
+    side: str  # "long" | "short"
     size: float
     entry: float
     sl: float
@@ -49,8 +50,8 @@ class PaperPosition:
 @dataclass
 class PaperBroker:
     initial_equity: float = 10_000.0
-    price_fn: object = None          # callable(symbol) -> float|None; None → public ccxt
-    testnet: bool = False            # public data: mainnet by default for realism
+    price_fn: object = None  # callable(symbol) -> float|None; None → public ccxt
+    testnet: bool = False  # public data: mainnet by default for realism
     log_file: object = None
     notify: object = None
 
@@ -63,8 +64,10 @@ class PaperBroker:
     def __post_init__(self):
         self.equity = self.initial_equity
         self.log_file = Path(self.log_file) if self.log_file is not None else PAPER_LOG
-        self._log(f"PaperBroker initialised | starting equity {self.equity:.2f} USDT | "
-                  f"data={'testnet' if self.testnet else 'mainnet'}-public")
+        self._log(
+            f"PaperBroker initialised | starting equity {self.equity:.2f} USDT | "
+            f"data={'testnet' if self.testnet else 'mainnet'}-public"
+        )
 
     # ── logging ─────────────────────────────────────────────────────────
 
@@ -76,7 +79,7 @@ class PaperBroker:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
             with self.log_file.open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
-        except Exception as e:   # pragma: no cover - defensive
+        except Exception as e:  # pragma: no cover - defensive
             log.error(f"paper log write failed: {e}")
 
     # ── public price source ─────────────────────────────────────────────
@@ -84,10 +87,13 @@ class PaperBroker:
     def _public_exchange(self):
         if self._exchange is None:
             import ccxt
-            self._exchange = getattr(ccxt, EXCHANGE_ID)({
-                "enableRateLimit": True,
-                "options": {"defaultType": "linear"},
-            })
+
+            self._exchange = getattr(ccxt, EXCHANGE_ID)(
+                {
+                    "enableRateLimit": True,
+                    "options": {"defaultType": "linear"},
+                }
+            )
             if self.testnet:
                 self._exchange.set_sandbox_mode(True)
         return self._exchange
@@ -111,12 +117,21 @@ class PaperBroker:
         pnl = direction * (exit_price - pos.entry) * pos.size
         self.realized_pnl += pnl
         self.equity += pnl
-        self.fills.append({
-            "symbol": pos.symbol, "side": pos.side, "size": pos.size,
-            "entry": pos.entry, "exit": exit_price, "pnl": pnl, "reason": reason,
-        })
-        self._log(f"WOULD CLOSE {pos.symbol} {pos.side} {pos.size} @ {exit_price:.4f} "
-                  f"({reason}) | PnL {pnl:+.2f} | equity {self.equity:.2f}")
+        self.fills.append(
+            {
+                "symbol": pos.symbol,
+                "side": pos.side,
+                "size": pos.size,
+                "entry": pos.entry,
+                "exit": exit_price,
+                "pnl": pnl,
+                "reason": reason,
+            }
+        )
+        self._log(
+            f"WOULD CLOSE {pos.symbol} {pos.side} {pos.size} @ {exit_price:.4f} "
+            f"({reason}) | PnL {pnl:+.2f} | equity {self.equity:.2f}"
+        )
         self.positions.pop(pos.symbol, None)
 
     def get_position(self, symbol: str) -> dict | None:
@@ -133,41 +148,57 @@ class PaperBroker:
         if price is not None:
             if pos.side == "long":
                 if pos.sl and price <= pos.sl:
-                    self._close_fill(pos, pos.sl, "stop-loss"); return None
+                    self._close_fill(pos, pos.sl, "stop-loss")
+                    return None
                 if pos.tp and price >= pos.tp:
-                    self._close_fill(pos, pos.tp, "take-profit"); return None
+                    self._close_fill(pos, pos.tp, "take-profit")
+                    return None
             else:  # short
                 if pos.sl and price >= pos.sl:
-                    self._close_fill(pos, pos.sl, "stop-loss"); return None
+                    self._close_fill(pos, pos.sl, "stop-loss")
+                    return None
                 if pos.tp and price <= pos.tp:
-                    self._close_fill(pos, pos.tp, "take-profit"); return None
+                    self._close_fill(pos, pos.tp, "take-profit")
+                    return None
 
         return {
-            "symbol":          symbol,
-            "contracts":       pos.size,
-            "side":            pos.side,
-            "entryPrice":      pos.entry,
-            "stopLossPrice":   pos.sl,
+            "symbol": symbol,
+            "contracts": pos.size,
+            "side": pos.side,
+            "entryPrice": pos.entry,
+            "stopLossPrice": pos.sl,
             "takeProfitPrice": pos.tp,
-            "info":            {"paper": True},
+            "info": {"paper": True},
         }
 
-    def place_order(self, symbol, side, size, sl_price, tp_price,
-                    order_type="limit", limit_price=None, **kw) -> dict | None:
+    def place_order(
+        self, symbol, side, size, sl_price, tp_price, order_type="limit", limit_price=None, **kw
+    ) -> dict | None:
         entry = limit_price if limit_price is not None else self._price(symbol)
         if entry is None:
             self._log(f"WOULD ENTER {symbol} {side} {size} — but no price available; skipped")
             return None
         pos_side = "long" if side == "buy" else "short"
         self.positions[symbol] = PaperPosition(
-            symbol=symbol, side=pos_side, size=size, entry=float(entry),
-            sl=float(sl_price), tp=float(tp_price),
+            symbol=symbol,
+            side=pos_side,
+            size=size,
+            entry=float(entry),
+            sl=float(sl_price),
+            tp=float(tp_price),
         )
         rr = abs(tp_price - entry) / abs(entry - sl_price) if abs(entry - sl_price) > 0 else 0
-        self._log(f"WOULD ENTER {symbol} {pos_side.upper()} {size} @ {entry:.4f} | "
-                  f"SL {sl_price:.4f} TP {tp_price:.4f} R:R={rr:.2f}")
-        return {"id": f"PAPER-{len(self.fills) + len(self.positions)}",
-                "symbol": symbol, "side": side, "amount": size, "price": entry}
+        self._log(
+            f"WOULD ENTER {symbol} {pos_side.upper()} {size} @ {entry:.4f} | "
+            f"SL {sl_price:.4f} TP {tp_price:.4f} R:R={rr:.2f}"
+        )
+        return {
+            "id": f"PAPER-{len(self.fills) + len(self.positions)}",
+            "symbol": symbol,
+            "side": side,
+            "amount": size,
+            "price": entry,
+        }
 
     def close_position(self, symbol, side, size) -> dict | None:
         pos = self.positions.get(symbol)

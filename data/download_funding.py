@@ -17,6 +17,7 @@ Saves CSV: data/cache/<BASE>_USDT_funding.csv with columns
 Usage: python3 data/download_funding.py --symbols BTC ETH SOL
 On total failure it exits non-zero so callers can detect the offline case.
 """
+
 from __future__ import annotations
 import argparse
 import csv
@@ -75,6 +76,7 @@ def download_symbol(base: str, pages: int = 120, pause: float = 0.15) -> int:
 def load_funding_csv(base: str):
     """Load a saved funding CSV -> pd.Series(per-interval rate, UTC index)."""
     import pandas as pd
+
     path = CACHE / f"{base}_USDT_funding.csv"
     df = pd.read_csv(path)
     idx = pd.to_datetime(df["timestamp"], unit="ms", utc=True)

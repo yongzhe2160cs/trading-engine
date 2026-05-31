@@ -9,6 +9,7 @@ Position size formula
 
 This ensures that if the stop is hit, we lose exactly risk_per_trade % of equity.
 """
+
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
@@ -35,16 +36,17 @@ class Position:
         best_price: Best price seen since entry (max for long, min for short).
         be_triggered: True once the stop has been moved to breakeven.
     """
-    symbol:       str
-    side:         str          # "long" | "short"
-    entry:        float
-    sl:           float
-    tp:           float
-    size:         float        # in base currency
-    entry_time:   object = None
-    sl_dist:      float = 0.0  # original stop distance (1R)
-    best_price:   float = 0.0  # best price since entry (max for long, min for short)
-    be_triggered: bool = False # True once SL has been moved to breakeven
+
+    symbol: str
+    side: str  # "long" | "short"
+    entry: float
+    sl: float
+    tp: float
+    size: float  # in base currency
+    entry_time: object = None
+    sl_dist: float = 0.0  # original stop distance (1R)
+    best_price: float = 0.0  # best price since entry (max for long, min for short)
+    be_triggered: bool = False  # True once SL has been moved to breakeven
 
 
 @dataclass
@@ -59,21 +61,22 @@ class RiskManager:
     used in both the backtest engine and the live trader so risk logic cannot
     diverge between them.
     """
-    params:          object = field(default_factory=lambda: R)
-    equity:          float  = 10_000.0   # updated externally
-    _peak_equity:    float  = field(init=False)
-    _daily_start:    float  = field(init=False)
-    _day:            date   = field(init=False, default=None)
-    _halted:         bool   = field(init=False, default=False)
-    open_positions:  dict   = field(default_factory=dict)   # symbol → Position
+
+    params: object = field(default_factory=lambda: R)
+    equity: float = 10_000.0  # updated externally
+    _peak_equity: float = field(init=False)
+    _daily_start: float = field(init=False)
+    _day: date = field(init=False, default=None)
+    _halted: bool = field(init=False, default=False)
+    open_positions: dict = field(default_factory=dict)  # symbol → Position
     # Per-symbol daily P&L tracking (dollar amounts)
-    _symbol_daily_pnl:    dict = field(default_factory=dict)
+    _symbol_daily_pnl: dict = field(default_factory=dict)
     # Consecutive-loss counter
-    _consec_losses:       int  = field(init=False, default=0)
+    _consec_losses: int = field(init=False, default=0)
 
     def __post_init__(self):
-        self._peak_equity  = self.equity
-        self._daily_start  = self.equity
+        self._peak_equity = self.equity
+        self._daily_start = self.equity
 
     # ------------------------------------------------------------------
     # Public API
@@ -92,7 +95,7 @@ class RiskManager:
         today = date.today()
         if self._day != today:
             self._daily_start = new_equity
-            self._symbol_daily_pnl.clear()   # reset per-symbol P&L at day start
+            self._symbol_daily_pnl.clear()  # reset per-symbol P&L at day start
             self._day = today
         self.equity = new_equity
         self._peak_equity = max(self._peak_equity, new_equity)
@@ -117,14 +120,18 @@ class RiskManager:
         daily_loss = (self.equity - self._daily_start) / self._daily_start
         if daily_loss < -self.params.max_daily_loss:
             self._halted = True
-            log.warning(f"[red]CIRCUIT BREAKER: daily loss {daily_loss:.1%} > limit {self.params.max_daily_loss:.1%}[/red]")
+            log.warning(
+                f"[red]CIRCUIT BREAKER: daily loss {daily_loss:.1%} > limit {self.params.max_daily_loss:.1%}[/red]"
+            )
             return False, "daily loss limit"
 
         # Max drawdown circuit-breaker
         dd = (self._peak_equity - self.equity) / self._peak_equity
         if dd > self.params.max_total_dd:
             self._halted = True
-            log.warning(f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]")
+            log.warning(
+                f"[red]CIRCUIT BREAKER: drawdown {dd:.1%} > limit {self.params.max_total_dd:.1%}[/red]"
+            )
             return False, "max drawdown"
 
         # Concurrent positions (portfolio-wide)
@@ -153,9 +160,9 @@ class RiskManager:
 
     def size_position(
         self,
-        entry:     float,
-        sl:        float,
-        symbol:    str   | None = None,
+        entry: float,
+        sl: float,
+        symbol: str | None = None,
         adx_value: float | None = None,
     ) -> float:
         """
@@ -176,7 +183,8 @@ class RiskManager:
             discount = getattr(self.params, "corr_discount", 0.0)
             if discount > 0:
                 n_corr = sum(
-                    1 for sym in self.open_positions
+                    1
+                    for sym in self.open_positions
                     if sym != symbol and sym in CORR_GROUP and symbol in CORR_GROUP
                 )
                 if n_corr > 0:
@@ -186,8 +194,8 @@ class RiskManager:
 
         # ADX-strength scaling: size up proportionally to trend strength
         if adx_value is not None and getattr(self.params, "adx_size_scale", False):
-            adx_ref  = getattr(self.params, "adx_threshold_ref",  25.0)
-            max_mult = getattr(self.params, "adx_size_scale_max",  1.5)
+            adx_ref = getattr(self.params, "adx_threshold_ref", 25.0)
+            max_mult = getattr(self.params, "adx_size_scale_max", 1.5)
             if adx_ref > 0 and adx_value > adx_ref:
                 scale = min(max_mult, adx_value / adx_ref)
                 risk_amount *= scale
@@ -198,7 +206,7 @@ class RiskManager:
 
     def check_rrr(self, entry: float, sl: float, tp: float, side: str) -> bool:
         """Reject trades whose reward-to-risk ratio is below the minimum."""
-        risk   = abs(entry - sl)
+        risk = abs(entry - sl)
         reward = abs(tp - entry)
         if risk == 0:
             return False
@@ -256,9 +264,7 @@ class RiskManager:
         if self.equity <= 0:
             return 0.0
         total_risk = sum(
-            pos.sl_dist * pos.size
-            for pos in self.open_positions.values()
-            if pos.sl_dist > 0
+            pos.sl_dist * pos.size for pos in self.open_positions.values() if pos.sl_dist > 0
         )
         return total_risk / self.equity
 

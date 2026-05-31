@@ -16,6 +16,7 @@ it two ways:
 
 Run: python3 run_tsmom_portfolio.py --dir data/cache --folds 12
 """
+
 from __future__ import annotations
 import argparse
 import math
@@ -41,7 +42,7 @@ def sign_test_p(n_pos: int, n: int) -> float:
     if n == 0:
         return 1.0
     tail = sum(math.comb(n, k) for k in range(n_pos, n + 1))
-    return tail / (2 ** n)
+    return tail / (2**n)
 
 
 def common_index(data):
@@ -55,7 +56,7 @@ def portfolio_folds(data, idx, params, folds, fee_bps, slippage_bps):
     b = [int(len(idx) * k / folds) for k in range(folds + 1)]
     sharpes, rets = [], []
     for i in range(folds):
-        sub = {s: df.loc[idx[b[i]:b[i + 1]]] for s, df in data.items()}
+        sub = {s: df.loc[idx[b[i] : b[i + 1]]] for s, df in data.items()}
         m = backtest_tsmom_portfolio(sub, params, fee_bps=fee_bps, slippage_bps=slippage_bps)
         if "error" in m:
             continue
@@ -80,30 +81,43 @@ def main():
         return 1
     idx = common_index(data)
 
-    print(f"\nPOOLED TSMOM PORTFOLIO ({len(data)} assets, equal capital, "
-          f"{len(idx)} common bars)\n" + "=" * 84)
+    print(
+        f"\nPOOLED TSMOM PORTFOLIO ({len(data)} assets, equal capital, "
+        f"{len(idx)} common bars)\n" + "=" * 84
+    )
     for cfg, p in CONFIGS.items():
-        full = backtest_tsmom_portfolio(data, p, fee_bps=args.fee_bps,
-                                        slippage_bps=args.slippage_bps)
-        singles = {s: backtest_tsmom(df, p, fee_bps=args.fee_bps,
-                                     slippage_bps=args.slippage_bps)["sharpe"]
-                   for s, df in data.items()}
+        full = backtest_tsmom_portfolio(
+            data, p, fee_bps=args.fee_bps, slippage_bps=args.slippage_bps
+        )
+        singles = {
+            s: backtest_tsmom(df, p, fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)["sharpe"]
+            for s, df in data.items()
+        }
         sh, rets = portfolio_folds(data, idx, p, args.folds, args.fee_bps, args.slippage_bps)
         v = verdict_from_sharpes(sh, "PORT")
         n_pos = sum(1 for r in rets if r > 0)
         p_sign = sign_test_p(n_pos, len(rets))
 
         print(f"\nconfig {cfg}")
-        print(f"  full-period : portfolio Sharpe={full['sharpe']:.2f}  "
-              f"ret={full['total_return']*100:+.0f}%  maxDD={full['max_drawdown']*100:.0f}%  "
-              f"avg_pair_corr={full['avg_pairwise_corr']:.2f}")
-        print("  vs singles  : " + "  ".join(f"{s[:3]}={v2:.2f}" for s, v2 in singles.items())
-              + f"   (portfolio {'>' if full['sharpe'] >= max(singles.values()) else '<='} best single)")
-        print(f"  walk-forward: {args.folds} folds, t-ratio={v['t']} (bar |t|>=2)  "
-              f"mean fold Sharpe={v['mean']}")
-        print(f"  SIGN TEST   : {n_pos}/{len(rets)} folds positive  "
-              f"P(>={n_pos}|no edge)={p_sign:.4f}  "
-              f"{'SIGNIFICANT (p<0.05)' if p_sign < 0.05 else 'not significant'}")
+        print(
+            f"  full-period : portfolio Sharpe={full['sharpe']:.2f}  "
+            f"ret={full['total_return']*100:+.0f}%  maxDD={full['max_drawdown']*100:.0f}%  "
+            f"avg_pair_corr={full['avg_pairwise_corr']:.2f}"
+        )
+        print(
+            "  vs singles  : "
+            + "  ".join(f"{s[:3]}={v2:.2f}" for s, v2 in singles.items())
+            + f"   (portfolio {'>' if full['sharpe'] >= max(singles.values()) else '<='} best single)"
+        )
+        print(
+            f"  walk-forward: {args.folds} folds, t-ratio={v['t']} (bar |t|>=2)  "
+            f"mean fold Sharpe={v['mean']}"
+        )
+        print(
+            f"  SIGN TEST   : {n_pos}/{len(rets)} folds positive  "
+            f"P(>={n_pos}|no edge)={p_sign:.4f}  "
+            f"{'SIGNIFICANT (p<0.05)' if p_sign < 0.05 else 'not significant'}"
+        )
 
     print("\n" + "=" * 84)
     print("Read: t-ratio is variance-dominated on few folds; the sign test is the")

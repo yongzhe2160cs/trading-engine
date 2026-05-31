@@ -34,6 +34,7 @@ single-TF TSMOM (inverse-vol target, leverage cap, rebalance throttle), so the
 ONLY thing that differs between every config compared here is the direction
 series — a clean isolation of the signal-combination effect.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -62,10 +63,11 @@ class TFSpec:
         lookback: Momentum trailing-return window, in this timeframe's bars.
         vol_window: Realised-vol estimation window, in this timeframe's bars.
     """
-    rule: str            # pandas resample rule
-    bars_per_year: int   # for annualising realised vol on this TF
-    lookback: int        # momentum trailing-return window, in this TF's bars
-    vol_window: int      # realised-vol window, in this TF's bars
+
+    rule: str  # pandas resample rule
+    bars_per_year: int  # for annualising realised vol on this TF
+    lookback: int  # momentum trailing-return window, in this TF's bars
+    vol_window: int  # realised-vol window, in this TF's bars
 
 
 # 1h is the native/execution grid (rule "" = no resample).
@@ -94,17 +96,18 @@ def resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     """
     if not rule:  # native timeframe, no resampling
         return df
-    agg = {"open": "first", "high": "max", "low": "min",
-           "close": "last", "volume": "sum"}
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
     cols = [c for c in agg if c in df.columns]
-    out = df[cols].resample(rule, closed="left", label="right").agg(
-        {c: agg[c] for c in cols})
+    out = df[cols].resample(rule, closed="left", label="right").agg({c: agg[c] for c in cols})
     return out.dropna(how="any")
 
 
-def tf_signal_on_1h_grid(df_1h: pd.DataFrame, spec: TFSpec,
-                         grid: pd.DatetimeIndex | None = None,
-                         target_vol: float = 0.20) -> pd.DataFrame:
+def tf_signal_on_1h_grid(
+    df_1h: pd.DataFrame,
+    spec: TFSpec,
+    grid: pd.DatetimeIndex | None = None,
+    target_vol: float = 0.20,
+) -> pd.DataFrame:
     """
     Compute a timeframe's TSMOM direction (and annualised realised vol) and map
     it leak-free onto the 1h execution grid.
@@ -118,9 +121,13 @@ def tf_signal_on_1h_grid(df_1h: pd.DataFrame, spec: TFSpec,
     if grid is None:
         grid = df_1h.index
     htf = resample_ohlcv(df_1h, spec.rule)
-    p = TsmomParams(lookback=spec.lookback, vol_window=spec.vol_window,
-                    target_vol=target_vol, bars_per_year=spec.bars_per_year,
-                    rebalance=1)
+    p = TsmomParams(
+        lookback=spec.lookback,
+        vol_window=spec.vol_window,
+        target_vol=target_vol,
+        bars_per_year=spec.bars_per_year,
+        rebalance=1,
+    )
     sig = tsmom_signals(htf, p)
 
     if not spec.rule:  # native 1h: direction already on grid, native timing
@@ -134,9 +141,9 @@ def tf_signal_on_1h_grid(df_1h: pd.DataFrame, spec: TFSpec,
     return pd.DataFrame({"direction": direction, "vol": vol}, index=grid)
 
 
-def multi_tf_signals(df_1h: pd.DataFrame,
-                     tf_specs: dict[str, TFSpec] | None = None,
-                     target_vol: float = 0.20) -> tuple[pd.DataFrame, pd.DataFrame]:
+def multi_tf_signals(
+    df_1h: pd.DataFrame, tf_specs: dict[str, TFSpec] | None = None, target_vol: float = 0.20
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Per-timeframe directions and vols, all aligned on the 1h grid.
 
@@ -155,9 +162,13 @@ def multi_tf_signals(df_1h: pd.DataFrame,
 
 
 # ── combination rules ───────────────────────────────────────────────────────
-def combine_directions(directions: pd.DataFrame, vols: pd.DataFrame,
-                       method: str, columns: tuple[str, ...] | None = None,
-                       require_all: bool = True) -> pd.Series:
+def combine_directions(
+    directions: pd.DataFrame,
+    vols: pd.DataFrame,
+    method: str,
+    columns: tuple[str, ...] | None = None,
+    require_all: bool = True,
+) -> pd.Series:
     """
     Reduce several per-timeframe direction votes to one combined conviction in
     [-1, +1] on the shared (1h) index.
@@ -193,8 +204,9 @@ def combine_directions(directions: pd.DataFrame, vols: pd.DataFrame,
     return combined.where(valid, 0.0).fillna(0.0)
 
 
-def agreement_filter(directions: pd.DataFrame, base: pd.Series,
-                     columns: tuple[str, ...] | None = None) -> pd.Series:
+def agreement_filter(
+    directions: pd.DataFrame, base: pd.Series, columns: tuple[str, ...] | None = None
+) -> pd.Series:
     """
     Gate a base conviction series to 0 unless every timeframe in ``columns``
     agrees on a non-zero direction (all strictly long, or all strictly short).
@@ -204,7 +216,7 @@ def agreement_filter(directions: pd.DataFrame, base: pd.Series,
     S = np.sign(directions[cols])
     all_long = (S > 0).all(axis=1)
     all_short = (S < 0).all(axis=1)
-    gate = (all_long | all_short)
+    gate = all_long | all_short
     return base.where(gate, 0.0).fillna(0.0)
 
 
@@ -214,15 +226,15 @@ class SizingParams:
     """Position sizing on the 1h execution grid — mirrors the deployable
     single-TF TSMOM config so the only difference between compared strategies is
     the direction series."""
-    vol_window: int = 336        # 1h realised-vol window (14 days).
+
+    vol_window: int = 336  # 1h realised-vol window (14 days).
     target_vol: float = 0.20
     max_leverage: float = 1.0
-    rebalance: int = 24          # daily rebalance on 1h data.
+    rebalance: int = 24  # daily rebalance on 1h data.
     bars_per_year: int = 24 * 365
 
 
-def size_position(df_1h: pd.DataFrame, direction: pd.Series,
-                  sizing: SizingParams) -> pd.Series:
+def size_position(df_1h: pd.DataFrame, direction: pd.Series, sizing: SizingParams) -> pd.Series:
     """Turn a combined direction in [-1, +1] into a signed, vol-targeted,
     leverage-capped, rebalance-throttled position on the 1h grid — the exact
     sizing pipeline of ``strategy.tsmom.tsmom_signals``."""
@@ -236,13 +248,18 @@ def size_position(df_1h: pd.DataFrame, direction: pd.Series,
         keep = (np.arange(len(position)) % sizing.rebalance) == 0
         position = position.where(keep).ffill().fillna(0.0)
 
-    position.iloc[:sizing.vol_window] = 0.0  # vol warmup
+    position.iloc[: sizing.vol_window] = 0.0  # vol warmup
     return position
 
 
-def net_returns(df_1h: pd.DataFrame, direction: pd.Series,
-                sizing: SizingParams, fee_bps: float = 5.5,
-                slippage_bps: float = 5.0, funding_bps: float = 0.0) -> pd.Series:
+def net_returns(
+    df_1h: pd.DataFrame,
+    direction: pd.Series,
+    sizing: SizingParams,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+) -> pd.Series:
     """Per-bar net return of a TSMOM book driven by ``direction``: position
     earns the next-bar close-to-close return; transaction cost charged on
     turnover; funding charged on |position| each settlement. Leak-free: position
@@ -258,12 +275,15 @@ def net_returns(df_1h: pd.DataFrame, direction: pd.Series,
 
 
 # ── one-call builder for all configs ─────────────────────────────────────────
-def build_config_returns(df_1h: pd.DataFrame,
-                         tf_specs: dict[str, TFSpec] | None = None,
-                         sizing: SizingParams | None = None,
-                         agreement_tfs: tuple[str, ...] = DEFAULT_AGREEMENT_TFS,
-                         fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                         funding_bps: float = 0.0) -> dict[str, pd.Series]:
+def build_config_returns(
+    df_1h: pd.DataFrame,
+    tf_specs: dict[str, TFSpec] | None = None,
+    sizing: SizingParams | None = None,
+    agreement_tfs: tuple[str, ...] = DEFAULT_AGREEMENT_TFS,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+) -> dict[str, pd.Series]:
     """
     Build the full slate of single-asset net-return series to compare:
 

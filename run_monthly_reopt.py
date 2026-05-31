@@ -28,6 +28,7 @@ Usage:
   python3 run_monthly_reopt.py                 # full monthly run
   python3 run_monthly_reopt.py --dry-run       # preview, change nothing
 """
+
 from __future__ import annotations
 
 import argparse
@@ -51,18 +52,19 @@ CACHE = Path(__file__).parent / "data" / "cache"
 SETTINGS_PATH = Path(settings.__file__)
 HISTORY_PATH = Path(__file__).parent / "reopt_history.csv"
 
-OOS_SHARPE_BAR = 0.5      # minimum held-out Sharpe to consider deploying
-DRIFT_THRESHOLD = 0.20    # >20% change in any swept param flags for human review
+OOS_SHARPE_BAR = 0.5  # minimum held-out Sharpe to consider deploying
+DRIFT_THRESHOLD = 0.20  # >20% change in any swept param flags for human review
 
 
 def download_two_years() -> bool:
     """Refresh the cache with ~2 years of 1h data for the majors. Best-effort:
     returns True on success, False (with a warning) on any failure so the run can
     fall back to whatever is already cached."""
-    start = (datetime.now(timezone.utc) - timedelta(days=int(2 * 365.25 + 5)))
+    start = datetime.now(timezone.utc) - timedelta(days=int(2 * 365.25 + 5))
     start_str = start.strftime("%Y-%m-%d")
     try:
         from data.download_binance import download
+
         print(f"[reopt] downloading 2y of 1h data from {start_str} …")
         start_ms = int(start.timestamp() * 1000)
         for sym in BINANCE_SYMBOLS:
@@ -100,10 +102,14 @@ def run(args) -> int:
     print("\n" + "=" * 78)
     print(f"MONTHLY RE-OPTIMISATION — as of {last_ts.date()}")
     print("=" * 78)
-    print(f"  IS  window : {win['is_start'].date()} → {win['is_end'].date()}  "
-          f"({args.is_months} months)")
-    print(f"  OOS window : {win['oos_start'].date()} → {win['oos_end'].date()}  "
-          f"({args.oos_months} months, held out)")
+    print(
+        f"  IS  window : {win['is_start'].date()} → {win['is_end'].date()}  "
+        f"({args.is_months} months)"
+    )
+    print(
+        f"  OOS window : {win['oos_start'].date()} → {win['oos_end'].date()}  "
+        f"({args.oos_months} months, held out)"
+    )
     if not is_book or not oos_book:
         print("[reopt] ERROR: insufficient data to form both windows.")
         return 1
@@ -113,30 +119,42 @@ def run(args) -> int:
     fee, slip, fund = args.fee_bps, args.slippage_bps, args.funding_bps
 
     # ── 1. optimise on IS ────────────────────────────────────────────────────
-    opt = reopt.optimize_is(is_book, base, grid=reopt.DEFAULT_GRID,
-                            fee_bps=fee, slippage_bps=slip, funding_bps=fund)
+    opt = reopt.optimize_is(
+        is_book, base, grid=reopt.DEFAULT_GRID, fee_bps=fee, slippage_bps=slip, funding_bps=fund
+    )
     new = opt.best_params
     print("\n  IS leaderboard (top 5 by in-sample Sharpe):")
     for params, sh in opt.leaderboard[:5]:
-        print(f"    lb={params['lookback']:>4} vol_tgt={params['target_vol']:.2f}"
-              f"  Sharpe={sh:+.2f}")
-    print(f"  → IS winner: lb={new['lookback']} vol_tgt={new['target_vol']:.2f}"
-          f"  IS Sharpe={opt.best_sharpe:+.2f}")
+        print(
+            f"    lb={params['lookback']:>4} vol_tgt={params['target_vol']:.2f}"
+            f"  Sharpe={sh:+.2f}"
+        )
+    print(
+        f"  → IS winner: lb={new['lookback']} vol_tgt={new['target_vol']:.2f}"
+        f"  IS Sharpe={opt.best_sharpe:+.2f}"
+    )
 
     # ── 2. validate on OOS ───────────────────────────────────────────────────
     oos_sharpe = reopt.score_book(oos_book, new, fee, slip, fund)
-    print(f"  → OOS Sharpe (held out): {oos_sharpe:+.2f}  "
-          f"(bar: > {OOS_SHARPE_BAR})")
+    print(f"  → OOS Sharpe (held out): {oos_sharpe:+.2f}  " f"(bar: > {OOS_SHARPE_BAR})")
 
     # ── 3. deploy gate on the full 2-year book ───────────────────────────────
     print("  running deploy gate on the full 2y book …")
-    gate = tsmom_gate.deploy_gate(book, TsmomParams(**new), fee_bps=fee,
-                                  slippage_bps=slip, funding_bps=fund,
-                                  folds=args.folds, n_boot=args.n_boot)
+    gate = tsmom_gate.deploy_gate(
+        book,
+        TsmomParams(**new),
+        fee_bps=fee,
+        slippage_bps=slip,
+        funding_bps=fund,
+        folds=args.folds,
+        n_boot=args.n_boot,
+    )
     gate_passed = bool(gate["passed"])
     b = gate["book_return_level"]
-    print(f"  → deploy gate: {'PASS' if gate_passed else 'FAIL'} "
-          f"(book HAC p={b['nw_p']:.3f}, SOL fold {gate['sol_fold'].get('verdict')})")
+    print(
+        f"  → deploy gate: {'PASS' if gate_passed else 'FAIL'} "
+        f"(book HAC p={b['nw_p']:.3f}, SOL fold {gate['sol_fold'].get('verdict')})"
+    )
 
     # ── 4. drift / stability alert ────────────────────────────────────────────
     drift = reopt.param_drift(live, new, threshold=DRIFT_THRESHOLD)
@@ -144,8 +162,7 @@ def run(args) -> int:
         print("\n  parameter drift vs. live config:")
         for k, c in drift["changes"].items():
             mark = "  ⚠️ >20%" if c["pct_change"] > DRIFT_THRESHOLD else ""
-            print(f"    {k:<12} {c['old']} → {c['new']}  "
-                  f"({c['pct_change']*100:+.0f}%){mark}")
+            print(f"    {k:<12} {c['old']} → {c['new']}  " f"({c['pct_change']*100:+.0f}%){mark}")
     flagged = drift["flagged"]
 
     # ── 5. decision ────────────────────────────────────────────────────────────
@@ -155,12 +172,15 @@ def run(args) -> int:
         decision, note = "no-change", "winner equals live config"
     elif not meets_bar:
         decision, note = "rejected", (
-            f"OOS {oos_sharpe:.2f}<= {OOS_SHARPE_BAR}" if oos_sharpe <= OOS_SHARPE_BAR
-            else "deploy gate failed")
+            f"OOS {oos_sharpe:.2f}<= {OOS_SHARPE_BAR}"
+            if oos_sharpe <= OOS_SHARPE_BAR
+            else "deploy gate failed"
+        )
     elif flagged and not args.force:
         decision, note = "flagged", (
             f"drift {drift['max_change']*100:.0f}% > {DRIFT_THRESHOLD*100:.0f}% "
-            "— needs human review (re-run with --force to apply)")
+            "— needs human review (re-run with --force to apply)"
+        )
     else:
         decision = "apply"
         note = "drift override (--force)" if flagged else "clears bars, within drift band"
@@ -173,13 +193,17 @@ def run(args) -> int:
     run_date = last_ts.strftime("%Y-%m")
     row = {
         "run_date": run_date,
-        "is_start": win["is_start"].date(), "is_end": win["is_end"].date(),
-        "oos_start": win["oos_start"].date(), "oos_end": win["oos_end"].date(),
+        "is_start": win["is_start"].date(),
+        "is_end": win["is_end"].date(),
+        "oos_start": win["oos_start"].date(),
+        "oos_end": win["oos_end"].date(),
         **{k: new[k] for k in reopt.PARAM_KEYS if k in new},
         "is_sharpe": round(opt.best_sharpe, 3),
         "oos_sharpe": round(oos_sharpe, 3),
-        "gate_passed": gate_passed, "flagged": flagged,
-        "applied": decision == "apply", "note": note,
+        "gate_passed": gate_passed,
+        "flagged": flagged,
+        "applied": decision == "apply",
+        "note": note,
     }
     if args.dry_run:
         print(f"\n[reopt] --dry-run: would log to {HISTORY_PATH.name}: {row}")
@@ -195,43 +219,58 @@ def run(args) -> int:
         return 0
 
     reopt.write_deploy_params(SETTINGS_PATH, new)
-    print(f"[reopt] updated {SETTINGS_PATH.name}: "
-          f"lookback={new['lookback']}, target_vol={new['target_vol']}")
+    print(
+        f"[reopt] updated {SETTINGS_PATH.name}: "
+        f"lookback={new['lookback']}, target_vol={new['target_vol']}"
+    )
 
     if args.no_commit:
         print("[reopt] --no-commit: config updated but not committed.")
         return 0
 
-    msg = (f"Monthly reopt {run_date}: lookback={new['lookback']}, "
-           f"vol_target={new['target_vol']}")
+    msg = (
+        f"Monthly reopt {run_date}: lookback={new['lookback']}, " f"vol_target={new['target_vol']}"
+    )
     try:
-        subprocess.run(["git", "add", str(SETTINGS_PATH), str(HISTORY_PATH)],
-                       check=True, cwd=Path(__file__).parent)
-        subprocess.run(["git", "commit", "-m", msg], check=True,
-                       cwd=Path(__file__).parent)
+        subprocess.run(
+            ["git", "add", str(SETTINGS_PATH), str(HISTORY_PATH)],
+            check=True,
+            cwd=Path(__file__).parent,
+        )
+        subprocess.run(["git", "commit", "-m", msg], check=True, cwd=Path(__file__).parent)
         print(f"[reopt] committed: {msg}")
     except subprocess.CalledProcessError as e:
-        print(f"[reopt] WARNING: git commit failed ({e}). Config is updated "
-              "on disk; commit manually.")
+        print(
+            f"[reopt] WARNING: git commit failed ({e}). Config is updated "
+            "on disk; commit manually."
+        )
     return 0
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dry-run", action="store_true",
-                    help="report what would change; touch no files, make no commit")
-    ap.add_argument("--force", action="store_true",
-                    help="apply even when the >20%% drift alert fires")
-    ap.add_argument("--no-download", action="store_true",
-                    help="use only the cached data (skip the network fetch)")
-    ap.add_argument("--no-commit", action="store_true",
-                    help="apply the config change but skip the git commit")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report what would change; touch no files, make no commit",
+    )
+    ap.add_argument(
+        "--force", action="store_true", help="apply even when the >20%% drift alert fires"
+    )
+    ap.add_argument(
+        "--no-download",
+        action="store_true",
+        help="use only the cached data (skip the network fetch)",
+    )
+    ap.add_argument(
+        "--no-commit", action="store_true", help="apply the config change but skip the git commit"
+    )
     ap.add_argument("--is-months", type=int, default=18, help="in-sample months")
     ap.add_argument("--oos-months", type=int, default=6, help="out-of-sample months")
     ap.add_argument("--folds", type=int, default=12, help="deploy-gate folds")
-    ap.add_argument("--n-boot", type=int, default=2000,
-                    help="deploy-gate bootstrap resamples")
+    ap.add_argument("--n-boot", type=int, default=2000, help="deploy-gate bootstrap resamples")
     ap.add_argument("--fee_bps", type=float, default=TAKER_FEE_BPS)
     ap.add_argument("--slippage_bps", type=float, default=float(SLIPPAGE_BPS))
     ap.add_argument("--funding_bps", type=float, default=float(FUNDING_BPS))

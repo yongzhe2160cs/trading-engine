@@ -2,23 +2,27 @@ import itertools
 from core.backtester import Backtester
 from core.strategy import VATFMRStrategy
 
+
 class ParameterOptimizer:
     """
     Performs strategy parameter optimization using In-Sample and Out-of-Sample datasets
     to identify the most robust configuration and prevent overfitting.
     """
+
     def __init__(self, data_df, initial_capital=10000.0):
         self.df = data_df
         self.initial_capital = initial_capital
 
-    def run_optimization(self,
-                         train_ratio=0.7,
-                         ema_fast_range=[9, 12],
-                         ema_slow_range=[21, 26],
-                         atr_mult_range=[2.0, 2.5, 3.0],
-                         rsi_low_range=[25, 30],
-                         rsi_high_range=[70, 75],
-                         enable_shorting=False):
+    def run_optimization(
+        self,
+        train_ratio=0.7,
+        ema_fast_range=[9, 12],
+        ema_slow_range=[21, 26],
+        atr_mult_range=[2.0, 2.5, 3.0],
+        rsi_low_range=[25, 30],
+        rsi_high_range=[70, 75],
+        enable_shorting=False,
+    ):
         """
         Splits data, evaluates all parameter permutations on the In-Sample training set,
         selects the best, and tests it on the Out-of-Sample testing set.
@@ -31,19 +35,19 @@ class ParameterOptimizer:
         if len(train_df) < 50 or len(test_df) < 50:
             raise ValueError("Dataframe too small for optimization split. Need at least 100 rows.")
 
-        print(f"Optimizing: In-Sample (Train) rows={len(train_df)}, Out-of-Sample (Test) rows={len(test_df)}")
+        print(
+            f"Optimizing: In-Sample (Train) rows={len(train_df)}, Out-of-Sample (Test) rows={len(test_df)}"
+        )
 
         # Build parameter grid
-        param_grid = list(itertools.product(
-            ema_fast_range,
-            ema_slow_range,
-            atr_mult_range,
-            rsi_low_range,
-            rsi_high_range
-        ))
+        param_grid = list(
+            itertools.product(
+                ema_fast_range, ema_slow_range, atr_mult_range, rsi_low_range, rsi_high_range
+            )
+        )
 
         results = []
-        best_sharpe = -float('inf')
+        best_sharpe = -float("inf")
         best_params = None
 
         backtester = Backtester(initial_capital=self.initial_capital)
@@ -59,29 +63,30 @@ class ParameterOptimizer:
                 atr_multiplier=atr_m,
                 rsi_oversold=rsi_l,
                 rsi_overbought=rsi_h,
-                enable_shorting=enable_shorting
+                enable_shorting=enable_shorting,
             )
 
             try:
                 # Run on training (In-Sample)
                 res = backtester.run(train_df, strategy)
-                metrics = res['metrics']
+                metrics = res["metrics"]
 
                 # We rank primarily by Sharpe Ratio. If Sharpe is zero/negative, we use Net Profit.
-                score = metrics['sharpe_ratio'] if metrics['sharpe_ratio'] > 0 else (metrics['net_profit_pc'] / 100.0)
+                score = (
+                    metrics["sharpe_ratio"]
+                    if metrics["sharpe_ratio"] > 0
+                    else (metrics["net_profit_pc"] / 100.0)
+                )
 
                 param_dict = {
-                    'ema_fast_period': ema_f,
-                    'ema_slow_period': ema_s,
-                    'atr_multiplier': atr_m,
-                    'rsi_oversold': rsi_l,
-                    'rsi_overbought': rsi_h
+                    "ema_fast_period": ema_f,
+                    "ema_slow_period": ema_s,
+                    "atr_multiplier": atr_m,
+                    "rsi_oversold": rsi_l,
+                    "rsi_overbought": rsi_h,
                 }
 
-                results.append({
-                    'parameters': param_dict,
-                    'metrics': metrics
-                })
+                results.append({"parameters": param_dict, "metrics": metrics})
 
                 if score > best_sharpe:
                     best_sharpe = score
@@ -93,16 +98,18 @@ class ParameterOptimizer:
         if best_params is None:
             raise ValueError("No viable parameter sets could be successfully evaluated.")
 
-        print(f"Optimal parameter set found: {best_params} with In-Sample Sharpe: {best_sharpe:.4f}")
+        print(
+            f"Optimal parameter set found: {best_params} with In-Sample Sharpe: {best_sharpe:.4f}"
+        )
 
         # 5. Evaluate the best parameters on the Out-of-Sample test set
         best_strategy = VATFMRStrategy(
-            ema_fast_period=best_params['ema_fast_period'],
-            ema_slow_period=best_params['ema_slow_period'],
-            atr_multiplier=best_params['atr_multiplier'],
-            rsi_oversold=best_params['rsi_oversold'],
-            rsi_overbought=best_params['rsi_overbought'],
-            enable_shorting=enable_shorting
+            ema_fast_period=best_params["ema_fast_period"],
+            ema_slow_period=best_params["ema_slow_period"],
+            atr_multiplier=best_params["atr_multiplier"],
+            rsi_oversold=best_params["rsi_oversold"],
+            rsi_overbought=best_params["rsi_overbought"],
+            enable_shorting=enable_shorting,
         )
 
         oos_backtest = Backtester(initial_capital=self.initial_capital)
@@ -113,10 +120,10 @@ class ParameterOptimizer:
         full_res = full_backtest.run(self.df, best_strategy)
 
         return {
-            'best_parameters': best_params,
-            'in_sample_results': results,
-            'out_of_sample_metrics': oos_res['metrics'],
-            'out_of_sample_trades': oos_res['trades'],
-            'out_of_sample_charts': oos_res['charts'],
-            'full_dataset_metrics': full_res['metrics']
+            "best_parameters": best_params,
+            "in_sample_results": results,
+            "out_of_sample_metrics": oos_res["metrics"],
+            "out_of_sample_trades": oos_res["trades"],
+            "out_of_sample_charts": oos_res["charts"],
+            "full_dataset_metrics": full_res["metrics"],
         }

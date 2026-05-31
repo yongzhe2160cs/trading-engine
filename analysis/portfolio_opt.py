@@ -33,6 +33,7 @@ capital between sleeves. Equal weight has constant w → zero weight turnover �
 it reproduces the existing `backtest_tsmom_portfolio` average exactly, so every
 scheme is measured against the baseline on identical footing.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -54,9 +55,14 @@ BARS_PER_YEAR = 24 * 365
 
 # ── sleeve returns ──────────────────────────────────────────────────────────
 
-def sleeve_returns(data: dict, params: TsmomParams | None = None,
-                   fee_bps: float = 5.5, slippage_bps: float = 5.0,
-                   funding_bps: float = 0.0) -> pd.DataFrame:
+
+def sleeve_returns(
+    data: dict,
+    params: TsmomParams | None = None,
+    fee_bps: float = 5.5,
+    slippage_bps: float = 5.0,
+    funding_bps: float = 0.0,
+) -> pd.DataFrame:
     """Per-asset TSMOM net-return streams aligned on their common index.
 
     This is the exact building block the equal-weight portfolio averages; every
@@ -64,8 +70,10 @@ def sleeve_returns(data: dict, params: TsmomParams | None = None,
     is missing are dropped so the weighted sum always mixes the same asset set.
     """
     p = params or TsmomParams()
-    rets = {sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
-            for sym, df in data.items()}
+    rets = {
+        sym: tsmom_net_returns(df, p, fee_bps, slippage_bps, funding_bps)
+        for sym, df in data.items()
+    }
     frame = pd.DataFrame(rets).dropna(how="any")
     return frame
 
@@ -74,6 +82,7 @@ def sleeve_returns(data: dict, params: TsmomParams | None = None,
 # Each estimator maps a window of past sleeve returns (np.ndarray, rows=bars,
 # cols=assets) and the previously-held weights to a new long-only weight vector
 # that sums to 1.
+
 
 def _equal(window: np.ndarray, last: np.ndarray, **_) -> np.ndarray:
     k = window.shape[1]
@@ -104,7 +113,7 @@ def _project_capped_simplex(v: np.ndarray, cap: float, total: float = 1.0) -> np
     iteration — much faster than bisection inside the optimiser's inner loop.
     """
     k = len(v)
-    cap = max(cap, total / k)          # else the box can't reach the sum
+    cap = max(cap, total / k)  # else the box can't reach the sum
     bps = np.sort(np.concatenate([v, v - cap]))
 
     def ssum(theta):
@@ -113,7 +122,7 @@ def _project_capped_simplex(v: np.ndarray, cap: float, total: float = 1.0) -> np
     # Find the bracket [bps[i], bps[i+1]] where the sum crosses `total`
     # (sum is decreasing in θ). Default to the far-right segment.
     lo, hi = bps[0] - 1.0, bps[-1] + 1.0
-    if ssum(lo) <= total:              # degenerate (shouldn't happen with cap fix)
+    if ssum(lo) <= total:  # degenerate (shouldn't happen with cap fix)
         return np.clip(v - lo, 0.0, cap)
     for a, b in zip(bps[:-1], bps[1:]):
         if ssum(b) <= total <= ssum(a):
@@ -130,9 +139,15 @@ def _project_capped_simplex(v: np.ndarray, cap: float, total: float = 1.0) -> np
     return np.clip(v - theta, 0.0, cap)
 
 
-def _min_variance(window: np.ndarray, last: np.ndarray, w_max: float = 0.6,
-                  turnover_lambda: float = 0.0, iters: int = 500,
-                  tol: float = 1e-10, **_) -> np.ndarray:
+def _min_variance(
+    window: np.ndarray,
+    last: np.ndarray,
+    w_max: float = 0.6,
+    turnover_lambda: float = 0.0,
+    iters: int = 500,
+    tol: float = 1e-10,
+    **_,
+) -> np.ndarray:
     """Minimum-variance weights: minimise wᵀΣw s.t. Σw=1, 0≤w_i≤w_max.
 
     Mean-variance optimisation in its estimate-robust form — we deliberately use
@@ -151,7 +166,7 @@ def _min_variance(window: np.ndarray, last: np.ndarray, w_max: float = 0.6,
     cov = np.atleast_2d(np.cov(window, rowvar=False))
     if cov.shape != (k, k) or not np.all(np.isfinite(cov)):
         return np.full(k, 1.0 / k)
-    w_max = max(w_max, 1.0 / k)        # feasibility: each asset ≥1/k at the corner
+    w_max = max(w_max, 1.0 / k)  # feasibility: each asset ≥1/k at the corner
     prev = last if (last is not None and len(last) == k) else np.full(k, 1.0 / k)
 
     # Min-variance is scale-invariant in Σ (argmin wᵀΣw on the simplex is
@@ -191,10 +206,16 @@ def _min_variance(window: np.ndarray, last: np.ndarray, w_max: float = 0.6,
 
 # ── weight builder (rolling, rebalanced, causal) ────────────────────────────
 
-def build_weights(rets: pd.DataFrame, scheme: str = "equal",
-                  window: int = 720, rebalance: int = 24,
-                  warmup: int | None = None, w_max: float = 0.6,
-                  turnover_lambda: float = 0.0) -> pd.DataFrame:
+
+def build_weights(
+    rets: pd.DataFrame,
+    scheme: str = "equal",
+    window: int = 720,
+    rebalance: int = 24,
+    warmup: int | None = None,
+    w_max: float = 0.6,
+    turnover_lambda: float = 0.0,
+) -> pd.DataFrame:
     """Rolling, leak-free weight matrix for a scheme.
 
     Weights are recomputed only on rebalance bars (t % rebalance == 0) from the
@@ -221,7 +242,7 @@ def build_weights(rets: pd.DataFrame, scheme: str = "equal",
         if t < warmup or t < k + 1:
             w = np.full(k, 1.0 / k)
         else:
-            win = rets.iloc[max(0, t - window):t].values
+            win = rets.iloc[max(0, t - window) : t].values
             w = est(win, last, w_max=w_max, turnover_lambda=turnover_lambda)
         last = w
         rows[rets.index[t]] = w
@@ -234,6 +255,7 @@ def build_weights(rets: pd.DataFrame, scheme: str = "equal",
 
 
 # ── Kelly sizing ────────────────────────────────────────────────────────────
+
 
 def kelly_fraction(returns) -> dict:
     """Kelly sizing diagnostics for a per-bar return stream.
@@ -253,8 +275,14 @@ def kelly_fraction(returns) -> dict:
     r = np.asarray(returns, dtype=float)
     r = r[np.isfinite(r)]
     if len(r) == 0:
-        return {"win_rate": 0.0, "payoff_ratio": 0.0, "kelly_bernoulli": 0.0,
-                "kelly_leverage": 0.0, "half_kelly_leverage": 0.0, "n": 0}
+        return {
+            "win_rate": 0.0,
+            "payoff_ratio": 0.0,
+            "kelly_bernoulli": 0.0,
+            "kelly_leverage": 0.0,
+            "half_kelly_leverage": 0.0,
+            "n": 0,
+        }
     wins = r[r > 0]
     losses = r[r < 0]
     win_rate = len(wins) / len(r)
@@ -278,9 +306,14 @@ def kelly_fraction(returns) -> dict:
     }
 
 
-def kelly_leverage_series(ret: pd.Series, window: int = 720, rebalance: int = 24,
-                          fraction: float = 0.5, cap: float = 3.0,
-                          min_obs: int = 168) -> pd.Series:
+def kelly_leverage_series(
+    ret: pd.Series,
+    window: int = 720,
+    rebalance: int = 24,
+    fraction: float = 0.5,
+    cap: float = 3.0,
+    min_obs: int = 168,
+) -> pd.Series:
     """Causal rolling fractional-Kelly leverage L(t) for a return stream.
 
     L(t) = clip(fraction · μ/σ² , 0, cap) estimated on ``ret.iloc[t-window:t]``
@@ -292,7 +325,7 @@ def kelly_leverage_series(ret: pd.Series, window: int = 720, rebalance: int = 24
     n = len(ret)
     rows: dict = {}
     for t in range(0, n, max(1, rebalance)):
-        win = ret.iloc[max(0, t - window):t]
+        win = ret.iloc[max(0, t - window) : t]
         if len(win) < min_obs:
             lev = 1.0
         else:
@@ -307,6 +340,7 @@ def kelly_leverage_series(ret: pd.Series, window: int = 720, rebalance: int = 24
 
 
 # ── metrics + weighted backtest ─────────────────────────────────────────────
+
 
 def book_metrics(net: pd.Series, bars_per_year: int = BARS_PER_YEAR) -> dict:
     """Sharpe / Sortino / maxDD / return for a per-bar net-return stream."""
@@ -333,9 +367,12 @@ def book_metrics(net: pd.Series, bars_per_year: int = BARS_PER_YEAR) -> dict:
     }
 
 
-def backtest_weighted(rets: pd.DataFrame, weights: pd.DataFrame,
-                      cost_bps: float = 10.5,
-                      bars_per_year: int = BARS_PER_YEAR) -> dict:
+def backtest_weighted(
+    rets: pd.DataFrame,
+    weights: pd.DataFrame,
+    cost_bps: float = 10.5,
+    bars_per_year: int = BARS_PER_YEAR,
+) -> dict:
     """Backtest a weighted combination of sleeve returns.
 
     ``cost_bps`` (fee+slippage) is charged on weight turnover = Σ|Δw_i|, the

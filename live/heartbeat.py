@@ -10,6 +10,7 @@ File location: ``data/cache/heartbeat.json`` (override via the HEARTBEAT_FILE
 env var). Kept separate from ``live_state.json`` so a monitor can poll it
 cheaply without touching position state.
 """
+
 from __future__ import annotations
 
 import json
@@ -35,9 +36,9 @@ def write_heartbeat(status: dict | None = None, path: Path | None = None) -> Non
     p = path or HEARTBEAT_FILE
     now = datetime.now(timezone.utc)
     payload = {
-        "ts":    now.isoformat(),
+        "ts": now.isoformat(),
         "epoch": now.timestamp(),
-        "pid":   os.getpid(),
+        "pid": os.getpid(),
     }
     if status:
         payload.update(status)
@@ -46,8 +47,8 @@ def write_heartbeat(status: dict | None = None, path: Path | None = None) -> Non
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.replace(p)   # atomic rename
-    except Exception as e:   # pragma: no cover - defensive
+        tmp.replace(p)  # atomic rename
+    except Exception as e:  # pragma: no cover - defensive
         log.error(f"write_heartbeat failed: {e}")
 
 

@@ -10,6 +10,7 @@ from strategy.indicators import add_indicators
 from backtest.engine import run_backtest
 from backtest.optimizer import grid_search
 
+
 def run_unified_tests():
     print("==================================================")
     print("🔍 INTEGRATION TEST SUITE: UNIFIED BYBIT FUTURES ENGINE")
@@ -37,7 +38,16 @@ def run_unified_tests():
     try:
         df_ind = add_indicators(df, params)
         print("✅ Indicators enriched successfully!")
-        required = ["ema_fast", "ema_slow", "ema_trend", "rsi", "atr", "vol_ratio", "ema_cross_up", "ema_cross_down"]
+        required = [
+            "ema_fast",
+            "ema_slow",
+            "ema_trend",
+            "rsi",
+            "atr",
+            "vol_ratio",
+            "ema_cross_up",
+            "ema_cross_down",
+        ]
         for r in required:
             if r not in df_ind.columns:
                 print(f"❌ Missing indicator: {col}")
@@ -75,6 +85,7 @@ def run_unified_tests():
     print("🎉 ALL UNIFIED ENGINE INTEGRATION TESTS PASSED!")
     print("==================================================")
     return True
+
 
 if __name__ == "__main__":
     success = run_unified_tests()
