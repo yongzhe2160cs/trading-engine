@@ -4551,3 +4551,116 @@ From the backtest daily returns:
 - Scenario analysis in portfolio risk / Basel Committee on Banking Supervision: <https://www.bis.org/publ/bcbs128.htm>
 - Monthly return distributions in trend following / Hurst, Ooi & Pedersen (AQR): practitioner reference
 - Rolling Sharpe ratio and stability: practitioner reference (CFA level 3 risk management)
+
+---
+
+## Study RRR — Effective number of bets: P&L concentration by asset (HHI)
+
+### Why (research grounding)
+The FLAM validation (Study NN) computed the theoretical breadth as `BR = 3 × 365`.
+The P&L concentration study (Study JJ) computed concentration *by day*. But neither
+measures concentration **by asset** — which sleeve (BTC, ETH, or SOL) contributes
+disproportionately to the total P&L.
+
+The **Herfindahl-Hirschman Index (HHI)** applied to P&L: `HHI = sum_i (p_i)²`
+where `p_i = |gross_PnL_i| / |total_gross_PnL|`. From HHI, the **effective
+number of bets** (assets) is `N_eff = 1 / HHI`. If `N_eff ≈ 3`, the three assets
+contribute equally and diversification is working; if `N_eff ≈ 1.2`, one sleeve
+dominates and the portfolio behaves like a single-asset strategy.
+
+This is the cross-asset complement to Study JJ (concentration by day). Together:
+- Study JJ: are the best *days* concentrated? (temporal concentration)
+- Study RRR: are the best *sleeves* concentrated? (cross-asset concentration)
+
+Combined with the FLAM validation (Study NN), `N_eff` provides the *empirical*
+breadth (vs. the theoretical `BR = 3` assumed in NN). If `N_eff = 1.5`, the
+effective breadth in the FLAM should be revised from 3 to 1.5, revising the
+FLAM-predicted Sharpe accordingly.
+
+### Mechanism
+Using the daily per-asset P&L series from the portfolio backtest:
+- Compute `p_i = sum_t |PnL_i[t]| / sum_i sum_t |PnL_i[t]|` for `i ∈ {BTC, ETH, SOL}`.
+- Compute `HHI = sum_i p_i²` and `N_eff = 1 / HHI`.
+- Also compute the *signed* P&L share (which asset contributes most to positive
+  P&L vs. which contributes most to losses).
+- Compute rolling 90-day HHI to show whether concentration changes over time
+  (is the 2026-YTD period more concentrated, consistent with one asset dominating?).
+
+### Files (research only)
+- `analysis/research/research_asset_hhi.py` — P&L HHI, N_eff, rolling concentration,
+  signed breakdown; writeup `analysis/research_asset_hhi.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — reporting study. Acceptance bar: report HHI, N_eff, and
+  rolling 90d HHI. Cross-reference with the FLAM study (NN) to update the effective
+  breadth estimate.
+- **Deliverable:** "The effective number of independent bets is N_eff = X (out of 3).
+  The SOL/ETH/BTC sleeve contributes Y%/Z%/W% of absolute P&L. The FLAM-effective
+  breadth should be revised from 3 to N_eff in Study NN."
+- **High concentration flag:** if `N_eff < 1.5`, one asset dominates the P&L;
+  the strategy is not genuinely diversified across the three assets — recommend
+  investigating whether the equal-weight allocation is masking a single-asset bet.
+
+---
+
+## Study SSS — Rolling time-varying BTC beta attribution
+
+### Why (research grounding)
+The Session-12 quant deep-dive (memory `quant_deepdive_session12`) computed a
+full-sample beta of ≈ 0 vs. BTC and Jensen alpha of 22.9%/yr. But **full-sample
+beta can hide time-varying exposure**: during bull markets the strategy may be
+predominantly long (high positive beta), and during bear markets predominantly
+short (negative beta). If the mean is near zero but the variance of beta is high,
+the strategy has significant *beta timing* — which may or may not be intentional.
+
+A **rolling 30-day beta regression** `TSMOM_return_t ~ α + β_t × BTC_return_t`
+using a rolling OLS window would:
+1. Show whether beta is stable near zero or varies substantially.
+2. If beta is predictably positive in bull markets, the "alpha" partially captures
+   beta-timing skill, not pure momentum alpha — the Jensen alpha should be
+   conditioned on the beta regime.
+3. Provide a live monitoring signal: if the rolling beta starts exceeding 0.5,
+   the strategy has become effectively long-only and the circuit breakers or
+   vol-regime overlay should be reviewed.
+
+This is distinct from the Session-12 full-sample analysis (static) — the
+time-varying rolling regression is a dynamic diagnostic.
+
+### Hypothesis
+The rolling 30-day beta varies between −0.2 and +0.5, with mean near 0 (consistent
+with the full-sample finding). The beta is *positively autocorrelated* (momentum
+in the beta itself), which means the strategy occasionally spends multi-week
+stretches with significant positive or negative BTC exposure. **Prior:** since
+TSMOM is a trend follower on BTC/ETH/SOL, the BTC beta tracks the trend of BTC
+itself — when BTC is trending up, all three signals may be simultaneously long
+(high positive beta); when BTC reverses, all flip (negative beta). This is the
+known "beta exposure" of momentum strategies.
+
+### Mechanism
+For each day `t`, using a 30-day rolling OLS window:
+`β_t = cov(TSMOM_return[t-29:t], BTC_return[t-29:t]) / var(BTC_return[t-29:t])`.
+Plot `β_t` over time. Also compute `α_t = mean(TSMOM_return[t-29:t]) − β_t × mean(BTC_return[t-29:t])`.
+
+Report: mean β, std(β), autocorrelation of β, fraction of time |β| > 0.5,
+and the rolling alpha `α_t` stability. Test whether high-β periods predict
+worse subsequent strategy performance (momentum crash risk).
+
+### Files (research only)
+- `analysis/research/research_rolling_beta.py` — rolling OLS beta/alpha,
+  stability metrics, high-β predictive test; writeup `analysis/research_rolling_beta.md`.
+
+### Falsification / acceptance bar
+- **Stability standard:** if std(β) < 0.15 and `fraction(|β| > 0.5) < 5%`, the
+  beta is effectively stable at zero and this is a **positive finding** — the
+  strategy provides genuine market-neutral alpha with negligible beta exposure.
+- **Predictive test:** regress `next_30d_return` on `β_t`; if the slope is
+  significantly negative (p < 0.10), high-β periods precede under-performance —
+  a warning sign that should inform the circuit-breaker calibration.
+- **Live monitoring integration:** if |β| > 0.5 in the rolling window is confirmed
+  as a risk indicator, recommend adding `rolling_beta` to the live metrics dashboard
+  (Study P's infrastructure) as an additional regime flag alongside vol and corr.
+
+## Sources (this round)
+- Herfindahl-Hirschman Index / US DoJ guidelines: practitioner reference
+- Time-varying beta / Ferson & Harvey (1993): <https://www.jstor.org/stable/1831440>
+- Conditional alpha and beta in momentum / Asness, Moskowitz & Pedersen (2013, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12021>
