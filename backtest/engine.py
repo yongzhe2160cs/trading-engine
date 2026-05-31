@@ -1032,14 +1032,14 @@ def run_portfolio_backtest(
     common = None
     for d in prepped.values():
         common = d.index if common is None else common.intersection(d.index)
-    common = common.sort_values()  # type: ignore[union-attr]
-    if len(common) < 3:
+    if common is None or len(common) < 3:
         return {
             "equity_curve": pd.Series(dtype=float),
             "trades": [],
             "per_symbol": {},
             "metrics": {"error": "no overlap"},
         }
+    common = common.sort_values()
     aligned = {sym: d.loc[common] for sym, d in prepped.items()}
 
     rm = RiskManager(params=rp, equity=initial_equity)
@@ -1171,6 +1171,7 @@ def run_portfolio_backtest(
                 exit_price, exit_reason = row["close"], "eod"
 
             if exit_price is not None:
+                assert exit_reason is not None  # set together with exit_price above
                 d = 1 if side == "long" else -1
                 pnl = d * (exit_price - pos["entry"]) * pos["size"]
                 exit_rate = maker_rate if exit_reason in ("tp", "tp1", "tp2") else fee_rate
