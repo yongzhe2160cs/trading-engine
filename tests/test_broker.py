@@ -11,6 +11,7 @@ class FakeExchange:
         self.positions = positions or []
         self.error = error
         self.equity = equity
+        self.orders = []
 
     def fetch_positions(self, symbols):
         if self.error:
@@ -28,6 +29,10 @@ class FakeExchange:
 
     def fetch_balance(self, params):
         return {"USDT": {"total": self.equity}}
+
+    def create_order(self, **kwargs):
+        self.orders.append(kwargs)
+        return {"id": "ORDER"}
 
 
 def _broker(ex):
@@ -101,6 +106,32 @@ def test_normalize_price_rejects_invalid_exchange_output():
         pass
     else:
         raise AssertionError("invalid exchange precision output must be rejected")
+
+
+def test_close_position_rejects_invalid_position_side():
+    ex = FakeExchange()
+    assert _broker(ex).close_position("BTC", "sideways", 1.0) is None
+    assert ex.orders == []
+
+
+def test_place_market_order_rejects_invalid_controls():
+    ex = FakeExchange()
+    broker = _broker(ex)
+    assert broker.place_market_order("BTC", "sideways", 1.0) is None
+    assert broker.place_market_order("BTC", "buy", 1.0, reduce_only="yes") is None
+    assert ex.orders == []
+
+
+def test_place_order_rejects_invalid_controls():
+    ex = FakeExchange()
+    broker = _broker(ex)
+    assert broker.place_order("BTC", "sideways", 1.0, 90.0, 120.0,
+                              order_type="market") is None
+    assert broker.place_order("BTC", "buy", 1.0, 90.0, 120.0,
+                              order_type="stop") is None
+    assert broker.place_order("BTC", "buy", 1.0, 90.0, 120.0,
+                              order_type="limit") is None
+    assert ex.orders == []
 
 
 def test_make_exchange_reads_current_settings(monkeypatch):

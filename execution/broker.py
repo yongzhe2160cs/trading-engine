@@ -146,6 +146,12 @@ class Broker:
         """
         try:
             order_type = order_type or settings.ORDER_TYPE
+            if side not in {"buy", "sell"}:
+                raise ValueError(f"Invalid entry side {side!r}")
+            if order_type not in {"limit", "market"}:
+                raise ValueError(f"Invalid order type {order_type!r}")
+            if order_type == "limit" and limit_price is None:
+                raise ValueError("Limit orders require a limit price")
             amount = self.normalize_amount(symbol, size)
             if amount <= 0:
                 log.warning(f"place_order skipped dust amount {size} {symbol}")
@@ -182,8 +188,10 @@ class Broker:
 
     def close_position(self, symbol: str, side: str, size: float) -> dict | None:
         """Market close an open position."""
-        close_side = "sell" if side == "long" else "buy"
         try:
+            if side not in {"long", "short"}:
+                raise ValueError(f"Invalid position side {side!r}")
+            close_side = "sell" if side == "long" else "buy"
             amount = self.normalize_amount(symbol, size)
             if amount <= 0:
                 log.warning(f"close_position skipped dust amount {size} {symbol}")
@@ -205,6 +213,10 @@ class Broker:
                            reduce_only: bool = False) -> dict | None:
         """Place a plain market order, used by continuous target rebalancers."""
         try:
+            if side not in {"buy", "sell"}:
+                raise ValueError(f"Invalid market order side {side!r}")
+            if not isinstance(reduce_only, bool):
+                raise ValueError("reduce_only must be a boolean")
             amount = self.normalize_amount(symbol, size)
             if amount <= 0:
                 log.info(f"place_market_order skipped dust amount {size} {symbol}")
