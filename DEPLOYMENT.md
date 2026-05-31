@@ -127,6 +127,37 @@ It refuses to run without `.env` and never prints secrets.
 
 ---
 
+## Backups — `scripts/backup.sh`
+
+The durable state — `metrics.db`, `alerts.db` (equity/PnL/funding + alert
+history) and the JSON state files (`live_state.json`, `tsmom_state.json`) — lives
+in the `trader-data` volume / `data/` dir. Back it up so a dead VM or volume
+doesn't lose your position state and history. SQLite files are snapshotted with
+the consistent online-backup API (safe while the daemon is writing).
+
+```bash
+./scripts/backup.sh                       # ./data -> ./backups, keep newest 14
+./scripts/backup.sh --keep 30             # longer retention
+./scripts/backup.sh --restore backups/trading-state-YYYYMMDD-HHMMSS.tar.gz
+make backup                               # same, via the Makefile
+```
+
+Automate it with cron (e.g. every 6h, systemd deploy):
+
+```cron
+0 */6 * * * cd /opt/trading-engine && ./scripts/backup.sh --out-dir /var/backups/trader >> logs/backup.log 2>&1
+```
+
+Docker (named volume) — snapshot into a host `./backups` dir:
+
+```bash
+docker run --rm --entrypoint bash \
+  -v trading-engine_trader-data:/app/data -v "$PWD/backups:/app/backups" \
+  trading-engine:latest scripts/backup.sh
+```
+
+---
+
 ## Health & monitoring
 
 - **`GET /health`** → `{"status":"ok","uptime_s":…,"last_heartbeat":…,"heartbeat_age_s":…}`.

@@ -12,7 +12,7 @@ PORT   ?= 8080
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install run dashboard monitor test backtest \
+.PHONY: help install run dashboard monitor test backtest backup \
         deploy logs docker-build docker-up docker-down fmt lint
 
 help: ## List available targets
@@ -40,6 +40,9 @@ backtest: ## Run a backtest (override args: make backtest ARGS="--symbol ETH/USD
 
 deploy: ## Update + restart (auto-detects docker-compose / systemd)
 	./scripts/deploy.sh $(ARGS)
+
+backup: ## Snapshot SQLite + JSON state to ./backups (override: make backup ARGS="--keep 30")
+	./scripts/backup.sh $(ARGS)
 
 logs: ## Follow service logs (docker compose if available, else journald)
 	@if command -v docker >/dev/null 2>&1 && docker compose ps >/dev/null 2>&1; then \
