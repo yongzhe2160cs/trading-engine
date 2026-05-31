@@ -3319,3 +3319,122 @@ is statistically significant vs. Benchmark 3 (the most demanding comparison).
 - Volatility-managed portfolios benchmark comparison / Moreira & Muir (2017, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12513>
 - CVaR and tail risk in managed futures / Agarwal & Naik (2004): <https://academic.oup.com/rfs/article-abstract/17/1/63/1571741>
 - Passive crypto benchmark construction / practitioner: Hashdex Crypto Index
+
+---
+
+## Study XX — Profit factor analysis and P&L distribution shape metrics
+
+### Why (research grounding)
+The primary performance metric in this project is the Sharpe ratio. But the Sharpe
+ratio is a mean/variance statistic that does not capture the *shape* of the P&L
+distribution — specifically the ratio between winning and losing trades, and how
+the strategy handles its losing periods. Two strategies with the same Sharpe can
+have very different characters: one might have 90% positive days but small losses
+that accumulate, another might have 55% positive days with large winners.
+
+**Profit factor** = `sum(positive_daily_returns) / |sum(negative_daily_returns)|`
+is the classic trend-following industry metric for distribution shape. A profit
+factor > 1.0 means the strategy is profitable overall; values > 1.5 are considered
+strong for trend following. **Win rate** (% of days with positive return) and
+**payoff ratio** (mean winner / |mean loser|) decompose the profit factor:
+`profit_factor = win_rate × payoff_ratio / (1 - win_rate)`.
+
+For TSMOM, these metrics are not currently reported anywhere in the project. They
+matter for live deployment because:
+- A low win rate (< 45%) with high payoff ratio is psychologically demanding
+  (many small losses interspersed with occasional large gains) — operators need
+  to know this to avoid premature circuit-breaker activation.
+- A high win rate with low payoff ratio is psychologically easier but may
+  indicate a mean-reverting strategy masquerading as momentum.
+
+### Mechanism
+Using the daily portfolio return series from the backtest:
+- Compute: profit factor, win rate, payoff ratio, mean winner, |mean loser|,
+  largest single-day gain, largest single-day loss.
+- Compute these metrics separately for: (a) full backtest, (b) bull market sub-
+  periods (BTC > 200-day MA), (c) bear market sub-periods.
+- Plot the rolling 90-day profit factor to show regime-dependence.
+- Compare to typical trend-following benchmarks (industry average profit factor
+  for managed futures is ~1.5–2.5; Sharpe ~0.5–0.8 with low win-rate/high payoff).
+
+This is purely a reporting and characterization study — no new signal or overlay.
+
+### Files (research only)
+- `analysis/research/research_profit_factor.py` — profit factor table, win-rate
+  breakdown, rolling profit factor chart; writeup `analysis/research_profit_factor.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — this is a reporting study. The acceptance bar is
+  completeness: report all six metrics for all three sub-periods (full, bull, bear).
+- **Industry benchmark context required:** include a sentence comparing to typical
+  managed-futures/CTA profit factors (~ 1.5–2.5) so the numbers are interpretable.
+- **Win rate surprise check:** if win rate > 60% (unusually high for trend
+  following), investigate whether the signal is actually mean-reverting at the
+  daily level despite being momentum-labeled — report the finding.
+
+---
+
+## Study YY — Directional IS asymmetry (buys vs. sells)
+
+### Why (research grounding)
+Study Q (TCA) will measure total implementation shortfall (IS) across all orders.
+But IS may systematically differ between **buy orders** and **sell orders**:
+- In bull markets: buy orders compete with retail inflow and have higher IS;
+  sell orders execute quickly against eager buyers.
+- In bear markets: sell orders queue behind cascading sellers; buy orders
+  are easy but counter-trend.
+- For a TSMOM strategy: long entries are buys (in bull periods), short entries
+  are sells (in bear periods); if IS is higher in the direction of the crowd,
+  the strategy is paying a crowding premium on entries.
+
+An IS asymmetry finding (e.g., buy IS = 12 bps vs. sell IS = 8 bps) would:
+1. Require adjusting the backtest cost model to use direction-specific costs.
+2. Inform whether the TSMOM strategy's *long* side is less cost-efficient than
+   its *short* side — relevant for Study B (long-bias gate) calibration.
+3. Support an asymmetric execution policy: use more aggressive maker-first on
+   sells (which are easier to fill passively in bull markets) vs. buys.
+
+This is complementary to Studies W (micro-price), X (VPIN), and CC (urgency),
+but is specifically about the *direction-level* average — a simpler diagnostic
+that requires only the order direction and IS from the `executions` log.
+
+### Hypothesis
+Buy IS > sell IS in bull market periods (positive TSMOM signal) by ≥ 2 bps,
+because buy orders are competing with the same directional crowd as the signal.
+In bear market periods (negative TSMOM signal), sell IS > buy IS. **Prior:** the
+directionality of crypto order flow is pronounced; buy-side crowding in bull runs
+is well-documented. The 2 bps threshold is achievable at the daily rebalance
+timescale.
+
+### Mechanism
+Using the `executions` SQLite log (from Study Q's TCA infrastructure):
+For each order, the direction (buy/sell) is available from the `side` column.
+Compute: `mean_IS_buys`, `mean_IS_sells`, `std_IS_buys`, `std_IS_sells`,
+and a Welch t-test for equality of means. Condition on: (a) overall bull/bear
+period (BTC rolling 30d return > 0 vs. < 0); (b) vol regime (high/low). Produce
+a 2×2 table (direction × vol regime) of mean IS with confidence intervals.
+
+If live order data is insufficient (< 30 orders per direction), use simulated IS
+from bid-ask spread data (the methodology from Study Q's replay approach).
+
+### Files (research only)
+- `analysis/research/research_is_asymmetry.py` — directional IS comparison,
+  Welch t-test, 2×2 regime table; writeup `analysis/research_is_asymmetry.md`.
+
+### Falsification / acceptance bar
+- **Welch t-test p < 0.10** for the buy vs. sell IS difference in at least one
+  vol × market-direction sub-condition. If no condition shows significance,
+  conclude IS is direction-agnostic at the daily rebalance timescale — refute.
+- **Minimum order count:** each cell in the 2×2 table must have ≥ 20 orders;
+  if not, pool or reduce the conditioning variables.
+- **Backtest cost model update:** if buy IS > sell IS by ≥ 2 bps with p < 0.10,
+  produce an updated cost model (`fee_long_bps`, `fee_short_bps`) and run the
+  sensitivity sweep from Study TT with the asymmetric model to check whether
+  the break-even cost estimate changes.
+- **Adopt** direction-specific costs in the backtest model only if the asymmetry
+  is statistically confirmed and changes the net Sharpe estimate by ≥ 0.02.
+
+## Sources (this round)
+- Profit factor in trend following (AHL / Man Group): industry practitioner reference
+- Directional IS asymmetry in equities / Keim & Madhavan (1998): <https://www.sciencedirect.com/science/article/pii/S0304405X97000430>
+- Buy-sell order flow asymmetry in crypto / Easley et al. (2012 VPIN): <https://academic.oup.com/rfs/article/25/5/1457/1572899>
