@@ -88,7 +88,9 @@ def main() -> int:
         default=720,
         help="trailing window (bars) for the mvo/risk-parity optimiser",
     )
-    ap.add_argument("--w-max", type=float, default=0.6, help="per-sleeve weight cap (mvo/risk-parity)")
+    ap.add_argument(
+        "--w-max", type=float, default=0.6, help="per-sleeve weight cap (mvo/risk-parity)"
+    )
     ap.add_argument(
         "--turnover-lambda",
         type=float,
