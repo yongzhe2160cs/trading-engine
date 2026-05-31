@@ -43,13 +43,72 @@ def _parse_timestamp(s: pd.Series) -> pd.DatetimeIndex:
     return pd.to_datetime(s, utc=True)
 
 
-def load_ohlcv_csv(path: str | Path) -> pd.DataFrame:
+class DataQualityError(ValueError):
+    """Raised when a loaded OHLCV frame fails validation under ``on_error='raise'``.
+
+    Carries the underlying :class:`data.quality.QualityReport` on ``.report`` so
+    callers can inspect the specific issues programmatically.
+    """
+
+    def __init__(self, message: str, report):
+        super().__init__(message)
+        self.report = report
+
+
+def _run_validation(df: pd.DataFrame, path: Path, *, interval: str, on_error: str) -> None:
+    """Validate ``df`` and act per ``on_error``.
+
+    Imported lazily so callers that never opt into validation don't pull in
+    data.quality.
+    """
+    import warnings
+
+    from data.quality import validate_ohlcv
+
+    if on_error not in ("raise", "warn", "ignore"):
+        raise ValueError(f"on_error must be 'raise', 'warn', or 'ignore'; got {on_error!r}")
+
+    report = validate_ohlcv(df, interval=interval, symbol=path.stem)
+    if on_error == "ignore":
+        return
+
+    if not report.ok:
+        detail = "; ".join(f"{i.code}: {i.message}" for i in report.errors)
+        msg = f"{path.name} failed data-quality validation — {detail}"
+        if on_error == "raise":
+            raise DataQualityError(msg, report)
+        warnings.warn(msg, stacklevel=3)
+    elif on_error == "warn" and report.warnings:
+        detail = "; ".join(f"{i.code}: {i.message}" for i in report.warnings)
+        warnings.warn(f"{path.name} data-quality warnings — {detail}", stacklevel=3)
+
+
+def load_ohlcv_csv(
+    path: str | Path,
+    *,
+    validate: bool = False,
+    interval: str = "1h",
+    on_error: str = "raise",
+) -> pd.DataFrame:
     """
     Load an OHLCV CSV/Parquet file into the engine's canonical format.
 
     Robust to: column-name casing, alias names, epoch-ms/s or ISO timestamps,
     unsorted rows, and duplicate timestamps (last wins). Raises ValueError if
     a required OHLCV column or a timestamp column cannot be found.
+
+    When ``validate`` is True the cleaned frame is run through
+    :func:`data.quality.validate_ohlcv` (after the sort/dedupe/dropna cleaning,
+    so the check targets the *continuity/structure* problems cleaning can't fix
+    — gaps, >20% jumps, OHLC-ordering, zero/negative volume). ``on_error``
+    controls what happens when error-severity issues are found:
+
+    * ``"raise"`` (default) — raise :class:`DataQualityError`.
+    * ``"warn"``  — emit a :class:`UserWarning` and return the frame anyway.
+    * ``"ignore"`` — return the frame; the report is discarded.
+
+    Warning-severity issues (gaps, jumps, zero-volume) never raise; they are
+    surfaced via ``warnings.warn`` only when ``on_error`` is ``"warn"``.
     """
     path = Path(path)
     if not path.exists():
@@ -101,16 +160,28 @@ def load_ohlcv_csv(path: str | Path) -> pd.DataFrame:
 
     if out.empty:
         raise ValueError(f"{path.name} contained no valid OHLCV rows after cleaning")
+
+    if validate:
+        _run_validation(out, path, interval=interval, on_error=on_error)
+
     return out
 
 
 def load_multiple_csv(
-    directory: str | Path, symbols: list[str], timeframe: str = "1h"
+    directory: str | Path,
+    symbols: list[str],
+    timeframe: str = "1h",
+    *,
+    validate: bool = False,
+    on_error: str = "raise",
 ) -> dict[str, pd.DataFrame]:
     """
     Load several symbols from a directory. Looks for files named like
     ``{SANITISED_SYMBOL}_{timeframe}.csv`` (or .parquet), matching the cache
     naming used by data.fetcher. Missing files are skipped (logged via print).
+
+    ``validate`` / ``on_error`` are forwarded to :func:`load_ohlcv_csv`;
+    ``timeframe`` doubles as the validation interval.
     """
     directory = Path(directory)
     out: dict[str, pd.DataFrame] = {}
@@ -119,7 +190,9 @@ def load_multiple_csv(
         for ext in (".csv", ".parquet", ".pq"):
             f = directory / f"{stem}{ext}"
             if f.exists():
-                out[sym] = load_ohlcv_csv(f)
+                out[sym] = load_ohlcv_csv(
+                    f, validate=validate, interval=timeframe, on_error=on_error
+                )
                 break
         else:
             print(f"[csv_loader] no data file for {sym} ({stem}.*) in {directory}")
