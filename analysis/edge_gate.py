@@ -15,6 +15,7 @@ Returns exit code 0 if any symbol passes, 1 if none do (CI-friendly).
 """
 from __future__ import annotations
 import argparse
+import math
 import statistics
 import sys
 from pathlib import Path
@@ -29,8 +30,16 @@ T_PASS = 2.0          # |t| threshold to call edge significant (~95%)
 MIN_TRADES_PER_FOLD = 8  # folds thinner than this are too noisy to count
 
 
+def validate_folds(folds: int) -> int:
+    """Return a bounded fold count suitable for sequential validation."""
+    if not isinstance(folds, int) or not 2 <= folds <= 52:
+        raise ValueError("folds must be an integer between 2 and 52")
+    return folds
+
+
 def fold_sharpes(df, symbol, params=STRATEGY, folds=6, equity=10_000.0):
     """Per-fold sharpe_daily for folds that have a meaningful trade count."""
+    folds = validate_folds(folds)
     n = len(df)
     bounds = [int(n * k / folds) for k in range(folds + 1)]
     out = []
@@ -52,6 +61,8 @@ def verdict_from_sharpes(sh: list[float], symbol: str = "") -> dict:
     PASS only if the across-fold mean is positive AND its t-ratio
     mean/(std/sqrt(k)) >= T_PASS. High variance or a negative mean → FAIL;
     fewer than 2 usable folds → INSUFFICIENT."""
+    if any(not math.isfinite(value) for value in sh):
+        raise ValueError("Sharpe values must be finite")
     if len(sh) < 2:
         return {"symbol": symbol, "verdict": "INSUFFICIENT",
                 "reason": f"only {len(sh)} folds with >= {MIN_TRADES_PER_FOLD} trades",

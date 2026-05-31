@@ -1,5 +1,7 @@
 """Tests for the edge-gate significance verdict (pure stats, no backtest)."""
-from analysis.edge_gate import verdict_from_sharpes
+import pytest
+
+from analysis.edge_gate import validate_folds, verdict_from_sharpes
 
 
 class TestVerdict:
@@ -29,3 +31,13 @@ class TestVerdict:
         # still not significant (the result the project must not ignore).
         r = verdict_from_sharpes([0.89, -0.27, 1.49, 0.35, -1.36, 0.82])
         assert r["verdict"] == "FAIL"
+
+    def test_rejects_non_finite_sharpes(self):
+        with pytest.raises(ValueError, match="finite"):
+            verdict_from_sharpes([1.0, float("nan")])
+
+
+@pytest.mark.parametrize("folds", [0, 1, 53, 2.5])
+def test_validate_folds_rejects_invalid_values(folds):
+    with pytest.raises(ValueError, match="folds"):
+        validate_folds(folds)
