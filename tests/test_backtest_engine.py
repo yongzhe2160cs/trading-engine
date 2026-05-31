@@ -408,8 +408,14 @@ class TestExitBranches:
         monkeypatch.setattr(engine, "add_indicators", lambda raw, p: raw)
         monkeypatch.setattr(engine, "generate_signals", lambda raw, p: sig)
         return engine.run_backtest(
-            df, "X", params=params, fee_bps=0, maker_bps=0, slippage_bps=0,
-            funding_bps=0, realism=realism,
+            df,
+            "X",
+            params=params,
+            fee_bps=0,
+            maker_bps=0,
+            slippage_bps=0,
+            funding_bps=0,
+            realism=realism,
         )
 
     _P = StrategyParams(
@@ -420,9 +426,14 @@ class TestExitBranches:
         # Short @100 (fills on bar 1's open); bar 2 spikes far above the stop.
         r = self._craft(
             monkeypatch,
-            {"open": [100, 100, 100], "high": [100, 100, 1000],
-             "low": [100, 100, 100], "close": [100, 100, 100]},
-            signals=[-1, 0, 0], params=self._P,
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 1000],
+                "low": [100, 100, 100],
+                "close": [100, 100, 100],
+            },
+            signals=[-1, 0, 0],
+            params=self._P,
         )
         assert [t.exit_reason for t in r.trades] == ["sl"]
         assert r.trades[0].side == "short"
@@ -432,9 +443,14 @@ class TestExitBranches:
         # entry, so the take-profit (below entry) fills, not the stop.
         r = self._craft(
             monkeypatch,
-            {"open": [100, 100, 100], "high": [100, 100, 100],
-             "low": [100, 100, 1], "close": [100, 100, 1]},
-            signals=[-1, 0, 0], params=self._P,
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 100],
+                "low": [100, 100, 1],
+                "close": [100, 100, 1],
+            },
+            signals=[-1, 0, 0],
+            params=self._P,
         )
         assert [t.exit_reason for t in r.trades] == ["tp"]
         assert r.trades[0].side == "short"
@@ -447,7 +463,8 @@ class TestExitBranches:
         r = self._craft(
             monkeypatch,
             {"open": [100] * 4, "high": [100] * 4, "low": [100] * 4, "close": [100] * 4},
-            signals=[-1, 0, 1, 0], params=self._P,
+            signals=[-1, 0, 1, 0],
+            params=self._P,
         )
         reasons = [t.exit_reason for t in r.trades]
         assert "signal_exit" in reasons
@@ -458,7 +475,8 @@ class TestExitBranches:
         r = self._craft(
             monkeypatch,
             {"open": [100] * 4, "high": [100] * 4, "low": [100] * 4, "close": [100] * 4},
-            signals=[1, 0, -1, 0], params=self._P,
+            signals=[1, 0, -1, 0],
+            params=self._P,
         )
         reasons = [t.exit_reason for t in r.trades]
         assert "signal_exit" in reasons
@@ -472,9 +490,14 @@ class TestExitBranches:
 
         r = self._craft(
             monkeypatch,
-            {"open": [100, 100, 100], "high": [100, 100, 101],
-             "low": [100, 100, 100], "close": [100, 100, 100]},
-            signals=[-1, 0, 0], params=self._P,
+            {
+                "open": [100, 100, 100],
+                "high": [100, 100, 101],
+                "low": [100, 100, 100],
+                "close": [100, 100, 100],
+            },
+            signals=[-1, 0, 0],
+            params=self._P,
             realism=RealismParams(liquidation=True, leverage=100.0, maint_margin_rate=0.005),
         )
         assert [t.exit_reason for t in r.trades] == ["liquidation"]
