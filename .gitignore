@@ -6,6 +6,7 @@ __pycache__/
 
 # Virtual Environments
 .venv/
+.venv-ml/
 venv/
 ENV/
 
@@ -33,6 +34,11 @@ results/*.csv
 # Real OHLCV data dumps (large; reproducible via data/download_binance.py)
 data/cache/*.csv
 data/cache/*.parquet
+
+# Walk-forward re-optimisation audit trail — small, meaningful state, tracked
+# despite the blanket *.csv ignore above (it is the parameter-stability history
+# the dashboard plots and the record of every monthly config change).
+!reopt_history.csv
 
 # Alerting runtime artifacts
 alerts.log
