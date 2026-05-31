@@ -40,6 +40,33 @@ def test_parse_zip_handles_negative_rates():
     assert fh._parse_zip(blob)[0][1] == pytest.approx(-0.00055)
 
 
+def test_parse_zip_rejects_non_finite_rates():
+    blob = _make_funding_zip([(1704067200000, "nan")])
+    with pytest.raises(ValueError, match="invalid row"):
+        fh._parse_zip(blob)
+
+
+def test_parse_zip_rejects_empty_or_multi_file_archives():
+    empty = io.BytesIO()
+    with zipfile.ZipFile(empty, "w"):
+        pass
+    with pytest.raises(ValueError, match="one bounded CSV"):
+        fh._parse_zip(empty.getvalue())
+
+    multi = io.BytesIO()
+    with zipfile.ZipFile(multi, "w") as z:
+        z.writestr("a.csv", "calc_time,funding_interval_hours,last_funding_rate")
+        z.writestr("b.csv", "calc_time,funding_interval_hours,last_funding_rate")
+    with pytest.raises(ValueError, match="one bounded CSV"):
+        fh._parse_zip(multi.getvalue())
+
+
+def test_parse_zip_rejects_oversized_extracted_csv(monkeypatch):
+    monkeypatch.setattr(fh, "MAX_UNCOMPRESSED_BYTES", 10)
+    with pytest.raises(ValueError, match="one bounded CSV"):
+        fh._parse_zip(_make_funding_zip([(1704067200000, 0.0003)]))
+
+
 def test_list_months_regex_parses_keys():
     sample = (
         "<Key>data/futures/um/monthly/fundingRate/BTCUSDT/"
@@ -54,6 +81,26 @@ def test_list_months_regex_parses_keys():
     months = sorted({m.group(1) for k in keys
                      if (m := re.search(r"BTCUSDT-fundingRate-(\d{4}-\d{2})\.zip$", k))})
     assert months == ["2020-01", "2021-12"]  # CHECKSUM rows excluded
+
+
+def test_list_months_rejects_excessive_listing(monkeypatch):
+    monkeypatch.setattr(fh, "MAX_MONTHS", 1)
+    body = (
+        "<Key>data/futures/um/monthly/fundingRate/BTCUSDT/"
+        "BTCUSDT-fundingRate-2020-01.zip</Key>"
+        "<Key>data/futures/um/monthly/fundingRate/BTCUSDT/"
+        "BTCUSDT-fundingRate-2020-02.zip</Key>"
+    )
+    monkeypatch.setattr(fh, "_get", lambda url: body.encode())
+    with pytest.raises(ValueError, match="exceeded"):
+        fh.list_months("BTCUSDT")
+
+
+def test_funding_history_rejects_invalid_symbols():
+    with pytest.raises(ValueError, match="pair"):
+        fh.list_months("btc/usdt")
+    with pytest.raises(ValueError, match="base"):
+        fh.download_symbol("../BTC")
 
 
 # ── loader round-trips ───────────────────────────────────────────────────────
@@ -93,3 +140,5 @@ def test_onchain_metrics_map_has_expected_columns():
     # the community-tier metric set we committed to
     assert set(oc.METRICS.values()) == {
         "mvrv", "flow_in", "flow_out", "active_addr", "tx_cnt"}
+
+

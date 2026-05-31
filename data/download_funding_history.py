@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import math
 import re
 import sys
 import time
@@ -39,6 +40,10 @@ BUCKET = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision"
 DL = "https://data.binance.vision"
 CACHE = Path(__file__).parent / "cache"
 _UA = {"User-Agent": "Mozilla/5.0"}
+MAX_DOWNLOAD_BYTES = 25_000_000
+MAX_UNCOMPRESSED_BYTES = 10_000_000
+MAX_MONTHS = 240
+MAX_ARCHIVE_ROWS = 10_000
 
 
 def _get(url: str, timeout: int = 40) -> bytes:
@@ -46,7 +51,10 @@ def _get(url: str, timeout: int = 40) -> bytes:
         try:
             req = urllib.request.Request(url, headers=_UA)
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+                body = r.read(MAX_DOWNLOAD_BYTES + 1)
+                if len(body) > MAX_DOWNLOAD_BYTES:
+                    raise ValueError(f"download exceeded {MAX_DOWNLOAD_BYTES} bytes")
+                return body
         except (urllib.error.URLError, TimeoutError) as e:
             wait = 2 ** attempt
             print(f"  retry {attempt+1}/5 after {wait}s ({e})", file=sys.stderr)
@@ -57,6 +65,8 @@ def _get(url: str, timeout: int = 40) -> bytes:
 def list_months(pair: str) -> list[str]:
     """Return the YYYY-MM month tags with a funding dump for ``pair`` (e.g.
     BTCUSDT), via the public S3 bucket listing."""
+    if not isinstance(pair, str) or not re.fullmatch(r"[A-Z0-9]{1,20}", pair):
+        raise ValueError("pair must contain 1-20 uppercase letters or digits")
     prefix = f"data/futures/um/monthly/fundingRate/{pair}/"
     body = _get(f"{BUCKET}?delimiter=/&prefix={prefix}").decode()
     keys = re.findall(r"<Key>([^<]+)</Key>", body)
@@ -65,24 +75,45 @@ def list_months(pair: str) -> list[str]:
         m = re.search(rf"{pair}-fundingRate-(\d{{4}}-\d{{2}})\.zip$", k)
         if m:
             months.append(m.group(1))
-    return sorted(set(months))
+    months = sorted(set(months))
+    if len(months) > MAX_MONTHS:
+        raise ValueError(f"funding archive listing exceeded {MAX_MONTHS} months")
+    return months
 
 
 def _parse_zip(blob: bytes) -> list[tuple[int, float]]:
     """Extract (timestamp_ms, rate) rows from a monthly funding ZIP."""
+    if not isinstance(blob, bytes) or len(blob) > MAX_DOWNLOAD_BYTES:
+        raise ValueError("funding archive has an invalid compressed size")
     rows: list[tuple[int, float]] = []
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
-        name = z.namelist()[0]
+        files = [info for info in z.infolist() if not info.is_dir()]
+        if len(files) != 1 or files[0].file_size > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("funding archive must contain one bounded CSV file")
+        name = files[0].filename
+        if not name.lower().endswith(".csv"):
+            raise ValueError("funding archive must contain a CSV file")
         text = z.read(name).decode().splitlines()
     for line in text:
         parts = line.split(",")
         if len(parts) < 3 or not parts[0].strip().lstrip("-").isdigit():
             continue  # header or malformed
-        rows.append((int(parts[0]), float(parts[2])))
+        timestamp = int(parts[0])
+        try:
+            rate = float(parts[2])
+        except ValueError as exc:
+            raise ValueError("funding archive contains an invalid rate") from exc
+        if timestamp < 0 or not math.isfinite(rate):
+            raise ValueError("funding archive contains an invalid row")
+        rows.append((timestamp, rate))
+        if len(rows) > MAX_ARCHIVE_ROWS:
+            raise ValueError(f"funding archive exceeded {MAX_ARCHIVE_ROWS} rows")
     return rows
 
 
 def download_symbol(base: str) -> int:
+    if not isinstance(base, str) or not re.fullmatch(r"[A-Z0-9]{1,10}", base):
+        raise ValueError("base must contain 1-10 uppercase letters or digits")
     pair = f"{base}USDT"
     months = list_months(pair)
     if not months:
