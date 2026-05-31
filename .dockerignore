@@ -40,6 +40,13 @@ live_state.json
 data/metrics.db
 data/alerts.db
 
+# State snapshots produced by scripts/backup.sh (default ./backups). Without
+# this, a backup taken before `docker build` gets copied into the image —
+# bloating it and baking live state in. The throwaway backup container mounts
+# its own host backups dir, so the image never needs these.
+backups/
+*.tar.gz
+
 # VCS & CI
 .git/
 .github/
