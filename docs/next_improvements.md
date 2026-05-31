@@ -5892,3 +5892,113 @@ net Sharpe improvement.
 - Cross-validation methodology sensitivity / Bailey & López de Prado (2017): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2986193>
 - Position netting in execution management / practitioner: FIX Protocol order netting
 - Order netting in multi-leg strategies: AFML ch. 19 (execution)
+
+---
+
+## Study QQQQ — Signal warm-up period analysis
+
+### Why (research grounding)
+The TSMOM signal requires 720 hours (30 days) of price history before the signal
+is "fully warmed up." For the first 720 bars of live deployment, the signal is
+based on an incomplete lookback window:
+- At bar 1 (one hour of history): the 720h trailing return is based on 1 bar — noise.
+- At bar 360 (15 days of history): the signal uses 50% of the intended lookback.
+- At bar 720 (30 days): the signal is fully initialised.
+
+During this warm-up period, the signal has lower IC (there is less history to
+base the trend assessment on) and the vol estimate is also imprecise (it uses
+fewer samples). Knowing how degraded the performance is during warm-up informs:
+1. **Position sizing during warm-up:** should the operator use smaller positions
+   during the first 30 days of live trading?
+2. **Deployment expectations:** the operator should not judge the strategy's
+   live performance until the warm-up period is complete.
+
+### Hypothesis
+The Sharpe during the warm-up period (first 30 days) is approximately 50–70% of
+the fully-warmed-up Sharpe, because the signal has half the intended lookback
+history and the vol estimate is less precise. By day 60 (two lookback periods),
+performance should converge to the steady-state Sharpe. **Prior:** momentum
+signal IC increases with more history (up to the optimal lookback length); the
+degradation should be monotone decreasing.
+
+### Mechanism
+Using the backtest, identify the first 720 bars as the "warm-up period." Compute
+the per-bar Sharpe for bars 1–720 (warm-up) and compare to the post-720 Sharpe.
+Also compute the rolling 30-day Sharpe over the first 90 days of the backtest
+to show the convergence curve.
+
+Separately, compute the warm-up IC profile from Study DD's IC analysis: at what
+bar does the IC stabilise near its steady-state value?
+
+### Files (research only)
+- `analysis/research/research_warmup.py` — warm-up Sharpe vs. steady-state
+  Sharpe, convergence curve, IC profile during warm-up; writeup
+  `analysis/research_warmup.md`.
+
+### Falsification / acceptance bar
+- **Convergence check:** the rolling Sharpe must converge to within 20% of the
+  steady-state Sharpe within 60 days (two lookback periods). If convergence takes
+  longer, the warm-up period is underestimated in the spec.
+- **Deliverable:** "During the first 30 days of live deployment, the signal's
+  Sharpe is approximately X% of steady-state. The operator should apply a
+  [fraction] position scaling during this period. Full performance is expected
+  after [N] days."
+
+---
+
+## Study RRRR — Simultaneous position liquidation P&L (forced exit at bid prices)
+
+### Why (research grounding)
+All backtest scenarios use **close prices** as the execution price, even for the
+flash-crash analysis (Study AA). In a true forced liquidation (exchange circuit
+breaker, margin call, or system failure), positions are closed at **bid prices**
+(for long positions) during a period of maximum spread widening — the worst
+possible execution price.
+
+The gap between the close price (used in the backtest) and the bid price during
+a crash is material: during the FTX collapse (Study AA, 2022-11-08), spreads
+widened to 50–100 bps and bids were below ask by 2–5% for SOL. A forced
+liquidation at these prices would produce significantly worse P&L than the
+backtest close-price estimate.
+
+This study estimates the **liquidation slippage** during each flash-crash event:
+`liquidation_loss = sum(position_size × (close_price − bid_price) / close_price × 100)`.
+
+### Hypothesis
+During the FTX crash window, the forced-liquidation P&L would be 3–8% worse than
+the close-price backtest estimate (due to 50–100 bps additional spread + market
+impact of forced selling). During the COVID crash (2020), the additional slippage
+would be smaller (spreads widen less on crypto-native events). **Prior:** the
+spread data from Study S shows median spread is ~5 bps; during extreme events,
+it can reach 100 bps+.
+
+### Mechanism
+For each flash-crash window from Study AA, use the available spread data
+(from the Bybit best-quote history, if available; otherwise the high-low range
+as a spread proxy per Study S's approach). Compute: `bid_price[t] = close[t] × (1 − spread[t]/2)`.
+Compute the liquidation P&L for each position as `position_size × (close − bid)`.
+Sum across positions and compare to the backtest close-price P&L estimate.
+
+If live spread history is unavailable, use Study S's OHLC-based spread proxy
+(high−low)/open as a conservative spread estimate.
+
+### Files (research only)
+- `analysis/research/research_liquidation_cost.py` — bid-price reconstruction,
+  liquidation P&L per event, comparison to close-price baseline; writeup
+  `analysis/research_liquidation_cost.md`.
+
+### Falsification / acceptance bar
+- **Spread data quality:** if the spread proxy (high−low)/open > 10% during
+  the flash-crash window, the proxy is unreliable (price gaps, not spreads) —
+  flag and substitute with a conservative 1% spread assumption.
+- **Deliverable:** "In the worst-case forced liquidation during the FTX crash,
+  the additional slippage vs. close-price execution would be approximately X%.
+  This represents a worst-case one-event cost of $Y at $100k AUM."
+- **Circuit breaker recommendation:** if the liquidation slippage during any
+  flash-crash event exceeds 2% (in addition to the price move), recommend
+  reducing the gross exposure cap to limit the liquidation loss.
+
+## Sources (this round)
+- Signal warm-up in systematic trading: practitioner reference (Winton Group / MAN AHL)
+- Forced liquidation costs in crypto / Kaiko data: <https://research.kaiko.com/insights/crypto-liquidations-during-market-stress>
+- Spread widening during market stress / practitioner: Bybit market data
