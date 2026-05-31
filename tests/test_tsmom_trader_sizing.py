@@ -373,6 +373,44 @@ def test_rebalance_raises_when_order_rejected():
 
 
 # --------------------------------------------------------------------------- #
+# Bad-price guard (div-by-zero / NaN on the live sizing path)
+# --------------------------------------------------------------------------- #
+def _with_bad_last_close(frame: pd.DataFrame, bad: float) -> pd.DataFrame:
+    """Copy ``frame`` with its final close replaced by a corrupt value."""
+    out = frame.copy()
+    out.iloc[-1, out.columns.get_loc("close")] = bad
+    return out
+
+
+@pytest.mark.parametrize("bad", [0.0, -5.0, float("nan"), float("inf")])
+def test_target_book_holds_bad_price_leg_flat(bad):
+    """A corrupt final close must not crash sizing — that sleeve is held flat
+    while the others size normally (no ZeroDivisionError, no NaN contracts)."""
+    bad_leg = _with_bad_last_close(_trend(), bad)
+    data = _data(_trend(), _trend(), bad_leg)
+
+    book = _trader(sizing_mode="equal").target_book(data, 30_000)
+
+    bad_symbol = TsmomTrader._exchange_symbol(SYMBOLS[2])
+    assert book[bad_symbol] == 0.0
+    # The healthy sleeves are unaffected and still carry real, finite size.
+    for good_symbol in (TsmomTrader._exchange_symbol(s) for s in SYMBOLS[:2]):
+        assert np.isfinite(book[good_symbol])
+        assert abs(book[good_symbol]) > 0.0
+
+
+def test_plan_emits_no_order_for_bad_price_leg():
+    """``plan`` must not place an order toward a sleeve it cannot price."""
+    data = _data(_trend(), _trend(), _with_bad_last_close(_trend(), 0.0))
+    orders = _trader(sizing_mode="equal").plan(data, 30_000)
+
+    bad_symbol = TsmomTrader._exchange_symbol(SYMBOLS[2])
+    assert all(o.symbol != bad_symbol for o in orders)
+    # The two healthy legs still trade.
+    assert len(orders) == 2
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def test_cli_exposes_sizing_flags():
