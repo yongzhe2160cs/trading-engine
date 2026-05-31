@@ -5448,3 +5448,118 @@ based BMA weight.
 - Crypto correlation with equities / Corbet, Meegan & Larkin (2018): <https://www.sciencedirect.com/science/article/pii/S1544612317303549>
 - Sharpe ratio stability / Opdyke (2007): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=985264>
 - Coefficient of variation as a risk measure: practitioner reference (Sharpe stability)
+
+---
+
+## Study IIII — Position-level stop-loss calibration
+
+### Why (research grounding)
+The live daemon's risk management uses portfolio-level circuit breakers that halt
+all trading when the *portfolio* exceeds a loss threshold. Study CCCC calibrated
+these thresholds at the portfolio level. But a **position-level stop-loss** — one
+that closes a *single position* when it exceeds a loss threshold since entry —
+provides finer-grained risk control:
+
+- Stops a single losing trade without halting the entire strategy.
+- Allows the other positions (BTC, ETH, SOL) to continue operating.
+- Prevents large single-asset losses (e.g., SOL cascading independently).
+
+The tradeoff: position stops fire more often (per-position false alarm rate is
+higher than per-portfolio) and "sell low" before the signal has time to recover.
+Study A (ATR trailing stop) addressed one form of stop-loss. This study specifically
+targets **fixed-percentage entry-to-exit stops** (e.g., close if position is −5%
+since entry), which are simpler to implement and calibrate.
+
+### Hypothesis
+A position stop of −7% since entry reduces the per-position max loss while firing
+< 15 times per year per asset (acceptable false-alarm rate). The net Sharpe with
+stops enabled is ≥ no-stop baseline −0.05 (the alpha cost of false stops is bounded).
+**Prior:** position stops are generally harmful for momentum strategies (they
+force selling at the beginning of continuation moves); the study is expected to
+show that stops degrade Sharpe, confirming that the portfolio-level circuit breakers
+(Study CCCC) are the appropriate risk management tool.
+
+### Mechanism
+Add a `position_stop_pct` parameter to the backtest engine. At each bar, if
+any position's unrealised P&L since entry < `−stop_pct`, close the position
+and set `in_position[asset] = False` until the next rebalance trigger. Sweep
+`stop_pct ∈ {3%, 5%, 7%, 10%, 15%, 20%}`. Compare gross Sharpe, net Sharpe,
+max-DD, and stop-trigger frequency (false alarms per asset per year) for each
+stop level.
+
+Also compute the stop-trigger rate conditioned on whether the position eventually
+recovers (was the stop a true save or a premature exit?).
+
+### Files (research only)
+- `analysis/research/research_pos_stop.py` — stop-loss sweep in backtest,
+  false-alarm rate, recovery-after-stop analysis; writeup
+  `analysis/research_pos_stop.md`.
+
+### Falsification / acceptance bar
+- **Expected outcome:** stops at any level are expected to reduce net Sharpe
+  vs. no-stop. If this is confirmed, report as **stops harm momentum strategies
+  — portfolio circuit breakers are preferred**. Document the specific Sharpe cost
+  as a function of stop level for the deployment risk report.
+- **Exception:** if stops at any level improve net Sharpe by ≥ 0.05, adopt at
+  that level as a default-on feature.
+
+---
+
+## Study JJJJ — TSMOM + short-term mean-reversion blend (partial momentum-crash hedge)
+
+### Why (research grounding)
+The momentum crash literature (Daniel & Moskowitz 2016) documents that momentum
+strategies suffer severe losses when strongly-trending assets reverse abruptly.
+The crash is caused by "crowded momentum" — too many investors are long the winners
+simultaneously. A **partial mean-reversion hedge** — blending a small weight of a
+short-term mean-reversion signal into the TSMOM position — would offset some
+crash exposure at the cost of small ongoing momentum dilution.
+
+The proposed mean-reversion component: `signal_mr = −sign(return_24h_t)`
+(fade the 24-hour return — if the asset is up today, lean slightly short
+for tomorrow). This is the opposite of the TSMOM signal at the 24h horizon.
+Blend: `signal_combo = (1−α) × signal_tsmom + α × signal_mr` for `α ∈ {0.05, 0.10, 0.15, 0.20}`.
+
+This is distinct from all prior studies:
+- Study H (Donchian): uses a confirming trend signal, not a contrarian.
+- Study G (meta-labeling): uses ML to size, not a signal blend.
+- The long-short study (refuted): was a full momentum strategy with cross-sectional
+  allocation, not a partial hedge.
+
+### Hypothesis
+A 10% mean-reversion blend (`α = 0.10`) reduces max drawdown during momentum
+crashes by ≥ 5 percentage points while reducing gross Sharpe by < 0.1, yielding
+a net Sharpe improvement if crash mitigation is valued. **Prior:** short-term
+mean-reversion is a documented effect in crypto (skip-momentum finding from
+session-8, memory: `tsmom_signal_enhancements`, R5 showed skip-momentum was
+*harmful* — meaning crypto IS continuation, not mean-reverting at the 1h skip).
+The 24h mean-reversion blend may also be harmful if crypto is continuation at
+24h. Refutation is the expected outcome; this is a targeted confirmation that
+the mean-reversion hedge doesn't work at any α.
+
+### Mechanism
+For each `α ∈ {0.0, 0.05, 0.10, 0.15, 0.20}`: compute `signal_combo[t]` as the
+weighted blend of the 720h TSMOM signal and the negative of the 24h return sign.
+Run the full portfolio backtest. Report gross Sharpe, net Sharpe, max-DD, and the
+correlation between `signal_combo` and `signal_tsmom` (to verify the blend is
+actually different, not perfectly correlated).
+
+### Files (research only)
+- `analysis/research/research_mr_hedge.py` — blend parameter sweep, crash-period
+  performance, signal correlation; writeup `analysis/research_mr_hedge.md`.
+
+### Falsification / acceptance bar
+- **Continuity check:** if `corr(signal_combo(α=0.1), signal_tsmom) > 0.97`,
+  the 24h mean-reversion is so uncorrelated with the 720h signal that blending
+  adds effectively no alpha or hedge — refute.
+- **Crash mitigation required for adoption:** the blend is only worth adopting if
+  max-DD in the flash-crash periods (Study AA) is reduced by ≥ 5 pp for at least
+  2 of the 4 events, AND net Sharpe is not reduced by > 0.05.
+- **Prior study cross-reference:** explicitly state how this differs from the
+  refuted skip-momentum study (R5 used 1h/24h skip; this uses a blend, not a skip)
+  and from the no-trade band (R14).
+
+## Sources (this round)
+- Position stop-losses in momentum / Chan (2009) Quantitative Trading: practitioner reference
+- Mean-reversion vs. momentum blending / Jegadeesh & Titman (1993, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/j.1540-6261.1993.tb04702.x>
+- Momentum crash hedging / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
