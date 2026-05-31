@@ -27,7 +27,6 @@ from backtest.engine import (
 )
 from config.settings import RiskParams
 
-
 # ── _liquidation_price ───────────────────────────────────────────────────────
 
 
