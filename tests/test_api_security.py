@@ -88,6 +88,25 @@ def test_forward_adapter_remains_stopping_when_worker_join_times_out():
     assert adapter.status == "STOPPING"
 
 
+def test_forward_adapter_marks_unrealized_pnl_unavailable_without_mark_price():
+    position = type("Position", (), {
+        "side": "long", "entry": 100.0, "size": 2.0, "sl": 90.0, "tp": 120.0,
+        "entry_time": None,
+    })()
+    risk = type("Risk", (), {"equity": 10_000.0, "open_positions": {"BTC/USDT:USDT": position}})()
+    adapter = appmod.SharedLiveWebTrader.__new__(appmod.SharedLiveWebTrader)
+    adapter.symbol = "BTC/USDT:USDT"
+    adapter.timeframe = "1h"
+    adapter.initial_capital = 10_000.0
+    adapter.status = "RUNNING"
+    adapter.trader = type("Trader", (), {
+        "risk": risk, "pending_entries": {},
+    })()
+    status = adapter.get_status()
+    assert status["position"]["unrealized_pnl_usd"] is None
+    assert status["position"]["unrealized_pnl_pc"] is None
+
+
 def test_stop_endpoint_reserves_stopping_state_before_await(monkeypatch):
     class Engine:
         status = "RUNNING"

@@ -223,6 +223,7 @@ class SharedLiveWebTrader:
             "type": pos.side, "entry_price": pos.entry, "size": pos.size,
             "stop_loss": pos.sl, "take_profit": pos.tp,
             "entry_time": str(pos.entry_time),
+            "unrealized_pnl_usd": None, "unrealized_pnl_pc": None,
         }
         return {
             "symbol": self.symbol, "timeframe": self.timeframe, "status": self.status,

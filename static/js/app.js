@@ -158,15 +158,24 @@ async function pollLiveStatus() {
             livePosBanner.classList.remove("hidden");
             const pos = data.position;
             document.getElementById("f-pos-size").textContent = `${pos.size.toFixed(4)} Units (${pos.type.toUpperCase()})`;
-            document.getElementById("f-unrealized-pnl").textContent = `${pos.unrealized_pnl_usd >= 0 ? '+' : ''}${pos.unrealized_pnl_pc.toFixed(2)}%`;
-            document.getElementById("f-unrealized-pnl").className = `metric-change ${pos.unrealized_pnl_usd >= 0 ? 'profit' : 'loss'}`;
+            const hasUnrealizedPnl = Number.isFinite(pos.unrealized_pnl_usd) && Number.isFinite(pos.unrealized_pnl_pc);
+            document.getElementById("f-unrealized-pnl").textContent = hasUnrealizedPnl
+                ? `${pos.unrealized_pnl_usd >= 0 ? '+' : ''}${pos.unrealized_pnl_pc.toFixed(2)}%`
+                : "--";
+            document.getElementById("f-unrealized-pnl").className = hasUnrealizedPnl
+                ? `metric-change ${pos.unrealized_pnl_usd >= 0 ? 'profit' : 'loss'}`
+                : "metric-change neutral";
 
             // Banner details
             document.getElementById("lb-entry").textContent = formatUSD(pos.entry_price);
             document.getElementById("lb-sl").textContent = formatUSD(pos.stop_loss);
             document.getElementById("lb-tp").textContent = formatUSD(pos.take_profit);
-            document.getElementById("lb-pnl").textContent = `${pos.unrealized_pnl_usd >= 0 ? '+$' : '-$'}${Math.abs(pos.unrealized_pnl_usd).toFixed(2)}`;
-            document.getElementById("lb-pnl").className = pos.unrealized_pnl_usd >= 0 ? 'txt-profit' : 'txt-loss';
+            document.getElementById("lb-pnl").textContent = hasUnrealizedPnl
+                ? `${pos.unrealized_pnl_usd >= 0 ? '+$' : '-$'}${Math.abs(pos.unrealized_pnl_usd).toFixed(2)}`
+                : "--";
+            document.getElementById("lb-pnl").className = hasUnrealizedPnl
+                ? (pos.unrealized_pnl_usd >= 0 ? 'txt-profit' : 'txt-loss')
+                : "text-dim";
 
             // Render SL/TP lines on chart
             // For simplicity, we can draw price lines if needed
