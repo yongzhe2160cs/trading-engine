@@ -3194,3 +3194,128 @@ drawdown time and drawdown depth is attributable to each regime.
 - Transaction cost sensitivity in systematic trading / AQR (practitioner): <https://www.aqr.com/Insights/Research/White-Papers/Trading-Costs>
 - Regime-conditional drawdown analysis in managed futures: AHL / Man Group research
 - Drawdown duration and depth / practitioner: <https://www.pm-research.com/content/iijpormgmt/33/1/96>
+
+---
+
+## Study VV — Vol estimator lookback sensitivity (independent of signal lookback)
+
+### Why (research grounding)
+The vol-targeting formula is `weight = target_vol / realized_vol(lb_vol)` where
+`lb_vol` is the volatility lookback. Currently this is *implicitly* identical to
+the signal lookback (`lb_signal = 720h`), i.e., `realized_vol` is computed over
+the same 720h window as the momentum signal. But the optimal vol estimation window
+and the optimal signal window are not necessarily the same parameter:
+
+- **Signal lookback** determines how much historical trend to follow.
+- **Vol estimator lookback** determines how quickly the denominator adapts to
+  regime changes in volatility.
+
+Study N (GARCH/EWMA vol forecast) proposes replacing trailing realised vol with a
+one-step-ahead vol forecast. But before going there, a simpler question: is the
+720h vol estimation window already optimal, or would a shorter window (168h, 336h)
+or longer window (1440h, 2160h) improve net Sharpe by making the denominator more
+(or less) responsive?
+
+Moreira & Muir (2017) show that vol-targeting with a *short* estimator window (1
+week) generates the most Sharpe lift for momentum strategies; a 1-month window
+(720h) may be over-smoothing the denominator response.
+
+### Hypothesis
+A shorter vol estimation window (168h–336h) makes the denominator more responsive
+and reduces sizing into spikes, improving net Sharpe by 0.05–0.15 at the cost of
+higher position turnover. A longer window (1440h+) reduces turnover but lags
+too much, reducing net Sharpe. **Prior:** the Moreira & Muir (2017) finding
+argues for a short window; for crypto (highly mean-reverting vol at short scales),
+a medium window (336h–504h) may be the optimum.
+
+### Mechanism
+Sweep `lb_vol ∈ {48, 96, 168, 336, 504, 720, 1008, 1440, 2160}` hours, *holding
+`lb_signal` fixed at 720h*. For each `lb_vol`, run the full backtest and report:
+gross Sharpe, net Sharpe, max-DD, annualised turnover, and the realized tracking
+error of portfolio vol vs. 20% target (how well does the sizing actually achieve
+the target vol for each window length?). The tracking-error metric is new and
+specific to this study — it directly measures the vol-targeting quality.
+
+### Files (research only)
+- `analysis/research/research_vol_lb_sweep.py` — independent vol lookback sweep,
+  tracking error metric, head-to-head vs. 720h; writeup
+  `analysis/research_vol_lb_sweep.md`.
+
+### Falsification / acceptance bar
+- **Net Sharpe improvement required:** the optimal `lb_vol` must achieve net Sharpe
+  ≥ baseline (720h/720h) + 0.03 on OOS. If no alternative window beats the
+  baseline, conclude that using the signal lookback as the vol lookback is already
+  near-optimal.
+- **Tracking error must improve OR be neutral:** shorter windows should improve
+  vol tracking (realized vol closer to 20% target); if a shorter window increases
+  tracking error (counterintuitively), investigate.
+- **Adopt** only if net Sharpe improvement is confirmed under purged OOS and is
+  consistent across all three assets. The new `lb_vol` becomes a separately
+  configurable parameter in `strategy/tsmom.py` (currently it is implicitly `lb_signal`).
+
+---
+
+## Study WW — Tail risk benchmarking vs. passive spot crypto
+
+### Why (research grounding)
+All risk statistics (max-DD, CVaR, kurtosis) for the TSMOM book are reported in
+isolation. There is no comparison to the alternative of simply holding the same
+assets passively. A systematic comparison answers: "Is the TSMOM strategy providing
+genuine risk-adjusted improvement over a passive benchmark, or is it simply a
+leveraged long-only crypto position?"
+
+Three benchmarks are natural:
+1. **Passive BTC spot** (1× long BTC, rebalanced quarterly).
+2. **Passive equal-weight BTC/ETH/SOL** (1× long all three, monthly rebalance).
+3. **Vol-scaled passive** (same 20% vol-target applied to the equal-weight
+   passive — removes the timing signal but preserves the vol-targeting effect).
+
+Comparing TSMOM's Sharpe, max-DD, CVaR, and Calmar to all three benchmarks:
+(a) If TSMOM > Benchmark 3 (vol-scaled passive), the momentum signal is adding
+    alpha beyond vol-scaling alone.
+(b) If TSMOM's CVaR < any benchmark, the strategy has superior tail-risk control.
+(c) If TSMOM < Benchmark 2 (equal-weight passive) in any metric, the strategy
+    is destroying value in that dimension.
+
+The Session-12 quant deep-dive computed Jensen alpha vs. BTC (memory
+`quant_deepdive_session12`). This study extends that comparison to the three
+benchmarks above and adds tail-risk metrics (CVaR, kurtosis) that were not
+included in the Session-12 report.
+
+### Hypothesis
+TSMOM Sharpe > Benchmark 3 (vol-scaled passive) confirms the momentum signal
+adds genuine alpha. TSMOM max-DD < Benchmark 2 (equal-weight passive) confirms
+the signal provides drawdown control. CVaR comparison may be ambiguous (fat tails
+in TSMOM due to kurtosis=25 may exceed the passive benchmark). **Prior:** the
+Jensen alpha finding (22.9%/yr) strongly suggests (a) is true; (b) is more
+uncertain given the kurtosis.
+
+### Mechanism
+Construct the three benchmark return series from the OHLCV cache (same period as
+the TSMOM backtest). Apply the same vol-target to Benchmark 3. Compute for all
+four series (TSMOM + 3 benchmarks): Sharpe, CAGR, max-DD, Calmar, 95% CVaR,
+excess kurtosis, and the 90% bootstrap CI on Sharpe. Report as a single comparison
+table. The bootstrap CI bands allow determining whether TSMOM's Sharpe advantage
+is statistically significant vs. Benchmark 3 (the most demanding comparison).
+
+### Files (research only)
+- `analysis/research/research_benchmark_comparison.py` — passive benchmark
+  construction, four-way comparison table, bootstrap CIs; writeup
+  `analysis/research_benchmark_comparison.md`.
+
+### Falsification / acceptance bar
+- **TSMOM Sharpe > Benchmark 3 at 90% CI required:** if the bootstrap CI of
+  `Sharpe_TSMOM − Sharpe_B3` does not exclude zero, the momentum signal is not
+  significantly better than vol-scaled passive — a major finding that would
+  question the strategy's value-add.
+- **CVaR comparison reported unconditionally:** even if TSMOM's CVaR is worse
+  than a benchmark, report it without omitting it. Fat-tailed CVaR is not a
+  reason to refute the strategy but must be disclosed in the deployment risk report.
+- **Deliverable:** a four-row, eight-column comparison table suitable for
+  inclusion in a deployment risk appendix, with statistical significance markers
+  on the Sharpe comparison.
+
+## Sources (this round)
+- Volatility-managed portfolios benchmark comparison / Moreira & Muir (2017, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12513>
+- CVaR and tail risk in managed futures / Agarwal & Naik (2004): <https://academic.oup.com/rfs/article-abstract/17/1/63/1571741>
+- Passive crypto benchmark construction / practitioner: Hashdex Crypto Index
