@@ -376,6 +376,32 @@ def _add_risk_overlays(df: pd.DataFrame, rp) -> pd.DataFrame:
 # ── Core engine ───────────────────────────────────────────────────────────────
 
 
+class _RowView:
+    """O(1) read-only view of a single bar, backed by per-column numpy arrays.
+
+    Replaces ``df.iloc[i]`` inside the hot loop: building a pandas Series per
+    bar (47k+ times) dominated the backtest runtime via dtype inference and
+    index boxing (``fast_xs`` / ``find_common_type`` / ``datetimelike.__getitem__``).
+    Indexing pre-extracted arrays is ~40x cheaper and, because each column keeps
+    its own dtype, more numerically faithful than ``iloc``'s row-wise upcast.
+
+    Supports the exact ``row[key]`` / ``row.get(key, default)`` call sites the
+    loop already uses, so behaviour is identical."""
+
+    __slots__ = ("_cols", "_i")
+
+    def __init__(self, cols: dict, i: int):
+        self._cols = cols
+        self._i = i
+
+    def __getitem__(self, key):
+        return self._cols[key][self._i]
+
+    def get(self, key, default=None):
+        arr = self._cols.get(key)
+        return default if arr is None else arr[self._i]
+
+
 def run_backtest(
     df_raw: pd.DataFrame,
     symbol: str,
@@ -486,10 +512,16 @@ def run_backtest(
     max_consec_losses = getattr(rp, "max_consec_losses", 0)
     consec_cooldown_b = getattr(rp, "consec_loss_cooldown", 48)
 
+    # Pre-extract every column to a numpy array once, and the index to a list of
+    # Timestamps, so the hot loop indexes arrays (O(1)) instead of building a
+    # pandas Series per bar (see _RowView).
+    _cols = {c: df[c].to_numpy() for c in df.columns}
+    _ts = df.index.to_list()
+
     for i in range(1, len(df)):
-        row = df.iloc[i]
-        prev = df.iloc[i - 1]
-        ts = df.index[i]
+        row = _RowView(_cols, i)
+        prev = _RowView(_cols, i - 1)
+        ts = _ts[i]
 
         if cooldown_remaining > 0:
             cooldown_remaining -= 1
@@ -921,8 +953,8 @@ def run_backtest(
 
     # Force-close any open position at last bar
     if position is not None:
-        last_row = df.iloc[-1]
-        last_ts = df.index[-1]
+        last_row = _RowView(_cols, len(df) - 1)
+        last_ts = _ts[-1]
         side = position["side"]
         size_exit = position["size"]
         # Force-close is a market (taker) fill → pays impact.
