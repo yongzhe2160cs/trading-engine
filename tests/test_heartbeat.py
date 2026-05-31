@@ -57,6 +57,11 @@ def test_age_falls_back_to_iso_when_no_epoch():
     assert age == pytest.approx(60.0, abs=0.01)
 
 
+def test_age_none_when_iso_timestamp_is_malformed():
+    # A non-ISO `ts` (and no epoch) can't be parsed → None, not a crash.
+    assert heartbeat_age_seconds({"ts": "not-a-timestamp"}) is None
+
+
 def test_clear_removes_file(tmp_path):
     p = tmp_path / "hb.json"
     write_heartbeat({}, path=p)
