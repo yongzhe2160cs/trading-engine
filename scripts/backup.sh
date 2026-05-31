@@ -112,11 +112,14 @@ log "wrote ${ARCHIVE} (${backed_up} file(s), $(du -h "${ARCHIVE}" | cut -f1))"
 
 # ── Retention: keep the newest ${KEEP} archives ──────────────────────────────
 # Portable (no mapfile/readarray — works on bash 3.2). The timestamped names
-# never contain spaces or newlines, so parsing `ls -t` is safe here.
+# never contain spaces or newlines, so parsing `ls -t` is safe here (SC2012:
+# we specifically want mtime order, which `find` can't give portably).
+# shellcheck disable=SC2012
 ls -1t "${OUT_DIR}"/trading-state-*.tar.gz 2>/dev/null | tail -n +"$((KEEP + 1))" | while IFS= read -r old; do
   log "pruning old backup: $(basename "${old}")"
   rm -f "${old}"
 done
 
+# shellcheck disable=SC2012
 retained="$(ls -1 "${OUT_DIR}"/trading-state-*.tar.gz 2>/dev/null | wc -l | tr -d ' ')"
 log "done. ${retained} archive(s) retained (keep=${KEEP})."
