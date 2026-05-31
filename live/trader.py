@@ -188,20 +188,38 @@ class LiveTrader:
                     log.error(f"{symbol}: pending entry remainder cancellation failed; halted")
                 self._save_state()
                 return False
+        try:
+            entry = float(live_pos.get("entryPrice") or live_pos.get("average")
+                          or pending["entry"])
+            size = float(live_pos.get("contracts") or live_pos.get("filled")
+                         or pending["size"])
+            sl = float(pending["sl"])
+            tp = float(pending["tp"])
+            side = pending["side"]
+            values_ok = all(math.isfinite(value) and value > 0
+                            for value in (entry, size, sl, tp))
+            direction_ok = (side == "long" and sl < entry < tp) or \
+                           (side == "short" and tp < entry < sl)
+            if not values_ok or not direction_ok:
+                raise ValueError("invalid fill price, size, stop, target, or side")
+        except (KeyError, TypeError, ValueError) as e:
+            self.risk._halted = True
+            if not pending.get("fill_alerted"):
+                pending["fill_alerted"] = True
+                notify(f"{symbol}: entry fill details could not be validated. Trading halted; "
+                       "manual exchange reconciliation required.", level="critical")
+                log.error(f"{symbol}: invalid entry fill details: {e}; halted")
+            self._save_state()
+            return False
         self.pending_entries.pop(symbol)
-        entry = float(live_pos.get("entryPrice") or live_pos.get("average")
-                      or pending["entry"])
-        size = float(live_pos.get("contracts") or live_pos.get("filled")
-                     or pending["size"])
         self.risk.register_position(Position(
-            symbol=symbol, side=pending["side"], entry=entry,
-            sl=float(pending["sl"]), tp=float(pending["tp"]), size=size,
-            entry_time=datetime.now(timezone.utc), sl_dist=abs(entry - float(pending["sl"])),
+            symbol=symbol, side=side, entry=entry,
+            sl=sl, tp=tp, size=size,
+            entry_time=datetime.now(timezone.utc), sl_dist=abs(entry - sl),
             best_price=entry, be_triggered=False,
         ))
         self._save_state()
-        alert_order_placed(symbol, pending["side"], size, entry,
-                           float(pending["sl"]), float(pending["tp"]))
+        alert_order_placed(symbol, side, size, entry, sl, tp)
         log.info(f"[green]{symbol}: entry fill confirmed at {entry:.4f}[/green]")
         return True
 
