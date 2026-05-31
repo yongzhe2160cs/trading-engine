@@ -34,17 +34,23 @@ Exits non-zero if nothing downloaded.
 from __future__ import annotations
 import argparse
 import csv
+import math
+import re
 import sys
 import time
 import json
 import urllib.request
 import urllib.error
+from urllib.parse import urlparse
 from datetime import datetime, timezone
 from pathlib import Path
 
 API = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
 CACHE = Path(__file__).parent / "cache"
 _UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+MAX_PAGES = 1000
+MAX_RECORDS = 1_000_000
+MAX_HISTORY_DAYS = 10_000
 
 # Coin Metrics metric id -> our column name. All confirmed available on the
 # community (keyless) tier.
@@ -55,6 +61,24 @@ METRICS = {
     "AdrActCnt": "active_addr",
     "TxCnt": "tx_cnt",
 }
+
+
+def _date(value: str, label: str) -> datetime:
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must use YYYY-MM-DD format") from exc
+
+
+def _next_page_url(value):
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise ValueError("next_page_url must be a string")
+    parsed = urlparse(value)
+    if parsed.scheme != "https" or parsed.netloc != "community-api.coinmetrics.io":
+        raise ValueError("next_page_url must use the Coin Metrics community API")
+    return value
 
 
 def _fetch_page(asset: str, metrics: str, start: str, end: str,
@@ -81,20 +105,46 @@ def _fetch_page(asset: str, metrics: str, start: str, end: str,
 
 
 def download(asset: str, start: str, end: str, out_dir: Path) -> int:
+    if not isinstance(asset, str) or not re.fullmatch(r"[a-z0-9_-]{1,20}", asset):
+        raise ValueError("asset must contain 1-20 lowercase letters, digits, underscores, or hyphens")
+    start_dt = _date(start, "start")
+    end_dt = _date(end, "end")
+    if start_dt >= end_dt:
+        raise ValueError("start must be before end")
+    if (end_dt - start_dt).days > MAX_HISTORY_DAYS:
+        raise ValueError(f"history range must not exceed {MAX_HISTORY_DAYS} days")
+
     metrics = ",".join(METRICS)
     records: dict[str, dict] = {}  # iso-time -> {col: value}
     next_url = None
+    seen_urls = set()
+    pages = 0
     while True:
+        pages += 1
+        if pages > MAX_PAGES:
+            raise ValueError(f"on-chain pagination exceeded {MAX_PAGES} pages")
         payload = _fetch_page(asset, metrics, start, end, next_url)
+        if not isinstance(payload, dict) or not isinstance(payload.get("data", []), list):
+            raise ValueError("on-chain payload must contain a data list")
         for row in payload.get("data", []):
+            if not isinstance(row, dict) or not isinstance(row.get("time"), str):
+                raise ValueError("on-chain payload contains a malformed row")
             t = row["time"]
             rec = records.setdefault(t, {})
             for cm_id, col in METRICS.items():
                 if cm_id in row and row[cm_id] not in (None, ""):
-                    rec[col] = float(row[cm_id])
-        next_url = payload.get("next_page_url")
+                    value = float(row[cm_id])
+                    if not math.isfinite(value):
+                        raise ValueError("on-chain payload contains a non-finite metric")
+                    rec[col] = value
+            if len(records) > MAX_RECORDS:
+                raise ValueError(f"on-chain payload exceeded {MAX_RECORDS} records")
+        next_url = _next_page_url(payload.get("next_page_url"))
         if not next_url:
             break
+        if next_url in seen_urls:
+            raise ValueError("on-chain pagination did not advance")
+        seen_urls.add(next_url)
         time.sleep(0.2)
 
     if not records:

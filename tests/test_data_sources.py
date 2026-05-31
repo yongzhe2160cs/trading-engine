@@ -93,3 +93,48 @@ def test_onchain_metrics_map_has_expected_columns():
     # the community-tier metric set we committed to
     assert set(oc.METRICS.values()) == {
         "mvrv", "flow_in", "flow_out", "active_addr", "tx_cnt"}
+
+
+def test_onchain_download_rejects_off_host_next_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(oc, "_fetch_page", lambda *args: {
+        "data": [], "next_page_url": "https://example.com/page=2"})
+    with pytest.raises(ValueError, match="Coin Metrics"):
+        oc.download("btc", "2025-01-01", "2025-01-03", tmp_path)
+
+
+def test_onchain_download_rejects_repeated_next_page(tmp_path, monkeypatch):
+    next_url = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?page=2"
+    monkeypatch.setattr(oc, "_fetch_page", lambda *args: {
+        "data": [], "next_page_url": next_url})
+    monkeypatch.setattr(oc.time, "sleep", lambda _: None)
+    with pytest.raises(ValueError, match="did not advance"):
+        oc.download("btc", "2025-01-01", "2025-01-03", tmp_path)
+
+
+def test_onchain_download_caps_pages(tmp_path, monkeypatch):
+    next_url = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?page=2"
+    monkeypatch.setattr(oc, "MAX_PAGES", 1)
+    monkeypatch.setattr(oc, "_fetch_page", lambda *args: {
+        "data": [], "next_page_url": next_url})
+    monkeypatch.setattr(oc.time, "sleep", lambda _: None)
+    with pytest.raises(ValueError, match="exceeded"):
+        oc.download("btc", "2025-01-01", "2025-01-03", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("asset", "start", "end", "label"),
+    [
+        ("BTC", "2025-01-01", "2025-01-03", "asset"),
+        ("btc", "bad", "2025-01-03", "start"),
+        ("btc", "2025-01-03", "2025-01-01", "before"),
+    ],
+)
+def test_onchain_download_rejects_invalid_inputs(tmp_path, asset, start, end, label):
+    with pytest.raises(ValueError, match=label):
+        oc.download(asset, start, end, tmp_path)
+
+
+def test_onchain_download_rejects_malformed_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(oc, "_fetch_page", lambda *args: {"data": [None]})
+    with pytest.raises(ValueError, match="malformed row"):
+        oc.download("btc", "2025-01-01", "2025-01-03", tmp_path)
