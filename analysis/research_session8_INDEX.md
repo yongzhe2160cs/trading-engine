@@ -31,3 +31,23 @@ conditioning — no full-sample look-ahead.
   classifier flattens the book during chop *inside* an intact 720h trend.
 - Per-detail findings in `analysis/research_<topic>.md`. Reusable harness +
   studies under `analysis/research/`.
+
+## Extended studies (R6–R11) — all refuted
+
+| # | Hypothesis | Result | Key number |
+|---|---|---|---|
+| R6 | Long/short asymmetry (go long-only?) | **REFUTED** | long-only IS 1.75 but OOS −1.34; short sleeve = essential regime hedge |
+| R7 | Momentum-conviction sizing (tanh/clip z) | **REFUTED** | all variants lower IS Sharpe, Δt −2.0..−2.95; binary sign wins |
+| R8 | Correlation-regime de-gross | **REFUTED** | strongest pattern (Sh 2.74→0.35) but overlay OOS-neutral |
+| R9 | Volume-confirmed momentum | **REFUTED** | elevated-vol Sh 1.3 vs quiet 0.7 but overlays don't help |
+| R10 | Downside-vol (semivariance) targeting | **REFUTED** | disguised leverage; MaxDD −25% vs −18%, fails OOS |
+| R11 | Correlation-conditional leverage-UP | **REFUTED** | IS Δt +2.26 significant but OOS Δt −1.24 (p=0.21) — settles R8 |
+
+**The dominant failure mode across R1/R5/R8/R9/R11:** a regime conditioner shows
+a real in-sample Sharpe gradient, but the low-Sharpe regimes are still
+*positive-mean*, so de-weighting them forfeits EV, and even the EV-adding version
+(R11 lever-up) fails to carry out-of-sample because causal regime identification
+lags. **R6/R7/R10 failure mode:** the baseline's binary-sign + inverse-total-vol
+sizing is already near-optimal; "smarter" sizing either adds noise (R7), removes
+a hedge (R6), or sneaks in leverage (R10). Net: the deployed TSMOM book is robust
+and none of 11 combination overlays earns OOS integration.
