@@ -99,6 +99,7 @@ class TsmomDaemon:
         sleep_fn: Callable[[float], None] = time.sleep,
         now_fn: Callable[[], datetime] | None = None,
         poll_seconds: int = 30,
+        monitor_seconds: int = 300,
         install_signals: bool = True,
     ):
         """
@@ -133,6 +134,11 @@ class TsmomDaemon:
             notify: ``(msg, level=...)`` alerter; defaults to a no-op.
             sleep_fn / now_fn: injectable clock for testing.
             poll_seconds: granularity of the responsive sleep between windows.
+            monitor_seconds: how often, while sleeping between daily windows, to
+                refresh equity and run the hard breakers (daily-loss / max-drawdown
+                / kill-switch) so the daemon flattens *intra-day* on a breach
+                instead of waiting up to a full day for the next rebalance. 0
+                disables intra-day monitoring (breakers checked only at rebalance).
             install_signals: install SIGTERM/SIGINT handlers (skip in tests).
         """
         self.broker = broker
@@ -151,6 +157,7 @@ class TsmomDaemon:
         self._sleep = sleep_fn
         self._now = now_fn or (lambda: datetime.now(timezone.utc))
         self.poll_seconds = max(1, int(poll_seconds))
+        self.monitor_seconds = max(0, int(monitor_seconds))
         self._running = False
 
         equity = self._read_equity() or 10_000.0
@@ -404,6 +411,32 @@ class TsmomDaemon:
             next_fire = target_today
         return max(0.0, (next_fire - now).total_seconds())
 
+    def _intraday_check(self) -> bool:
+        """Mid-window safety poll: refresh equity, run the hard breakers, and
+        flatten immediately if one trips.
+
+        A daily-rebalance daemon otherwise evaluates the breakers only once per
+        window, so a daily-loss / max-drawdown breach (or an operator dropping the
+        kill-switch) mid-day would go unactioned for up to ~24h. This bounds the
+        worst-case reaction time to ``monitor_seconds``. The RiskManager latches
+        the halt, so the next rebalance window stays blocked until an operator
+        resumes. Returns True when a breaker tripped.
+
+        Idempotent across repeated trips: it only flattens (and alerts) while a
+        position is still open, so once the book is flat a still-tripped breaker is
+        a quiet no-op rather than an alert storm every interval.
+        """
+        ok, reason = self.breaker_check()
+        if ok:
+            return False
+        holding = any(abs(c) > _CONTRACT_TOL for c in self.book.positions.values())
+        if holding:
+            log.warning(f"TSMOM intraday breaker tripped ({reason}) — flattening")
+            self._flatten(reason)
+        self._persist()
+        self._heartbeat(blocked=reason, intraday=True)
+        return True
+
     def request_stop(self) -> None:
         """Ask the loop to stop after the current step (signal-safe)."""
         log.warning("[yellow]TSMOM daemon stop requested[/yellow]")
@@ -429,11 +462,17 @@ class TsmomDaemon:
             wait = self.seconds_until_next(self._now())
             if wait > 0:
                 slept = 0.0
+                since_monitor = 0.0
                 while slept < wait and self._running:
                     self._heartbeat(sleeping=True, wait_seconds=round(wait - slept))
                     chunk = min(float(self.poll_seconds), wait - slept)
                     self._sleep(chunk)
                     slept += chunk
+                    since_monitor += chunk
+                    if self.monitor_seconds and since_monitor >= self.monitor_seconds:
+                        since_monitor = 0.0
+                        if self._intraday_check():
+                            break  # breaker tripped & flattened; refresh and re-loop
                 continue
             try:
                 self.rebalance_once()
