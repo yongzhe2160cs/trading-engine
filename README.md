@@ -366,12 +366,45 @@ python run_monthly_reopt.py --no-download --force   # cached data; apply despite
 ## Testing
 
 ```bash
-python -m pytest tests/ -q       # ~400 tests
+python -m pytest tests/ -q       # ~400 unit/integration tests
+python -m pytest tests/e2e/ -q   # full-pipeline end-to-end suite (network-free)
 ```
 
-The suite covers indicators, signals, risk manager, backtest engine, optimizer,
-every strategy module, the significance/gate tooling, data loaders, and live
-trader parity (with an injected `MockBroker`).
+The unit suite covers indicators, signals, risk manager, backtest engine,
+optimizer, every strategy module, the significance/gate tooling, data loaders,
+and live trader parity (with an injected `MockBroker`). The `tests/e2e/` suite
+exercises the whole pipeline — data load → signal → backtest → gate → dashboard
+API → live trader — against synthetic broker doubles, so it runs without
+network access.
+
+---
+
+## Operations, CI/CD & data pipeline
+
+**CI gates** (`.github/workflows/`, run on every PR) — the merge bar:
+pytest + coverage → `ruff` → `black --check` → `mypy` → `pip-audit`. The Docker
+workflow additionally builds and smoke-tests the image, lints the Dockerfile
+with **hadolint**, scans it with **Trivy**, and runs **ShellCheck** over the
+deployment scripts.
+
+**Release & deploy** — the image carries OCI metadata labels and is published to
+**GHCR** on release tags. `scripts/deploy.sh` + the operator `Makefile` drive a
+one-command deploy; `scripts/smoke_test.sh` is the post-deploy health probe.
+`docker-compose` ships with a `docker-compose.override.yml.example` for local
+overrides, and state is snapshotted by a scheduled systemd backup timer
+(`scripts/backup.sh`).
+
+**Monitoring** — `/health` for liveness, `/metrics` for Prometheus scraping, and
+`/api/metrics/live` for the equity/PnL/realised-funding time-series. An optional
+Prometheus + Grafana overlay (`docker-compose.monitoring.yml`) is available for a
+turnkey dashboard.
+
+**Data pipeline** (`data/`) — beyond the keyless downloaders, the cache is
+guarded end-to-end: a **quality gate** with a versioned manifest and a parquet
+store, **incremental gap-aware backfill** that resumes from the last cached bar,
+**atomic cache writes** (no half-written CSVs on interruption), and quality
+validation for both OHLCV and auxiliary (non-OHLCV) series. A single
+refresh runner chains the whole flow: backfill → manifest → quality.
 
 ---
 
