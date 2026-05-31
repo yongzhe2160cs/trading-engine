@@ -248,8 +248,9 @@ class LiveTrader:
                 notify(f"{symbol}: filled entry has no visible live position. Manual review required.",
                        level="critical")
                 continue
-            submitted = datetime.fromisoformat(pending["submitted_at"])
-            age = (datetime.now(timezone.utc) - submitted).total_seconds()
+            age = self._pending_age_seconds(symbol, pending, "entry")
+            if age is None:
+                continue
             if age >= ENTRY_ORDER_TTL_SEC and hasattr(self.broker, "cancel_order"):
                 if self.broker.cancel_order(pending["order_id"], symbol):
                     log.warning(f"{symbol}: cancelled stale unfilled entry {pending['order_id']}")
@@ -332,13 +333,32 @@ class LiveTrader:
                f"counted as a loss for streak protection. Reconcile manually.",
                level="critical")
 
+    def _pending_age_seconds(self, symbol: str, pending: dict, kind: str) -> float | None:
+        """Return pending-order age, halting conservatively on corrupt journals."""
+        try:
+            submitted = datetime.fromisoformat(pending["submitted_at"])
+            if submitted.tzinfo is None:
+                raise ValueError("submitted_at must include a timezone")
+            return (datetime.now(timezone.utc) - submitted).total_seconds()
+        except (KeyError, TypeError, ValueError) as e:
+            self.risk._halted = True
+            alert_key = f"{kind}_timestamp_alerted"
+            if not pending.get(alert_key):
+                pending[alert_key] = True
+                notify(f"{symbol}: pending {kind} journal has an invalid submitted_at timestamp. "
+                       "Trading halted; manual reconciliation required.", level="critical")
+                log.error(f"{symbol}: invalid pending {kind} timestamp: {e}; halted")
+            self._save_state()
+            return None
+
     def _pending_close_active(self, symbol: str) -> bool:
         """Return True while a submitted close is awaiting exchange confirmation."""
         pending = self.pending_closes.get(symbol)
         if not pending:
             return False
-        submitted = datetime.fromisoformat(pending["submitted_at"])
-        age = (datetime.now(timezone.utc) - submitted).total_seconds()
+        age = self._pending_age_seconds(symbol, pending, "close")
+        if age is None:
+            return True
         if age >= PENDING_CLOSE_TTL_SEC and not pending.get("alerted"):
             pending["alerted"] = True
             self.risk._halted = True

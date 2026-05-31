@@ -214,6 +214,16 @@ class TestLiveCloseRecordsResult:
         assert trader._pending_close_active(symbol)
         assert len(alerts) == 1
 
+    def test_invalid_pending_close_timestamp_halts_and_alerts_once(self, trader, monkeypatch):
+        symbol = "BTC/USDT:USDT"
+        alerts = []
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader.pending_closes[symbol] = {"submitted_at": "not-a-timestamp"}
+        assert trader._pending_close_active(symbol)
+        assert trader._pending_close_active(symbol)
+        assert trader.risk._halted is True
+        assert len(alerts) == 1
+
 
 class TestPendingEntries:
     def test_accepted_order_is_pending_until_fill(self, trader, monkeypatch):
@@ -272,6 +282,20 @@ class TestPendingEntries:
         assert trader.risk._halted is True
         assert symbol in trader.pending_entries
         assert symbol not in trader.risk.open_positions
+        assert len(alerts) == 1
+
+    def test_invalid_pending_entry_timestamp_halts_and_preserves_pending(self, trader, monkeypatch):
+        symbol = "BTC/USDT:USDT"
+        alerts = []
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader.pending_entries[symbol] = {
+            "order_id": "PENDING", "side": "long", "entry": 100.0,
+            "sl": 90.0, "tp": 120.0, "size": 1.0, "submitted_at": "not-a-timestamp",
+        }
+        trader._sync_pending_entries()
+        trader._sync_pending_entries()
+        assert trader.risk._halted is True
+        assert symbol in trader.pending_entries
         assert len(alerts) == 1
 
 
