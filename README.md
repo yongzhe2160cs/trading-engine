@@ -200,14 +200,6 @@ python run_forward_test.py --duration-hours 48         # Bybit testnet
 # set TESTNET=false in .env, pass the checklist, then:
 python run_live.py
 ```
-`run_live.py` executes the legacy EMA-cross strategy, whose edge gate currently
-fails. For the validated TSMOM book, refresh `data/cache`, preview one daily
-rebalance, then execute on testnet:
-```bash
-python3 run_tsmom_live.py
-python3 run_tsmom_live.py --execute
-```
-Mainnet TSMOM execution additionally requires `--mainnet --confirm-live YES`.
 
 ---
 
