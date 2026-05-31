@@ -4323,3 +4323,115 @@ Secondary: conditioned on high crowding proxy, compare to Study K's OI spike gat
 - Momentum crashes and crowding / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
 - Open interest as a market indicator / practitioner (Futures magazine): <https://www.mfk.de/wp-content/uploads/2013/02/OI_and_volume_in_futures_markets.pdf>
 - Cross-exchange microstructure / Makarov & Schoar (2020, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X20301064>
+
+---
+
+## Study NNN — Minimum viable account size (lot-size rounding impact on Sharpe)
+
+### Why (research grounding)
+The backtest assumes continuous position sizes (any fraction of a unit). But Bybit
+requires discrete lot sizes: BTC minimum 0.001 BTC, ETH minimum 0.01 ETH, SOL
+minimum 0.1 SOL. At small AUM, the rounding error between the continuous target
+weight and the nearest achievable lot size is a significant fraction of the
+intended position. For example, at $10k AUM with 33% SOL allocation ($3,333
+target), SOL at $150 = 22.2 SOL target → rounds to 22 SOL ($3,300) — a 1% sizing
+error. At $1k AUM ($333 target), SOL at $150 = 2.2 SOL → rounds to 2 SOL ($300)
+— a 10% sizing error.
+
+The rounding error has two effects:
+1. **Signal dilution:** the realised position direction may differ from the target
+   (e.g., a target weight of +0.03 rounds to 0 — the position is not taken).
+2. **Vol-target miss:** the realised vol is lower than the 20% target because
+   the position is smaller than intended.
+
+There is an AUM threshold below which these rounding effects reduce the realised
+Sharpe by > 0.1 — this is the **minimum viable account size** for deployment.
+
+### Hypothesis
+The minimum viable AUM (rounding degradation < 0.1 Sharpe) is approximately
+$30k–$50k for the BTC/ETH/SOL book at current price levels. Below this, the
+SOL sleeve (smallest price per lot) degrades most. Above $100k, the rounding
+error is < 1% of any target position and the Sharpe degradation is negligible.
+**Prior:** at $10k, the SOL lot-size rounding is ~5–10% of the target position;
+at typical vol=20% this creates ~0.02–0.04 Sharpe degradation, but position-
+missed-entirely events (target = 0.03, rounds to 0) may create larger spikes.
+
+### Mechanism
+Implement discrete rounding in the backtest position sizing: `actual_size =
+round(target_size / lot_min) × lot_min` for each asset. Run the full backtest
+at `AUM ∈ {5k, 10k, 20k, 30k, 50k, 75k, 100k, 200k}` USD. For each AUM level,
+report the mean rounding error per position (% of target), the fraction of bars
+where any sleeve is rounded to 0 (signal lost entirely), and the resulting Sharpe.
+Find `AUM*` = minimum AUM where Sharpe degradation < 0.1.
+
+Use dynamic asset prices (BTC/ETH/SOL vary by day), not fixed prices, to ensure
+the rounding error at each bar reflects the actual lot/dollar ratio that day.
+
+### Files (research only)
+- `analysis/research/research_min_account_size.py` — discrete rounding in
+  backtest, AUM sweep, degradation curve; writeup
+  `analysis/research_min_account_size.md`.
+
+### Falsification / acceptance bar
+- **Not falsifiable** — this is a calibration study. The output is a stated
+  minimum viable AUM and the degradation table.
+- **Price-dynamic required:** the rounding must use daily asset prices (not
+  a fixed price) since the lot/dollar ratio changes with price. Static-price
+  approximation is acceptable for the summary but must be flagged.
+- **Deliverable:** "The strategy is viable above $X AUM. Below $Y AUM, the SOL
+  sleeve is frequently rounded to zero and Sharpe degrades by > 0.1. Minimum
+  recommended capital: $Z."
+
+---
+
+## Study OOO — Expected drawdown recovery time (analytical + Monte Carlo)
+
+### Why (research grounding)
+After a drawdown event (flash crash, Study AA; or Study II's post-DD analysis),
+the operator needs to know: "How long should I expect to wait before the portfolio
+returns to its high-water mark?" This is the **expected recovery time**, a function
+of the drawdown depth, the strategy's expected return, and the return variance.
+
+For a log-normal process with drift `μ` and vol `σ`, the expected first-passage
+time back to the high-water mark after a drawdown of magnitude `d` is approximately
+`τ(d) = d / (μ − σ²/2)` (the reciprocal of the drift-adjusted return). For a
+Sharpe of 1.35 with vol=20%, `μ ≈ Sharpe × σ = 0.27`/year, so `τ(0.20) ≈ 0.20 / 0.27 ≈ 9 months`.
+
+But this formula assumes log-normal returns. Under the fat-tailed Student-t
+distribution (kurtosis=25, from Study FF), the expected recovery time is longer
+(fat tails introduce occasional large down-days that set back the recovery). The
+Monte Carlo simulation (Study FF) can directly estimate the recovery time
+distribution.
+
+This is operationally critical: the operator needs to know whether a 6-month
+drawdown recovery expectation is realistic or whether circuit-breaker thresholds
+should be calibrated to a shorter/longer horizon.
+
+### Mechanism
+Using the fitted Student-t distribution from Study FF:
+1. **Analytical estimate:** compute `τ_gauss(d)` for `d ∈ {0.05, 0.10, 0.15, 0.20, 0.30}` using the Gaussian formula.
+2. **Monte Carlo estimate:** for each drawdown magnitude `d`, simulate 10,000 recovery paths starting at `−d` from the high-water mark. Record the first-passage time back to 0. Report the 25th, 50th (median), 75th, and 95th percentile of recovery time.
+3. **Fat-tail inflation factor:** compute `τ_fattail(d) / τ_gauss(d)` — how much longer does recovery take under the true distribution vs. the Gaussian approximation?
+
+Report as a table: `{drawdown_depth, τ_gauss_months, τ_median_fattail_months, τ_95pct_fattail_months}`.
+
+### Files (research only)
+- `analysis/research/research_recovery_time.py` — analytical + MC recovery time,
+  fat-tail inflation factor; writeup `analysis/research_recovery_time.md`.
+
+### Falsification / acceptance bar
+- **Distribution dependency:** this study depends on Study FF's fitted Student-t
+  distribution. If Study FF is not yet run, use the empirical backtest return
+  distribution instead.
+- **Deliverable:** a single table with recovery time quantiles for each drawdown
+  level; a stated recommendation: "At the historical Sharpe, a 20% drawdown has
+  a 95th-percentile recovery time of X months. Circuit breakers should be set
+  with this recovery horizon in mind."
+- **Cross-reference Study II:** if Study II finds post-drawdown returns are
+  mean-reverting (faster recovery), the MC estimate should be compared to the
+  empirical post-DD recovery data.
+
+## Sources (this round)
+- Lot-size rounding in futures trading: practitioner reference (Bybit contract specs)
+- First-passage time in diffusion processes / Wald (1947): statistical sequential analysis
+- Expected drawdown recovery / Magdon-Ismail, Atiya et al. (2004, Finance Research Letters): practitioner-oriented drawdown analytics
