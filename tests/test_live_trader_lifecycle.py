@@ -293,7 +293,12 @@ def _pending_close(submitted_at="2099-01-01T00:00:00+00:00"):
 def test_fresh_pending_close_is_not_cleared(make_trader):
     """A close submitted recently stays in pending_closes until the position
     confirms as closed — the TTL must not fire on a fresh order."""
-    trader = make_trader(broker=StateBroker(state=PositionStatus.OPEN))
+    # Start with CLOSED so __init__ doesn't trigger the orphan-halt path,
+    # then switch state to OPEN for the actual test (same pattern as
+    # test_sync_preserves_local_on_unknown_state).
+    broker = StateBroker(state=PositionStatus.CLOSED)
+    trader = make_trader(broker=broker)
+    broker._state = PositionStatus.OPEN
     trader.pending_closes[SYM] = _pending_close()  # far-future → age < TTL
     trader._sync_pending_closes()
     assert SYM in trader.pending_closes
@@ -303,8 +308,9 @@ def test_stale_pending_close_open_position_is_cleared(make_trader):
     """The core regression: a market close submitted long ago but the exchange
     still shows OPEN → clear pending_closes so the next tick retries.
     Regression for issue #211."""
-    broker = StateBroker(state=PositionStatus.OPEN)
+    broker = StateBroker(state=PositionStatus.CLOSED)
     trader = make_trader(broker=broker)
+    broker._state = PositionStatus.OPEN
     trader.pending_closes[SYM] = _pending_close(submitted_at="2020-01-01T00:00:00+00:00")
     trader._sync_pending_closes()
     assert SYM not in trader.pending_closes
@@ -323,8 +329,9 @@ def test_stale_pending_close_already_closed_is_cleared(make_trader):
 def test_stale_pending_close_unknown_state_is_held(make_trader):
     """Exchange unavailable during TTL check → keep pending_closes to avoid a
     double-close when connectivity returns."""
-    broker = StateBroker(state=PositionStatus.UNKNOWN)
+    broker = StateBroker(state=PositionStatus.CLOSED)
     trader = make_trader(broker=broker)
+    broker._state = PositionStatus.UNKNOWN
     trader.pending_closes[SYM] = _pending_close(submitted_at="2020-01-01T00:00:00+00:00")
     trader._sync_pending_closes()
     assert SYM in trader.pending_closes
@@ -333,7 +340,8 @@ def test_stale_pending_close_unknown_state_is_held(make_trader):
 def test_corrupt_submitted_at_is_cleared(make_trader):
     """A corrupt submitted_at (e.g. truncated state file) should not crash or
     permanently block the close path — treat it as a stale entry and drop it."""
-    trader = make_trader(broker=StateBroker(state=PositionStatus.OPEN))
+    broker = StateBroker(state=PositionStatus.CLOSED)
+    trader = make_trader(broker=broker)
     trader.pending_closes[SYM] = {"submitted_at": "NOT_A_TIMESTAMP"}
     trader._sync_pending_closes()
     assert SYM not in trader.pending_closes
