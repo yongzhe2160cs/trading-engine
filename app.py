@@ -3,25 +3,20 @@ import asyncio
 import importlib
 import re
 import secrets
-from fastapi import FastAPI, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi import FastAPI, Depends, Header, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Literal
+from typing import Optional, List, Literal
 import pandas as pd
-import numpy as np
-from datetime import datetime, timezone
-import time
 import threading
 
 # Load central configuration & dependencies from the cloned Bybit engine
 from config.settings import StrategyParams, RiskParams, EXCHANGE_ID
 import config.settings as settings
 from data.fetcher import fetch_ohlcv
-from backtest.engine import run_backtest, BacktestResult, Trade
+from backtest.engine import run_backtest
 from backtest.optimizer import grid_search
-from risk.manager import RiskManager, Position
-from execution.broker import Broker
 from live.trader import LiveTrader
 # TSMOM — the validated survivor (see results/TSMOM_*_FINDINGS.md)
 from strategy.tsmom import TsmomParams, latest_target_positions
@@ -168,397 +163,6 @@ def _optimizer_grid(req: OptimizationRequest) -> dict[str, list]:
 
 # ── Live Web Trader Engine (Paper/Testnet Dual Mode) ──────────────────────────
 
-class LegacyLiveWebTrader:
-    """Retired dashboard simulator. Use SharedLiveWebTrader below."""
-    def __init__(self, symbol="BTC/USDT", timeframe="1m", initial_capital=10000.0):
-        raise RuntimeError("Legacy dashboard trader is retired; use SharedLiveWebTrader")
-        self.raw_symbol = symbol
-        self.symbol = format_symbol(symbol)
-        self.timeframe = timeframe
-        self.initial_capital = initial_capital
-        
-        # Load API keys from environment
-        self.api_key = os.getenv("BYBIT_API_KEY", "")
-        self.api_secret = os.getenv("BYBIT_API_SECRET", "")
-        self.is_live_api = len(self.api_key) > 5 and len(self.api_secret) > 5
-        
-        self.status = "IDLE"
-        self.cash = initial_capital
-        self.position = None
-        self.trades = []
-        self.logs = []
-        self.equity_history = []
-        
-        self.last_candle_timestamp = None
-        self._run_task = None
-        
-        # Initialize strategy & risk parameters
-        self.params = StrategyParams()
-        self.risk = RiskManager(equity=initial_capital)
-        
-        if self.is_live_api:
-            self.log(f"🔑 Detected Bybit API credentials. Starting in Bybit Testnet Mode.")
-            self.broker = Broker(testnet=True)
-        else:
-            self.log(f"🔒 No API keys detected. Starting in local Mock Paper Trading Mode.")
-            self.broker = None
-
-    def log(self, message):
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        formatted = f"[{timestamp}] {message}"
-        print(formatted)
-        self.logs.append(formatted)
-        if len(self.logs) > 500:
-            self.logs.pop(0)
-
-    def get_equity(self, current_price):
-        if self.broker:
-            # Fetch balance directly from the exchange
-            eq = self.broker.get_equity()
-            return eq if eq > 0 else self.risk.equity
-            
-        if self.position is None:
-            return self.cash
-        p = self.position
-        if p['side'] == 'long':
-            return self.cash + (p['size'] * current_price)
-        else:
-            pnl = (p['entry'] - current_price) * p['size']
-            return self.cash + (p['entry'] * p['size']) + pnl - p['fee']
-
-    def start(self):
-        if self.status == "RUNNING":
-            return
-        self.status = "RUNNING"
-        self.log(f"⚡ Starting Forward Testing on {self.symbol} ({self.timeframe}) with ${self.initial_capital:,.2f} initial balance.")
-        self._run_task = asyncio.create_task(self._main_loop())
-
-    async def stop(self):
-        if self.status != "RUNNING":
-            return
-        self.status = "STOPPING"
-        self.log("Stopping Forward Trading Engine...")
-        if self._run_task:
-            self._run_task.cancel()
-            try:
-                await self._run_task
-            except asyncio.CancelledError:
-                pass
-        self.status = "IDLE"
-        self.log("Forward Trading Engine stopped cleanly.")
-
-    async def _main_loop(self):
-        try:
-            self.log("Warming up indicators with historical data...")
-            # Fetch last 300 candles
-            if self.broker:
-                # fetch via exchange instance
-                ohlcv = self.broker.fetch_ohlcv(self.symbol, self.timeframe, limit=200)
-                df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
-                df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
-                df.set_index("timestamp", inplace=True)
-            else:
-                df = fetch_ohlcv(self.symbol, self.timeframe, since_days=5)
-                
-            if df is None or len(df) < 100:
-                self.log("Failed to fetch warmup candles. Retrying in 10s...")
-                await asyncio.sleep(10)
-                self._run_task = asyncio.create_task(self._main_loop())
-                return
-                
-            self.log(f"Successfully loaded {len(df)} candles. Calculating technical indicators...")
-            from strategy.indicators import add_indicators
-            df = add_indicators(df, self.params)
-            self.last_candle_timestamp = df.index[-1]
-            self.log(f"Indicators warmed up. Last closed candle: {self.last_candle_timestamp}")
-            
-            # Initial equity record
-            current_price = df['close'].iloc[-1]
-            initial_eq = self.get_equity(current_price)
-            self.risk.update_equity(initial_eq)
-            self.equity_history.append({
-                'timestamp': datetime.now(timezone.utc),
-                'equity': initial_eq,
-                'price': current_price
-            })
-            
-            while self.status == "RUNNING":
-                # A. Poll live ticker price
-                from core.data_manager import DataManager
-                live_mgr = DataManager()
-                ticker = live_mgr.fetch_ticker(self.raw_symbol)
-                if ticker is None or ticker['last'] is None:
-                    await asyncio.sleep(3)
-                    continue
-                    
-                price = ticker['last']
-                now_dt = ticker['timestamp']
-                
-                # B. Manage active position checks
-                if self.position is not None:
-                    p = self.position
-                    closed = False
-                    exit_reason = ""
-                    exit_price = price
-                    
-                    if self.broker:
-                        # Fetch position state directly from Bybit exchange
-                        live_pos = self.broker.get_position(self.symbol)
-                        if live_pos is None:
-                            # Bybit has triggered the attached SL/TP on exchange!
-                            closed = True
-                            exit_price = price # fill at current price
-                            exit_reason = "SL/TP Hit (On-Exchange)"
-                    else:
-                        # Local Mock Simulation: check SL/TP tick-by-tick
-                        if p['side'] == 'long':
-                            if price <= p['sl']:
-                                closed = True
-                                exit_price = p['sl']
-                                exit_reason = "Stop Loss (Tick)"
-                            elif price >= p['tp']:
-                                closed = True
-                                exit_price = p['tp']
-                                exit_reason = "Take Profit (Tick)"
-                        elif p['side'] == 'short':
-                            if price >= p['sl']:
-                                closed = True
-                                exit_price = p['sl']
-                                exit_reason = "Stop Loss (Tick)"
-                            elif price <= p['tp']:
-                                closed = True
-                                exit_price = p['tp']
-                                exit_reason = "Take Profit (Tick)"
-                                
-                    if closed:
-                        # Close position
-                        fee_rate = 0.00055 # Bybit taker fee
-                        if p['side'] == 'long':
-                            pnl = (exit_price - p['entry']) * p['size']
-                            fee = exit_price * p['size'] * fee_rate
-                            net_pnl = pnl - fee
-                            self.cash += (p['entry'] * p['size']) + net_pnl
-                        else:
-                            pnl = (p['entry'] - exit_price) * p['size']
-                            fee = exit_price * p['size'] * fee_rate
-                            net_pnl = pnl - fee
-                            self.cash = p['pre_cash'] + net_pnl
-                            
-                        self.trades.append({
-                            'type': p['side'],
-                            'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
-                            'exit_time': now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                            'entry_price': p['entry'],
-                            'exit_price': exit_price,
-                            'size': p['size'],
-                            'net_pnl': net_pnl,
-                            'pnl_pc': (net_pnl / p['cost']) * 100,
-                            'exit_reason': exit_reason
-                        })
-                        self.log(f"🔴 CLOSED {p['side'].upper()} position at ${exit_price:,.2f} via {exit_reason}. Net PnL: ${net_pnl:+.2f} ({(net_pnl/p['cost'])*100:+.2f}%)")
-                        self.position = None
-                        
-                # C. Check if a new candle has closed to run strategy signals
-                if self.broker:
-                    ohlcv = self.broker.fetch_ohlcv(self.symbol, self.timeframe, limit=200)
-                    new_df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
-                    new_df["timestamp"] = pd.to_datetime(new_df["timestamp"], unit="ms", utc=True)
-                    new_df.set_index("timestamp", inplace=True)
-                else:
-                    new_df = fetch_ohlcv(self.symbol, self.timeframe, since_days=5)
-                    
-                if new_df is not None and len(new_df) >= 50:
-                    new_ts = new_df.index[-1]
-                    if new_ts > self.last_candle_timestamp:
-                        self.log(f"🕯️ New closed candle detected: {new_ts}. Evaluating strategy triggers...")
-                        from strategy.indicators import add_indicators
-                        from strategy.signals import generate_signals
-                        df = add_indicators(new_df, self.params)
-                        sig = generate_signals(df, self.params)
-                        df = df.join(sig[["signal", "sl_price", "tp_price"]], how="inner")
-                        self.last_candle_timestamp = new_ts
-                        
-                        last_row = df.iloc[-2] # Last completed closed candle
-                        sig_val = last_row['signal']
-                        
-                        # Evaluate manual trend flip closes if position is active
-                        if self.position is not None:
-                            p = self.position
-                            if (p['side'] == 'long' and sig_val == -1) or (p['side'] == 'short' and sig_val == 1):
-                                self.log(f"⚠️ Strategy signal flipped! Triggering manual reversal exit...")
-                                if self.broker:
-                                    self.broker.close_position(self.symbol, p['side'], p['size'])
-                                    self.broker.cancel_all(self.symbol)
-                                
-                                fee_rate = 0.00055
-                                if p['side'] == 'long':
-                                    net_pnl = (price - p['entry']) * p['size'] - (price * p['size'] * fee_rate)
-                                    self.cash += (p['entry'] * p['size']) + net_pnl
-                                else:
-                                    net_pnl = (p['entry'] - price) * p['size'] - (price * p['size'] * fee_rate)
-                                    self.cash = p['pre_cash'] + net_pnl
-                                    
-                                self.trades.append({
-                                    'type': p['side'],
-                                    'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S"),
-                                    'exit_time': now_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                                    'entry_price': p['entry'],
-                                    'exit_price': price,
-                                    'size': p['size'],
-                                    'net_pnl': net_pnl,
-                                    'pnl_pc': (net_pnl / p['cost']) * 100,
-                                    'exit_reason': "Signal Flip"
-                                })
-                                self.log(f"🔴 CLOSED {p['side'].upper()} position on Trend Reversal signal at ${price:,.2f}.")
-                                self.position = None
-                        
-                        # Process new entries if flat
-                        if self.position is None and sig_val != 0:
-                            side = "long" if sig_val == 1 else "short"
-                            entry_price = new_df['open'].iloc[-1] # Open of the next candle
-                            sl = last_row['sl_price']
-                            tp = last_row['tp_price']
-                            atr_val = last_row['atr']
-                            
-                            if not pd.isna(sl) and not pd.isna(tp):
-                                # Determine position size based on risk parameters
-                                eq = self.get_equity(entry_price)
-                                self.risk.update_equity(eq)
-                                
-                                if self.risk.can_trade()[0]:
-                                    size = self.risk.size_position(entry_price, sl)
-                                    if size > 0:
-                                        fee_rate = 0.00055
-                                        cost = size * entry_price
-                                        fee = cost * fee_rate
-                                        
-                                        if self.broker:
-                                            # Submit limits directly to Bybit Testnet with attached SL/TP!
-                                            ccxt_side = "buy" if side == "long" else "sell"
-                                            self.broker.place_order(
-                                                symbol=self.symbol,
-                                                side=ccxt_side,
-                                                size=size,
-                                                sl_price=sl,
-                                                tp_price=tp,
-                                                limit_price=entry_price
-                                            )
-                                            
-                                        # Capital bookkeeping
-                                        if side == "long":
-                                            self.cash -= (cost + fee)
-                                            self.position = {
-                                                'side': 'long',
-                                                'entry': entry_price,
-                                                'size': size,
-                                                'sl': sl,
-                                                'tp': tp,
-                                                'cost': cost,
-                                                'fee': fee,
-                                                'entry_time': now_dt
-                                            }
-                                        else:
-                                            self.position = {
-                                                'side': 'short',
-                                                'entry': entry_price,
-                                                'size': size,
-                                                'sl': sl,
-                                                'tp': tp,
-                                                'cost': cost,
-                                                'fee': fee,
-                                                'entry_time': now_dt,
-                                                'pre_cash': self.cash
-                                            }
-                                            self.cash -= fee
-                                            
-                                        self.log(f"🟢 ENTERED {side.upper()} perpetual position. Price: ${entry_price:,.2f}, Size: {size:.4f} units, SL: ${sl:,.2f}, TP: ${tp:,.2f}")
-                                        
-                # D. Append active equity history
-                current_eq = self.get_equity(price)
-                self.risk.update_equity(current_eq)
-                self.equity_history.append({
-                    'timestamp': now_dt,
-                    'equity': current_eq,
-                    'price': price
-                })
-                if len(self.equity_history) > 1000:
-                    self.equity_history.pop(0)
-                    
-                await asyncio.sleep(4) # poll price ticks every 4 seconds
-                
-        except asyncio.CancelledError:
-            self.log("Asynchronous Forward Testing thread cancelled.")
-        except Exception as e:
-            self.log(f"CRITICAL ERROR in Forward Testing engine: {e}")
-            self.status = "ERROR"
-
-    def get_status(self):
-        ticker_val = 0.0
-        try:
-            from core.data_manager import DataManager
-            live_mgr = DataManager()
-            ticker = live_mgr.fetch_ticker(self.raw_symbol)
-            ticker_val = ticker['last'] if ticker else 0.0
-        except:
-            pass
-            
-        current_eq = self.get_equity(ticker_val) if ticker_val > 0 else self.cash
-        net_profit = current_eq - self.initial_capital
-        net_profit_pc = (net_profit / self.initial_capital) * 100
-        
-        # Calculate win rate
-        total_trades = len(self.trades)
-        wins = sum(1 for t in self.trades if t['net_pnl'] > 0)
-        win_rate = (wins / total_trades * 100) if total_trades > 0 else 0.0
-        
-        position_data = None
-        if self.position:
-            p = self.position
-            unrealized = 0.0
-            if ticker_val > 0:
-                if p['side'] == 'long':
-                    unrealized = (ticker_val - p['entry']) * p['size']
-                else:
-                    unrealized = (p['entry'] - ticker_val) * p['size']
-            unrealized_pc = (unrealized / p['cost']) * 100 if p['cost'] > 0 else 0.0
-            
-            position_data = {
-                'type': p['side'],
-                'entry_price': p['entry'],
-                'size': p['size'],
-                'stop_loss': p['sl'],
-                'take_profit': p['tp'],
-                'entry_time': p['entry_time'].strftime("%Y-%m-%d %H:%M:%S") if hasattr(p['entry_time'], "strftime") else str(p['entry_time']),
-                'unrealized_pnl_usd': unrealized,
-                'unrealized_pnl_pc': unrealized_pc
-            }
-            
-        equity_chart = [{'time': int(h['timestamp'].timestamp()), 'value': float(h['equity'])} for h in self.equity_history]
-        price_chart = [{'time': int(h['timestamp'].timestamp()), 'value': float(h['price'])} for h in self.equity_history]
-        
-        return {
-            'symbol': self.symbol,
-            'timeframe': self.timeframe,
-            'status': self.status,
-            'metrics': {
-                'initial_capital': float(self.initial_capital),
-                'current_equity': float(current_eq),
-                'net_profit_usd': float(net_profit),
-                'net_profit_pc': float(net_profit_pc),
-                'total_trades': int(total_trades),
-                'win_rate_pc': float(win_rate),
-                'cash': float(self.cash),
-                'current_price': float(ticker_val)
-            },
-            'position': position_data,
-            'trades': self.trades,
-            'logs': self.logs,
-            'charts': {
-                'equity': equity_chart,
-                'price': price_chart
-            }
-        }
-
 class SharedLiveWebTrader:
     """Dashboard adapter for the tested live engine. Trading logic stays in one place."""
     def __init__(self, symbol="BTC/USDT", timeframe="1m", initial_capital=10000.0):
@@ -611,8 +215,7 @@ class SharedLiveWebTrader:
         }
 
 
-# Global live instance. The legacy dashboard simulator above is retained only
-# for compatibility with old imports; endpoints use the shared live service.
+# Global live instance for the dashboard adapter around the shared live service.
 live_engine: Optional[SharedLiveWebTrader] = None
 
 # ── API Endpoint Routing ──────────────────────────────────────────────────────
@@ -638,16 +241,16 @@ def run_api_backtest(req: BacktestRequest):
     try:
         symbol = format_symbol(req.symbol)
         _validate_backtest_params(req)
-        
+
         # Load historical candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
-        
+
         # Split by custom date bounds if requested
         df = _slice_requested_dates(df, req.start_date, req.end_date)
-        
+
         if df.empty or len(df) < 50:
             raise HTTPException(status_code=400, detail=f"Insufficient candle count for symbol {symbol} in the requested date range.")
-            
+
         # Instantiate strategy parameters
         params = StrategyParams(
             ema_fast=req.ema_fast,
@@ -657,13 +260,13 @@ def run_api_backtest(req: BacktestRequest):
             rsi_os=req.rsi_oversold,
             rsi_ob=req.rsi_overbought
         )
-        
+
         # Configure Risk limits
         risk_params = RiskParams(
             risk_per_trade=req.risk_pc,
             min_rrr=1.5
         )
-        
+
         # Execute historical backtester from copied modules
         result = run_backtest(
             df_raw=df,
@@ -672,7 +275,7 @@ def run_api_backtest(req: BacktestRequest):
             risk_params=risk_params,
             initial_equity=req.initial_capital
         )
-        
+
         # Map trades
         trades_list = []
         for t in result.trades:
@@ -687,13 +290,13 @@ def run_api_backtest(req: BacktestRequest):
                 "pnl_pc": float(t.pnl_pct * 100),
                 "exit_reason": t.exit_reason
             })
-            
+
         # Map equity curves
         equity_chart = []
         for t, v in result.equity_curve.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             equity_chart.append({"time": ts, "value": float(v)})
-            
+
         # Map drawdown curves
         peak = result.equity_curve.cummax()
         drawdowns = (peak - result.equity_curve) / peak * 100
@@ -701,15 +304,15 @@ def run_api_backtest(req: BacktestRequest):
         for t, v in drawdowns.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             drawdown_chart.append({"time": ts, "value": float(v)})
-            
+
         price_chart = []
         for t, v in df["close"].items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             price_chart.append({"time": ts, "value": float(v)})
-            
+
         # Parse result metrics
         m = result.metrics()
-        
+
         return {
             'metrics': {
                 'initial_capital': float(req.initial_capital),
@@ -745,25 +348,25 @@ def run_api_optimize(req: OptimizationRequest):
     try:
         symbol = format_symbol(req.symbol)
         param_grid = _optimizer_grid(req)
-        
+
         # Load candles
         df = fetch_ohlcv(symbol, req.timeframe, since_days=365)
         df = _slice_requested_dates(df, req.start_date, req.end_date)
-        
+
         if df.empty or len(df) < 100:
             raise HTTPException(status_code=400, detail="Insufficient candles for optimizer split. Require > 100 bars.")
-            
+
         # Split: 70% In-sample train, 30% Out-of-sample validation
         split_idx = int(len(df) * 0.7)
         train_df = df.iloc[:split_idx]
         test_df = df.iloc[split_idx:]
-        
+
         # Grid Search on In-Sample
         best_params, best_score, results_df = grid_search(train_df, symbol, param_grid=param_grid)
-        
+
         if best_params is None:
             raise HTTPException(status_code=500, detail="Optimizer failed to find a profitable parameters combo.")
-            
+
         # Test optimal parameters on unseen Out-of-Sample test set
         oos_result = run_backtest(
             df_raw=test_df,
@@ -772,7 +375,7 @@ def run_api_optimize(req: OptimizationRequest):
             initial_equity=req.initial_capital
         )
         oos_metrics = oos_result.metrics()
-        
+
         # Parse permutation rankings
         rankings = []
         for _, row in results_df.head(20).iterrows():
@@ -791,12 +394,12 @@ def run_api_optimize(req: OptimizationRequest):
                     "total_trades": int(row["n_trades"])
                 }
             })
-            
+
         equity_chart = []
         for t, v in oos_result.equity_curve.items():
             ts = int(t.timestamp()) if hasattr(t, "timestamp") else 0
             equity_chart.append({"time": ts, "value": float(v)})
-            
+
         return {
             'best_parameters': {
                 'ema_fast_period': int(best_params.ema_fast),
@@ -833,7 +436,7 @@ def api_start_forward(req: ForwardStartRequest, _: None = Depends(require_admin)
     global live_engine
     if live_engine is not None and live_engine.status == "RUNNING":
         raise HTTPException(status_code=400, detail="Forward trader is already active.")
-        
+
     try:
         live_engine = SharedLiveWebTrader(
             symbol=req.symbol,
