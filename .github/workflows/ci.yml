@@ -64,3 +64,13 @@ jobs:
       # ── Dependency audit ─────────────────────────────────────────────────────
       - name: pip-audit (vulnerability scan)
         run: pip-audit -r requirements.txt --ignore-vuln PYSEC-2022-42969
+
+      # ── Data freshness / quality (non-blocking) ──────────────────────────────
+      # Rebuilds the manifest and runs the OHLCV + auxiliary quality gates over
+      # whatever is in data/cache. The cache is gitignored, so CI normally sees an
+      # empty cache — `data.refresh --check` returns 0 gracefully in that case, and
+      # `|| true` guarantees this step can never fail the build. It exists so that
+      # when a cache *is* present (e.g. a self-hosted runner or a future cache
+      # restore) stale/corrupt data is surfaced in the logs.
+      - name: Data freshness & quality check (non-blocking)
+        run: python -m data.refresh --check || true
