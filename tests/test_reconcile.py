@@ -4,7 +4,12 @@ import pytest
 
 from risk.manager import RiskManager, Position
 import live.reconcile as rec
-from live.reconcile import reconcile, position_from_exchange
+from live.reconcile import (
+    _exchange_price,
+    _exchange_side,
+    position_from_exchange,
+    reconcile,
+)
 
 
 class MockBroker:
@@ -156,3 +161,47 @@ class TestPositionFromExchange:
         assert pos.sl == pytest.approx(1.4)
         assert pos.tp == pytest.approx(1.8)
         assert pos.size == pytest.approx(3.0)
+
+
+class TestExchangeHelpers:
+    def test_side_falls_back_to_contracts_sign(self):
+        # No explicit side → infer direction from the signed contract count.
+        assert _exchange_side({"contracts": 2.0}) == "long"
+        assert _exchange_side({"contracts": -2.0}) == "short"
+
+    def test_exchange_price_unparseable_returns_none(self):
+        # A non-numeric price value degrades to None rather than raising.
+        assert _exchange_price({"entryPrice": "not-a-number"}, "entryPrice") is None
+
+    def test_exchange_price_reads_unified_field(self):
+        assert _exchange_price({"entryPrice": "1.25"}, "entryPrice") == pytest.approx(1.25)
+
+
+class TestReportSummary:
+    def test_summary_when_unchanged(self):
+        rm = _rm()
+        report = reconcile(rm, MockBroker(), ["BTC/USDT:USDT"])
+        assert "already matches" in report.summary()
+
+    def test_summary_lists_actions_when_changed(self):
+        # A stale local position the exchange doesn't have → clear_stale action.
+        rm = _rm(_pos("BTC/USDT:USDT"))
+        report = reconcile(rm, MockBroker(positions={}), ["BTC/USDT:USDT"], notify=None)
+        s = report.summary()
+        assert s.startswith("reconcile: ")
+        assert "BTC/USDT:USDT:clear_stale" in s
+
+
+class TestSideMismatchNotify:
+    def test_notify_fires_on_side_mismatch(self):
+        rm = _rm(_pos("ETH/USDT:USDT", side="long"))
+        broker = MockBroker(positions={"ETH/USDT:USDT": _live(side="short", contracts=1.0)})
+        sent = []
+        reconcile(
+            rm,
+            broker,
+            ["ETH/USDT:USDT"],
+            notify=lambda msg, level="info": sent.append((level, msg)),
+        )
+        assert sent and sent[0][0] == "warning"
+        assert "side mismatch" in sent[0][1]
