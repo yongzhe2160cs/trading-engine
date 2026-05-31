@@ -109,6 +109,26 @@ class StrategyParams:
 STRATEGY = StrategyParams()
 
 # ---------------------------------------------------------------------------
+# TSMOM deployable parameters (the validated survivor — see run_monthly_reopt.py)
+# ---------------------------------------------------------------------------
+# Single source of truth for the live TSMOM book. Every consumer
+# (analysis.tsmom_gate, run_tsmom_holdout, the dashboard endpoints) builds its
+# TsmomParams from it, so changing it here changes what the engine deploys.
+#
+# run_monthly_reopt.py rewrites the dict literal between the sentinel markers
+# once a month when a new config clears OOS Sharpe > 0.5 and the deploy gate.
+# KEEP THE MARKERS INTACT — the rewriter replaces that exact span.
+# >>> TSMOM_REOPT_PARAMS_START
+TSMOM_DEPLOY_PARAMS = {
+    "lookback": 720,
+    "vol_window": 336,
+    "target_vol": 0.2,
+    "max_leverage": 1.0,
+    "rebalance": 24,
+}
+# <<< TSMOM_REOPT_PARAMS_END
+
+# ---------------------------------------------------------------------------
 # Risk management
 # ---------------------------------------------------------------------------
 @dataclass
@@ -140,12 +160,7 @@ RISK = RiskParams()
 # ---------------------------------------------------------------------------
 POLL_INTERVAL_SEC  = 60            # seconds between candle checks (live mode)
 ORDER_TYPE         = "limit"       # "market" or "limit"
-# Post-only (maker) entry execution. When enabled the live trader posts passive
-# limit orders that only ever fill as maker, retrying each bar and falling back
-# to a market (taker) order after POST_ONLY_FALLBACK_BARS unfilled attempts. Off
-# by default — opt in once you've validated fill rates on your venue.
-POST_ONLY              = os.getenv("POST_ONLY", "false").lower() == "true"
-POST_ONLY_FALLBACK_BARS = int(os.getenv("POST_ONLY_FALLBACK_BARS", "2"))
+ENTRY_ORDER_TTL_SEC = 300          # cancel unfilled GTC entries after 5 minutes
 SLIPPAGE_BPS       = 5            # assumed slippage in basis points for backtest
 # Trading fees (Bybit USDT-perp linear contracts, standard non-VIP tier).
 # Taker = 0.055%, maker = 0.02%. Backtest exits (SL/TP/signal/eod) execute at
@@ -167,3 +182,22 @@ LOG_DIR            = ROOT / "logs"
 
 for d in [DATA_DIR, RESULTS_DIR, LOG_DIR]:
     d.mkdir(parents=True, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# Alerting & notifications (live/alerter.py)
+# ---------------------------------------------------------------------------
+# Generic webhook (POST JSON). Compatible with Slack incoming webhooks,
+# Discord webhooks, and ntfy.sh — the payload carries both `text` and
+# `content` so the same URL works for either. Leave blank to disable.
+ALERT_WEBHOOK_URL  = os.getenv("ALERT_WEBHOOK_URL", "")
+# ntfy.sh push notifications (free, no signup for basic use). Set NTFY_TOPIC
+# to your chosen topic name and subscribe the ntfy app to it.
+NTFY_TOPIC         = os.getenv("NTFY_TOPIC", "")
+NTFY_SERVER        = os.getenv("NTFY_SERVER", "https://ntfy.sh")
+# If neither a webhook nor ntfy is configured, alerts append here instead.
+ALERT_LOG_FILE     = Path(os.getenv("ALERT_LOG_FILE", str(ROOT / "alerts.log")))
+# SQLite store for the last 100 alerts (exposed at GET /api/alerts).
+ALERT_DB_FILE      = Path(os.getenv("ALERT_DB_FILE", str(ROOT / "data" / "alerts.db")))
+# Throttle window: the same alert (by dedup key) is sent at most once per this
+# many seconds (default 1 hour) so a flapping condition can't spam the channel.
+ALERT_THROTTLE_SEC = float(os.getenv("ALERT_THROTTLE_SEC", "3600"))
