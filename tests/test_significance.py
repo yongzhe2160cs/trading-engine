@@ -6,8 +6,8 @@ positive autocorrelation), the mean t-stat, the normal p-value, annualised
 Sharpe, and the stationary-bootstrap Sharpe CI (reproducibility, coverage of the
 point estimate, and correct sign behaviour on signal vs noise).
 """
-
 import math
+import argparse
 
 import numpy as np
 import pytest
@@ -21,11 +21,12 @@ from analysis.significance import (
     annualised_sharpe,
     stationary_bootstrap_indices,
     bootstrap_sharpe_ci,
+    bootstrap_count_arg,
     significance_report,
 )
 
-# ── Newey-West SE ────────────────────────────────────────────────────────────
 
+# ── Newey-West SE ────────────────────────────────────────────────────────────
 
 def test_nw_se_lag0_equals_iid_se():
     rng = np.random.default_rng(0)
@@ -61,7 +62,6 @@ def test_nw_se_nan_on_too_short():
 
 # ── mean t-stat & p-value ────────────────────────────────────────────────────
 
-
 def test_mean_tstat_sign_and_magnitude_on_clean_signal():
     rng = np.random.default_rng(2)
     x = 0.5 + rng.normal(0, 1, 1000)  # mean ~0.5, big t
@@ -81,8 +81,13 @@ def test_normal_two_sided_p_known_points():
     assert normal_two_sided_p(2.575829304) == pytest.approx(0.01, abs=1e-3)
 
 
-# ── annualised Sharpe & the t = SR*sqrt(years) identity ──────────────────────
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True, None])
+def test_normal_two_sided_p_rejects_invalid_values(value):
+    with pytest.raises(ValueError, match="finite"):
+        normal_two_sided_p(value)
 
+
+# ── annualised Sharpe & the t = SR*sqrt(years) identity ──────────────────────
 
 def test_annualised_sharpe_matches_manual():
     rng = np.random.default_rng(4)
@@ -108,7 +113,6 @@ def test_annualised_sharpe_zero_on_flat():
 
 
 # ── stationary bootstrap ─────────────────────────────────────────────────────
-
 
 def test_bootstrap_indices_length_and_range():
     rng = np.random.default_rng(6)
@@ -141,24 +145,60 @@ def test_bootstrap_strong_signal_low_p_le_0():
     assert r["ci_low"] > 0
 
 
-# ── full report ──────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"periods_per_year": 0},
+        {"periods_per_year": np.inf},
+        {"n_boot": 0},
+        {"n_boot": 100_001},
+        {"alpha": 0},
+        {"avg_block": np.inf},
+    ],
+)
+def test_bootstrap_rejects_invalid_workloads(kwargs):
+    with pytest.raises(ValueError):
+        bootstrap_sharpe_ci([0.1, 0.2, 0.3], **kwargs)
 
+
+def test_stationary_bootstrap_caps_large_generated_block():
+    class Rng:
+        def integers(self, low, high):
+            return 0
+
+        def geometric(self, p):
+            return 10**9
+
+    idx = stationary_bootstrap_indices(5, avg_block=10**9, rng=Rng())
+    assert idx.tolist() == [0, 1, 2, 3, 4]
+
+
+def test_statistical_workloads_reject_boolean_integers():
+    rng = np.random.default_rng(1)
+    with pytest.raises(ValueError, match="n must"):
+        stationary_bootstrap_indices(True, avg_block=2, rng=rng)
+    with pytest.raises(ValueError, match="n_boot"):
+        bootstrap_sharpe_ci([0.1, 0.2, 0.3], 365, n_boot=True)
+    with pytest.raises(ValueError, match="lags"):
+        newey_west_se_mean([0.1, 0.2, 0.3], lags=True)
+    with pytest.raises(ValueError, match="lags"):
+        newey_west_se_slope(range(10), range(10), lags=True)
+
+
+def test_bootstrap_count_arg_rejects_oversized_workload():
+    with pytest.raises(argparse.ArgumentTypeError, match="n_boot"):
+        bootstrap_count_arg("100001")
+
+
+# ── full report ──────────────────────────────────────────────────────────────
 
 def test_significance_report_keys_and_flag():
     rng = np.random.default_rng(10)
     x = rng.normal(0.0015, 0.01, 1500)
     rep = significance_report(x, 365, label="signal", n_boot=300, seed=0)
-    for k in [
-        "n_obs",
-        "years",
-        "sharpe_ann",
-        "nw_t",
-        "nw_p",
-        "boot_ci_low",
-        "boot_ci_high",
-        "boot_p_sharpe_le_0",
-        "significant_5pct",
-    ]:
+    for k in ["n_obs", "years", "sharpe_ann", "nw_t", "nw_p",
+              "boot_ci_low", "boot_ci_high", "boot_p_sharpe_le_0",
+              "significant_5pct"]:
         assert k in rep
     assert rep["significant_5pct"] in (True, False)
 
@@ -171,7 +211,6 @@ def test_significance_report_noise_not_significant():
 
 
 # ── HAC predictive-regression slope ──────────────────────────────────────────
-
 
 def test_nw_slope_recovers_known_coefficient():
     # y = 2 + 1.5 x + noise → slope estimate ~1.5, highly significant.
@@ -203,16 +242,15 @@ def test_nw_slope_hac_widens_se_under_autocorrelated_residuals():
 
     def ar1(seed):
         r = np.random.default_rng(seed)
-        a = np.empty(n)
-        a[0] = r.normal()
+        a = np.empty(n); a[0] = r.normal()
         for t in range(1, n):
             a[t] = phi * a[t - 1] + r.normal(0, 1)
         return a
 
     x = ar1(101)
-    u = ar1(202)  # residual: autocorrelated, independent of x
+    u = ar1(202)                      # residual: autocorrelated, independent of x
     y = 0.2 * x + u
-    hac = newey_west_se_slope(x, y)  # auto lags
+    hac = newey_west_se_slope(x, y)          # auto lags
     ols = newey_west_se_slope(x, y, lags=0)  # IID
     assert hac["se"] > ols["se"]
     assert abs(hac["t"]) < abs(ols["t"])

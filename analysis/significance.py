@@ -23,17 +23,30 @@ momentum literature: test the **return series itself**.
 Pure stdlib + numpy (no scipy), mirroring edge_gate's dependency-light style.
 The normal tail uses math.erfc.
 """
-
 from __future__ import annotations
 
+import argparse
 import math
 
 import numpy as np
 
+MAX_BOOTSTRAPS = 100_000
+
 
 def _clean(returns) -> np.ndarray:
-    a = np.asarray(returns, dtype=float)
+    a = np.asarray(returns, dtype=float).ravel()
     return a[np.isfinite(a)]
+
+
+def bootstrap_count_arg(value: str) -> int:
+    """Argparse adapter for bounded stationary-bootstrap workloads."""
+    try:
+        parsed = int(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError("n_boot must be an integer") from e
+    if not 1 <= parsed <= MAX_BOOTSTRAPS:
+        raise argparse.ArgumentTypeError(f"n_boot must be between 1 and {MAX_BOOTSTRAPS}")
+    return parsed
 
 
 def nw_auto_lags(n: int) -> int:
@@ -52,6 +65,8 @@ def newey_west_se_mean(returns, lags: int | None = None) -> float:
         return float("nan")
     if lags is None:
         lags = nw_auto_lags(n)
+    if not isinstance(lags, int) or isinstance(lags, bool) or lags < 0:
+        raise ValueError("lags must be a non-negative integer")
     e = x - x.mean()
     s = float(e @ e) / n  # gamma_0
     for l in range(1, min(lags, n - 1) + 1):
@@ -72,11 +87,21 @@ def mean_tstat(returns, lags: int | None = None) -> float:
 
 def normal_two_sided_p(t: float) -> float:
     """Two-sided p-value of a t-stat under the normal approximation."""
-    return math.erfc(abs(t) / math.sqrt(2.0))
+    if isinstance(t, bool):
+        raise ValueError("t must be finite")
+    try:
+        normalized = float(t)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("t must be finite") from exc
+    if not math.isfinite(normalized):
+        raise ValueError("t must be finite")
+    return math.erfc(abs(normalized) / math.sqrt(2.0))
 
 
 def annualised_sharpe(returns, periods_per_year: float) -> float:
     """Annualised Sharpe of a per-period return series (zero risk-free)."""
+    if not math.isfinite(periods_per_year) or periods_per_year <= 0:
+        raise ValueError("periods_per_year must be finite and positive")
     x = _clean(returns)
     if len(x) < 2:
         return 0.0
@@ -90,60 +115,58 @@ def stationary_bootstrap_indices(n: int, avg_block: float, rng) -> np.ndarray:
     """Politis-Romano stationary-bootstrap resample indices for a length-n
     series. Geometric block lengths (mean `avg_block`) with wrap-around starts
     preserve serial dependence. Returns exactly n indices."""
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if not math.isfinite(avg_block) or avg_block <= 0:
+        raise ValueError("avg_block must be finite and positive")
     if n == 0:
         return np.empty(0, dtype=int)
     p = 1.0 / max(avg_block, 1.0)
     blocks, total = [], 0
     while total < n:
         start = int(rng.integers(0, n))
-        length = int(rng.geometric(p)) if p < 1.0 else 1
+        length = min(int(rng.geometric(p)) if p < 1.0 else 1, n - total)
         blocks.append((start + np.arange(length)) % n)
         total += length
     return np.concatenate(blocks)[:n]
 
 
-def bootstrap_sharpe_ci(
-    returns,
-    periods_per_year: float,
-    n_boot: int = 2000,
-    avg_block: float | None = None,
-    alpha: float = 0.05,
-    seed: int = 0,
-) -> dict:
+def bootstrap_sharpe_ci(returns, periods_per_year: float, n_boot: int = 2000,
+                        avg_block: float | None = None, alpha: float = 0.05,
+                        seed: int = 0) -> dict:
     """Stationary-bootstrap CI for the annualised Sharpe and the bootstrap
     probability that the true Sharpe is <= 0."""
+    if not math.isfinite(periods_per_year) or periods_per_year <= 0:
+        raise ValueError("periods_per_year must be finite and positive")
+    if not isinstance(n_boot, int) or isinstance(n_boot, bool) \
+            or not 1 <= n_boot <= MAX_BOOTSTRAPS:
+        raise ValueError(f"n_boot must be between 1 and {MAX_BOOTSTRAPS}")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be between 0 and 1")
     x = _clean(returns)
     n = len(x)
     if n < 3:
-        return {
-            "sharpe": annualised_sharpe(x, periods_per_year),
-            "ci_low": float("nan"),
-            "ci_high": float("nan"),
-            "p_sharpe_le_0": float("nan"),
-            "n_boot": 0,
-            "avg_block": 0,
-        }
+        return {"sharpe": annualised_sharpe(x, periods_per_year),
+                "ci_low": float("nan"), "ci_high": float("nan"),
+                "p_sharpe_le_0": float("nan"), "n_boot": 0, "avg_block": 0}
     if avg_block is None:
         avg_block = max(2.0, float(round(n ** (1.0 / 3.0))))  # ~ T^(1/3) rule
+    if not math.isfinite(avg_block) or avg_block <= 0:
+        raise ValueError("avg_block must be finite and positive")
     rng = np.random.default_rng(seed)
     sr = np.empty(n_boot)
     for b in range(n_boot):
         idx = stationary_bootstrap_indices(n, avg_block, rng)
         sr[b] = annualised_sharpe(x[idx], periods_per_year)
     lo, hi = np.quantile(sr, [alpha / 2.0, 1.0 - alpha / 2.0])
-    return {
-        "sharpe": annualised_sharpe(x, periods_per_year),
-        "ci_low": float(lo),
-        "ci_high": float(hi),
-        "p_sharpe_le_0": float((sr <= 0.0).mean()),
-        "n_boot": n_boot,
-        "avg_block": float(avg_block),
-    }
+    return {"sharpe": annualised_sharpe(x, periods_per_year),
+            "ci_low": float(lo), "ci_high": float(hi),
+            "p_sharpe_le_0": float((sr <= 0.0).mean()),
+            "n_boot": n_boot, "avg_block": float(avg_block)}
 
 
-def significance_report(
-    returns, periods_per_year: float, label: str = "", n_boot: int = 2000, seed: int = 0
-) -> dict:
+def significance_report(returns, periods_per_year: float, label: str = "",
+                        n_boot: int = 2000, seed: int = 0) -> dict:
     """One-shot return-level significance summary combining the HAC mean t-stat,
     the annualised Sharpe, and the stationary-bootstrap Sharpe CI."""
     x = _clean(returns)
@@ -184,36 +207,32 @@ def newey_west_se_slope(x, y, lags: int | None = None) -> dict:
     xa, ya = xa[m], ya[m]
     n = len(xa)
     if n < 5 or xa.std() == 0.0:
-        return {"slope": 0.0, "t": 0.0, "se": float("nan"), "p": 1.0, "n": n, "lags": 0, "r2": 0.0}
-    X = np.column_stack([np.ones(n), xa])  # [1, x]
+        return {"slope": 0.0, "t": 0.0, "se": float("nan"), "p": 1.0,
+                "n": n, "lags": 0, "r2": 0.0}
+    X = np.column_stack([np.ones(n), xa])          # [1, x]
     XtX_inv = np.linalg.inv(X.T @ X)
     beta = XtX_inv @ (X.T @ ya)
     resid = ya - X @ beta
     if lags is None:
         lags = nw_auto_lags(n)
+    if not isinstance(lags, int) or isinstance(lags, bool) or lags < 0:
+        raise ValueError("lags must be a non-negative integer")
     # HAC meat: S = sum_l w_l * (G_l + G_l'),  G_l = sum_t u_t u_{t-l} x_t x_{t-l}'
     u = resid.reshape(-1, 1)
-    Xu = X * u  # n x 2 score contributions
-    S = Xu.T @ Xu  # gamma_0
+    Xu = X * u                                      # n x 2 score contributions
+    S = (Xu.T @ Xu)                                 # gamma_0
     for l in range(1, min(lags, n - 1) + 1):
         w = 1.0 - l / (lags + 1.0)
         G = Xu[l:].T @ Xu[:-l]
         S += w * (G + G.T)
-    cov = XtX_inv @ S @ XtX_inv  # sandwich
+    cov = XtX_inv @ S @ XtX_inv                     # sandwich
     se_b = math.sqrt(max(cov[1, 1], 0.0))
     t = beta[1] / se_b if se_b > 0 else 0.0
     ss_res = float(resid @ resid)
     ss_tot = float(((ya - ya.mean()) ** 2).sum())
     r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
-    return {
-        "slope": float(beta[1]),
-        "t": float(t),
-        "se": float(se_b),
-        "p": float(normal_two_sided_p(t)),
-        "n": n,
-        "lags": lags,
-        "r2": r2,
-    }
+    return {"slope": float(beta[1]), "t": float(t), "se": float(se_b),
+            "p": float(normal_two_sided_p(t)), "n": n, "lags": lags, "r2": r2}
 
 
 def format_report(rep: dict) -> str:
