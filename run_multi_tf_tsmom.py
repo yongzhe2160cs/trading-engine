@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import numpy as np
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS, MAJORS
 from data.csv_loader import load_multiple_csv
 from strategy.multi_tf_tsmom import (
     DEFAULT_AGREEMENT_TFS,
@@ -47,7 +47,6 @@ from analysis.significance import (
     stationary_bootstrap_indices,
 )
 
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 PERIODS_PER_YEAR = 365  # daily returns
 SINGLE_TFS = ("1h", "4h", "1D", "1W")
 ENSEMBLES = ("equal", "vol", "majority", "agree_all3")

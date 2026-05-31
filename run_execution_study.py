@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 from analysis.execution_study import run_full_study
-from config.settings import DATA_DIR
+from config.settings import DATA_DIR, MAJORS
 from data.csv_loader import load_ohlcv_csv
 from strategy.tsmom import TsmomParams
 
@@ -96,7 +96,7 @@ def main() -> None:
     ap.add_argument(
         "--symbols",
         nargs="+",
-        default=["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"],
+        default=MAJORS,
         help="cache file stems (without _<tf>.csv)",
     )
     ap.add_argument("--timeframe", default="1h")

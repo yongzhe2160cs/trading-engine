@@ -29,12 +29,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS, MAJORS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from analysis.significance import significance_report, format_report
 
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 PERIODS_PER_YEAR = 365  # daily returns
 
 

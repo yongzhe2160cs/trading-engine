@@ -29,15 +29,21 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import (
+    TIMEFRAME,
+    TAKER_FEE_BPS,
+    SLIPPAGE_BPS,
+    FUNDING_BPS,
+    TSMOM_DEPLOY_PARAMS,
+    MAJORS,
+)
 from data.csv_loader import load_multiple_csv
 from data.download_feargreed import load_feargreed
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from strategy.sentiment_overlay import tsmom_net_returns_sentiment
 from analysis.significance import significance_report, annualised_sharpe
 
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(**TSMOM_DEPLOY_PARAMS)
 
 
 def load_fng():

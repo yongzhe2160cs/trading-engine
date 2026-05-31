@@ -40,13 +40,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 import config.settings as settings
-from config.settings import TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS, MAJORS
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams
 from analysis import reopt
 from analysis import tsmom_gate
 
-MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 BINANCE_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
 CACHE = Path(__file__).parent / "data" / "cache"
 SETTINGS_PATH = Path(settings.__file__)

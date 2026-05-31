@@ -29,15 +29,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS, MAJORS
 from data.csv_loader import load_multiple_csv
 from strategy.xsmom import XsmomParams, backtest_xsmom
 from analysis.significance import significance_report
 
-UNIVERSE = [
-    "BTC_USDT_USDT",
-    "ETH_USDT_USDT",
-    "SOL_USDT_USDT",
+UNIVERSE = MAJORS + [
     "BNB_USDT_USDT",
     "XRP_USDT_USDT",
     "ADA_USDT_USDT",

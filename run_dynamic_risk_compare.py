@@ -18,16 +18,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config.settings import StrategyParams, RiskParams
+from config.settings import StrategyParams, RiskParams, SYMBOLS, to_cache_key, TIMEFRAME
 from data.csv_loader import load_ohlcv_csv
 from backtest.engine import run_backtest, run_portfolio_backtest, _max_drawdown
 
 CACHE = Path(__file__).parent / "data" / "cache"
-FILES = {
-    "BTC/USDT:USDT": CACHE / "BTC_USDT_USDT_1h.csv",
-    "ETH/USDT:USDT": CACHE / "ETH_USDT_USDT_1h.csv",
-    "SOL/USDT:USDT": CACHE / "SOL_USDT_USDT_1h.csv",
-}
+FILES = {s: CACHE / f"{to_cache_key(s)}_{TIMEFRAME}.csv" for s in SYMBOLS}
 P = StrategyParams()  # shipped strategy config
 BASE = RiskParams()  # shipped risk config (all overlays OFF)
 

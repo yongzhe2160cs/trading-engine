@@ -31,15 +31,21 @@ sys.path.insert(0, str(Path(__file__).parent))
 import numpy as np
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import (
+    TIMEFRAME,
+    TAKER_FEE_BPS,
+    SLIPPAGE_BPS,
+    FUNDING_BPS,
+    TSMOM_DEPLOY_PARAMS,
+    MAJORS,
+)
 from strategy.ml_features import load_feature_panel, stack_panel
 from strategy.ml_model import MLParams, walk_forward_predict, classification_metrics
 from strategy.tsmom import TsmomParams, tsmom_signals, realised_vol, funding_drag
 from analysis.significance import significance_report, annualised_sharpe
 
-MAJORS = ("BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT")
 # Same deployable TSMOM config the IV-overlay study locked to.
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20, max_leverage=1.0, rebalance=24)
+DEPLOY = TsmomParams(**TSMOM_DEPLOY_PARAMS)
 
 
 def _vol_weight(df: pd.DataFrame, p: TsmomParams) -> pd.Series:

@@ -25,7 +25,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config.settings import STRATEGY
+from config.settings import STRATEGY, BENCHMARK_SYMBOL
 from strategy.indicators import add_indicators
 from strategy.signals import generate_signals
 from risk.manager import RiskManager, Position
@@ -121,7 +121,7 @@ class MockBroker:
 # ─── Dry-run loop ─────────────────────────────────────────────────────────────
 
 
-def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = "BTC/USDT:USDT"):
+def run_dryrun(days: int = 60, initial_equity: float = 10_000, symbol: str = BENCHMARK_SYMBOL):
     print("\n" + "=" * 65)
     print("  DRY-RUN FORWARD TEST  —  Bybit Testnet Simulation")
     print("=" * 65)
