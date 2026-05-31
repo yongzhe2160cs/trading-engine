@@ -222,6 +222,7 @@ class SharedLiveWebTrader:
 
 # Global live instance for the dashboard adapter around the shared live service.
 live_engine: Optional[SharedLiveWebTrader] = None
+live_engine_lock = threading.Lock()
 
 # ── API Endpoint Routing ──────────────────────────────────────────────────────
 
@@ -439,30 +440,36 @@ def run_api_optimize(req: OptimizationRequest):
 @app.post("/api/forward/start")
 def api_start_forward(req: ForwardStartRequest, _: None = Depends(require_admin)):
     global live_engine
-    if live_engine is not None and live_engine.status != "IDLE":
-        raise HTTPException(status_code=400, detail="Forward trader is already active or stopping.")
-
     try:
-        live_engine = SharedLiveWebTrader(
-            symbol=req.symbol,
-            timeframe=req.timeframe,
-            initial_capital=req.initial_capital
-        )
-        live_engine.start()
+        with live_engine_lock:
+            if live_engine is not None and live_engine.status != "IDLE":
+                raise HTTPException(status_code=400, detail=(
+                    "Forward trader is already active or stopping."))
+            live_engine = SharedLiveWebTrader(
+                symbol=req.symbol,
+                timeframe=req.timeframe,
+                initial_capital=req.initial_capital
+            )
+            live_engine.start()
         return {"status": "SUCCESS", "message": f"Forward test active on {req.symbol} ({req.timeframe})"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/forward/stop")
 async def api_stop_forward(_: None = Depends(require_admin)):
     global live_engine
-    if live_engine is None or live_engine.status == "IDLE":
-        return {"status": "SUCCESS", "message": "Forward trader was already idle."}
-    if live_engine.status == "STOPPING":
-        raise HTTPException(status_code=409, detail=(
-            "Forward trader is still stopping. Wait for the worker loop to exit."))
+    with live_engine_lock:
+        engine = live_engine
+        if engine is None or engine.status == "IDLE":
+            return {"status": "SUCCESS", "message": "Forward trader was already idle."}
+        if engine.status == "STOPPING":
+            raise HTTPException(status_code=409, detail=(
+                "Forward trader is still stopping. Wait for the worker loop to exit."))
+        engine.status = "STOPPING"
     try:
-        if not await live_engine.stop():
+        if not await engine.stop():
             raise HTTPException(status_code=409, detail=(
                 "Forward trader is still stopping. Wait for the worker loop to exit."))
         return {"status": "SUCCESS", "message": "Forward testing stopped."}

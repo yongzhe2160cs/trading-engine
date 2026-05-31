@@ -70,3 +70,25 @@ def test_forward_adapter_remains_stopping_when_worker_join_times_out():
     adapter.status = "RUNNING"
     assert asyncio.run(adapter.stop()) is False
     assert adapter.status == "STOPPING"
+
+
+def test_stop_endpoint_reserves_stopping_state_before_await(monkeypatch):
+    class Engine:
+        status = "RUNNING"
+
+        async def stop(self):
+            assert self.status == "STOPPING"
+            return False
+
+    monkeypatch.setattr(appmod, "live_engine", Engine())
+    with pytest.raises(appmod.HTTPException) as exc:
+        asyncio.run(appmod.api_stop_forward(None))
+    assert exc.value.status_code == 409
+
+
+def test_start_endpoint_preserves_active_conflict(monkeypatch):
+    engine = type("Engine", (), {"status": "STOPPING"})()
+    monkeypatch.setattr(appmod, "live_engine", engine)
+    with pytest.raises(appmod.HTTPException) as exc:
+        appmod.api_start_forward(appmod.ForwardStartRequest(), None)
+    assert exc.value.status_code == 400
