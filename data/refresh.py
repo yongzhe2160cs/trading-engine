@@ -50,6 +50,7 @@ class RefreshResult:
     quality_errors: dict[str, list[str]] = field(default_factory=dict)
     stale: list[str] = field(default_factory=list)
     aux_errors: dict[str, list[str]] = field(default_factory=dict)
+    parquet_converted: int = 0
 
     @property
     def ok(self) -> bool:
@@ -64,6 +65,7 @@ class RefreshResult:
             "quality_errors": self.quality_errors,
             "stale": self.stale,
             "aux_errors": self.aux_errors,
+            "parquet_converted": self.parquet_converted,
             "ok": self.ok,
         }
 
@@ -111,12 +113,17 @@ def refresh(
     do_backfill: bool = True,
     max_age_hours: float | None = None,
     ref_now: str | None = None,
+    parquet: bool = False,
 ) -> RefreshResult:
     """Run the refresh pipeline and return a :class:`RefreshResult`.
 
     With ``do_backfill`` True, each symbol is incrementally updated via
     ``fetch_page`` (required in that mode). With it False (the ``--check`` path)
     no fetching happens — only manifest rebuild + quality/aux scan + staleness.
+
+    When ``parquet`` is True, every cached ``*_{interval}.csv`` is (re)written as
+    parquet via :func:`data.store.convert_all` after the manifest/quality steps,
+    so the faster columnar copy stays in lock-step with the refreshed CSVs.
     """
     cache_dir = Path(cache_dir)
     result = RefreshResult()
@@ -150,6 +157,11 @@ def refresh(
         stale = manifest.stale_datasets(m, max_age_hours, now=ref_now)
         result.stale = [d["symbol"] for d in stale]
 
+    if parquet:
+        from data.store import convert_all
+
+        result.parquet_converted = len(convert_all(interval, cache_dir=cache_dir, overwrite=True))
+
     return result
 
 
@@ -177,6 +189,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="flag (and, with --check, fail on) datasets whose newest bar is older",
     )
+    ap.add_argument(
+        "--parquet",
+        action="store_true",
+        help="after refreshing, (re)write each cached CSV as parquet",
+    )
     args = ap.parse_args(argv)
 
     cache_dir = Path(args.cache_dir)
@@ -196,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         default_start_ms=backfill._to_ms(args.start),
         do_backfill=not args.check,
         max_age_hours=args.max_age_hours,
+        parquet=args.parquet,
     )
 
     if result.updated:
@@ -211,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  AUX FAIL {name}: {', '.join(codes)}", file=sys.stderr)
     for sym in result.stale:
         print(f"  STALE {sym}", file=sys.stderr)
+    if result.parquet_converted:
+        print(f"parquet: converted {result.parquet_converted} file(s)")
     print(f"refreshed at {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
 
     # In --check mode, quality errors / staleness are fatal (CI gate).
