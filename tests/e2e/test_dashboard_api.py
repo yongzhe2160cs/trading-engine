@@ -89,3 +89,31 @@ def test_all_three_endpoints_are_json(client):
         assert r.status_code == 200, f"{url} → {r.status_code}: {r.text}"
         assert r.headers["content-type"].startswith("application/json")
         assert isinstance(r.json(), dict)
+
+
+def test_prometheus_metrics_endpoint(client):
+    """The /metrics scrape view is 200 plain-text in Prometheus exposition
+    format (HELP/TYPE lines + a gauge value), even with a cold metrics store."""
+    r = client.get("/metrics")
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("text/plain")
+    body = r.text
+    assert "# HELP trader_equity_usd" in body
+    assert "# TYPE trader_equity_usd gauge" in body
+    # Every metric line is `name value` and parses as a float.
+    for line in body.splitlines():
+        if line and not line.startswith("#"):
+            name, value = line.rsplit(" ", 1)
+            float(value)
+
+
+def test_deploy_gate_endpoint_returns_verdict(client):
+    """The programmatic deploy go/no-go returns 200 with a boolean verdict plus
+    the book-return-level and SOL-fold sub-results (small folds/n_boot to stay
+    responsive on the seeded data)."""
+    r = client.get("/api/tsmom/deploy-gate?folds=3&n_boot=100")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert isinstance(body["passed"], bool)
+    assert {"sharpe", "hac_p", "passes"} <= set(body["book_return_level"])
+    assert "verdict" in body["sol_fold"]
