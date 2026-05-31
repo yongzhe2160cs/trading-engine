@@ -242,11 +242,12 @@ class LiveTrader:
                 continue
             if status in {"closed", "filled"}:
                 log.error(f"{symbol}: entry filled but no live position is visible; halting")
-                self.pending_entries.pop(symbol, None)
                 self.risk._halted = True
+                if not pending.get("missing_position_alerted"):
+                    pending["missing_position_alerted"] = True
+                    notify(f"{symbol}: filled entry has no visible live position. "
+                           "Manual review required.", level="critical")
                 self._save_state()
-                notify(f"{symbol}: filled entry has no visible live position. Manual review required.",
-                       level="critical")
                 continue
             age = self._pending_age_seconds(symbol, pending, "entry")
             if age is None:

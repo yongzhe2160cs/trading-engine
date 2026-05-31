@@ -298,6 +298,23 @@ class TestPendingEntries:
         assert symbol in trader.pending_entries
         assert len(alerts) == 1
 
+    def test_filled_entry_without_visible_position_preserves_pending(self, trader, monkeypatch):
+        symbol = "BTC/USDT:USDT"
+        alerts = []
+        monkeypatch.setattr(lt, "notify", lambda message, level: alerts.append((message, level)))
+        trader.broker.fetch_order = lambda order_id, sym: {"status": "filled"}
+        trader.pending_entries[symbol] = {
+            "order_id": "FILLED", "side": "long", "entry": 100.0,
+            "sl": 90.0, "tp": 120.0, "size": 1.0,
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        }
+        trader._sync_pending_entries()
+        trader._sync_pending_entries()
+        assert trader.risk._halted is True
+        assert symbol in trader.pending_entries
+        assert symbol not in trader.risk.open_positions
+        assert len(alerts) == 1
+
 
 class TestLiveBlocksOnRisk:
     def test_no_order_when_flat_and_no_signal(self, trader, monkeypatch):
