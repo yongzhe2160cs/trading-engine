@@ -103,7 +103,7 @@ case "${MODE}" in
     # Re-sync unit files in case they changed in this update, then restart.
     if [[ -d deploy/systemd ]]; then
       log "syncing systemd unit files…"
-      sudo cp deploy/systemd/*.service deploy/systemd/*.target /etc/systemd/system/
+      sudo cp deploy/systemd/*.service deploy/systemd/*.target deploy/systemd/*.timer /etc/systemd/system/
       sudo systemctl daemon-reload
     fi
     log "restarting trading-engine.target…"

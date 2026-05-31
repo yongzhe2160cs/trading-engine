@@ -1,0 +1,15 @@
+# Runs trading-backup.service every 6 hours (00/06/12/18 UTC), keeping ~14 days
+# of snapshots (--keep 56). Enable with:
+#   sudo systemctl enable --now trading-backup.timer
+[Unit]
+Description=Run the trading engine state backup every 6 hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:00:00
+# Catch up on a missed run if the box was off at the scheduled time.
+Persistent=true
+# Spread load / avoid an exact-on-the-hour spike.
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target
