@@ -6902,3 +6902,85 @@ US vs. off-session hours?
 - Crypto market structure periods: practitioner reference (CoinGecko / Messari reports)
 - Intraday vs. overnight returns / Barclay & Hendershott (2003, RFS): <https://academic.oup.com/rfs/article-abstract/16/4/1553/1598993>
 - Session effects in crypto: <https://www.sciencedirect.com/science/article/pii/S1057521920301253>
+
+---
+
+## Study KKKKK — ARCH LM test: confirming vol clustering for GARCH model justification
+
+### Why (research grounding)
+Study N (EWMA/GARCH vol forecast) proposes replacing the trailing realized vol with
+a GARCH(1,1) one-step-ahead forecast. But GARCH is only justified if the return
+series exhibits **ARCH effects** — that is, if large returns today predict large
+returns tomorrow (volatility clustering). If the crypto perp returns do NOT exhibit
+ARCH effects, GARCH adds computational complexity without a corresponding benefit,
+and the simpler EWMA (which also models vol clustering but with fewer parameters)
+is preferred.
+
+The **ARCH LM test** (Engle 1982) formally tests the null hypothesis of no ARCH
+effects: regress squared residuals on their lags and test whether the coefficients
+are jointly zero (LM statistic follows χ² under the null). If the test rejects
+(p < 0.05), ARCH effects are confirmed and GARCH is justified. If it fails to
+reject, the return distribution is conditionally homoskedastic and Study N's GARCH
+should be replaced with EWMA only.
+
+### Mechanism
+For each asset's 1h log-return series: run the ARCH LM test at lags 1, 5, 10, 24.
+Use `statsmodels.stats.diagnostic.het_arch`. Report the test statistic and p-value
+per lag per asset. Also run the test on the daily portfolio returns.
+
+### Files (research only)
+- `analysis/research/research_arch_test.py` — ARCH LM test per asset and portfolio,
+  recommendation for Study N; writeup `analysis/research_arch_test.md`.
+
+### Falsification / acceptance bar
+- **If ARCH effects not significant:** conclude that GARCH is not justified for
+  this return series; Study N should focus on EWMA only and drop the GARCH option.
+- **If ARCH effects confirmed (p < 0.05):** confirm GARCH is justified and
+  provide this test result as the empirical basis for Study N's adoption.
+
+---
+
+## Study LLLLL — Macro conditioning: performance in high vs. low rate environments
+
+### Why (research grounding)
+2022 saw both the most severe crypto bear market and the fastest US interest rate
+hiking cycle since the 1980s (Fed Funds Rate from 0.25% to 4.5% in 12 months).
+The correlation between crypto returns and macro variables (DXY, real rates, equity
+vol) increased significantly in this period. If TSMOM's alpha is sensitive to the
+macro rate environment, the operator should adjust expectations accordingly.
+
+The Study GGGG (traditional asset correlations) computes the full-sample correlation
+with SPY/TLT/GLD. This study extends that analysis by **conditioning on the rate
+environment**: high rates (US 10y real yield > 1.5%) vs. low rates (< 1.5%).
+
+If TSMOM performs worse in high-rate environments, this is a macro risk factor
+that should inform the deployment decision and possibly trigger a position reduction
+when real rates rise rapidly.
+
+### Mechanism
+Download US 10y TIPS yield (real rate) from FRED (`DGS10` − `T10YIE` or the direct
+TIPS yield `DFII10`). Define "high rate regime" as trailing 30d average real yield
+> 1.5% and "low rate regime" as < 0.5%. For each regime, compute TSMOM Sharpe,
+max-DD, and correlation with SPY.
+
+Also compute the correlation between `Δreal_rate` (change in real yield over the
+past 30 days) and the TSMOM portfolio return over the next 30 days.
+
+### Files (research only)
+- `analysis/research/research_macro_rate.py` — FRED real yield download, regime
+  conditioning, performance table; writeup `analysis/research_macro_rate.md`.
+
+### Falsification / acceptance bar
+- **Data availability:** if TIPS yield data from FRED covers < 80% of the backtest
+  period, flag and run on the available sub-period only.
+- **Regime-conditional Sharpe:** if Sharpe in the high-rate regime is < 0.5 AND
+  the sample is ≥ 12 months, this is a material finding — the strategy's edge may
+  be rate-dependent. Recommend adding real-rate level as a monitoring variable.
+- **Predictive correlation:** if `corr(Δreal_rate, next_30d_TSMOM_return)` is
+  significant (p < 0.10, HAC), the macro rate is a TSMOM performance predictor
+  — add to the composite regime health score (Study BBB).
+
+## Sources (this round)
+- ARCH LM test / Engle (1982, Econometrica): <https://www.jstor.org/stable/1912773>
+- Real interest rates and crypto / Bianchi & Tamoni (2022): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3866576>
+- FRED TIPS yield data: <https://fred.stlouisfed.org/series/DFII10>
