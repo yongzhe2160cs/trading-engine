@@ -2016,3 +2016,131 @@ the expected IS saving for those orders using the arrival-mid benchmark.
 - Bootstrap CIs for performance statistics / Opdyke (2007): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=985264>
 - Optimal execution and limit/market order split / Avellaneda & Stoikov (2008): <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=1107135>
 - Almgren & Chriss (2001) optimal execution: <https://www.math.nyu.edu/faculty/chriss/optliq_f.pdf>
+
+---
+
+## Study DD — TSMOM signal IC decay profile across prediction horizons
+
+### Why (research grounding)
+The TSMOM signal is evaluated at a **daily rebalance** frequency, implying the
+edge is expected to persist for approximately 24h. But the signal's information
+coefficient (IC = Spearman rank correlation of `signal[t]` with
+`return[t+h]`) at different prediction horizons `h ∈ {1h, 4h, 8h, 24h, 48h, 7d}`
+has never been profiled. Two important unknowns follow from this gap:
+
+1. **Rebalance timing:** if peak IC is at h=4h (decays by h=24h), the daily
+   rebalance is executing too slowly and an intra-day rebalance would capture more
+   edge. Conversely, if IC peaks at h=48h, the strategy could rebalance every-other-
+   day and save cost.
+2. **Signal freshness vs. transaction cost trade-off:** Study Q's TCA framework
+   measures the cost of each rebalance; the IC profile tells us whether each
+   rebalance is buying signal decay-time or genuine predictive window.
+
+Academic context: Grinold (1989) "The Fundamental Law of Active Management"
+defines IC as the key input to the information ratio. Momentum IC profiles in
+equities consistently show an initial IC peak at 1–3 months followed by reversal;
+crypto TSMOM at the 720h lookback operates near this window and the decay may
+look different from equity momentum. No profile of this specific strategy's IC
+at sub-24h horizons exists in the project research.
+
+### Hypothesis
+IC is positive and maximised at h=24h (aligned with the rebalance frequency) for
+the 720h lookback. At h=1h the IC is near zero (the signal is not designed for
+intraday prediction); at h=7d the IC remains positive but lower (trend still alive
+but weaker confirmation). **Prior:** given the strategy's documented edge is robust
+at daily timescales, IC > 0 at h=24h is almost certain; the question is whether
+intraday horizons also show IC > 0 (which would argue for more frequent rebalancing)
+or whether the IC is entirely a daily phenomenon.
+
+### Mechanism
+Using the existing OHLCV cache at 1h resolution: for each bar `t`, compute
+`signal_720h[t]` (the deployed signal); compute forward log-return at each
+horizon `h ∈ {1, 4, 8, 12, 24, 48, 72, 168}` hours; compute Spearman IC(h) over
+the full sample and separately per asset. Bootstrap the IC(h) curve (1,000
+resamples) to get CI bands. Plot IC vs h with 90% CI bands.
+
+Also compute the **IC information ratio** (mean IC / std IC across time) at each
+horizon to distinguish persistent from volatile IC.
+
+### Files (research only)
+- `analysis/research/research_ic_decay.py` — IC sweep, bootstrap CI bands, IC-IR
+  curve; writeup `analysis/research_ic_decay.md`.
+
+### Falsification / acceptance bar
+- **IC > 0 at h=24h required:** if the IC at the deployed rebalance horizon is
+  not significantly positive (bootstrap 5th percentile > 0), this is a fundamental
+  signal validity failure — escalate immediately.
+- **IC profile monotonicity check:** report whether IC is monotone decreasing from
+  some peak (expected for momentum) or has a secondary peak (unexpected — would
+  suggest multiple signal regimes).
+- **Rebalance-frequency implication:** if peak IC is at h < 12h, produce a
+  supplementary comparison of daily vs. 12h rebalance in simulation; if at h > 48h,
+  suggest every-other-day rebalance as a cost-saving investigation.
+
+---
+
+## Study EE — Purged CV embargo period calibration via autocorrelation decay
+
+### Why (research grounding)
+The purged cross-validation infrastructure (Study O / CPCV framework) uses an
+embargo period between train and test folds to prevent label leakage through
+autocorrelated features. The standard recommendation (López de Prado, AFML ch. 7)
+is to embargo `h` bars, where `h` is the expected feature autocorrelation length.
+The current implementation uses a fixed embargo. But the **optimal embargo length**
+is data-dependent: if the TSMOM signal's autocorrelation decays to insignificance
+within 5 bars, an embargo of 20 bars wastes data; if it persists for 50 bars,
+an embargo of 5 bars still has leakage.
+
+The correct calibration is: (1) compute the autocorrelation function (ACF) of
+`signal_720h[t]` per asset; (2) find the first lag `h*` at which the ACF drops
+below the Bartlett 95% significance band; (3) use `h* + 1` as the minimum embargo
+length. This is a **one-time calibration** that makes all subsequent CV results
+statistically valid, but it has never been done systematically for this signal.
+
+The Ljung-Box test (already used in `analysis/significance.py` for the Newey-West
+HAC correction) provides the ACF significance test. The serial dependence study
+(`quant_serial_dependence.py`) may partially overlap — but this study is
+specifically about the *embargo calibration* consequence, not serial dependence
+as a standalone finding.
+
+### Hypothesis
+The TSMOM signal has significant autocorrelation up to approximately lb/10 bars
+(≈ 72h for lb=720h), because the signal changes slowly as each bar's contribution
+enters/exits the lookback window. The current fixed embargo period in Study O may
+be shorter than this — producing slightly optimistic OOS results in all prior
+studies. **Prior:** the effect is expected to be small (1–3% OOS Sharpe
+over-estimation) but should be quantified precisely and corrected.
+
+### Mechanism
+For each asset: compute the ACF of `signal_720h[t]` up to lag 200h. Overlay the
+Bartlett 95% significance band. Find `h* = min{h : |ACF(h)| < 1.96/√T}`. Also
+compute the partial ACF to distinguish AR order from MA structure.
+
+Compare: (a) the current embargo period used in Study O; (b) the ACF-calibrated
+`h*`; (c) re-run the core PBO analysis (Item 1 / `analysis/significance.py`)
+with the calibrated embargo and report whether the PBO estimate changes by >1%.
+If the OOS Sharpe estimate changes by >5%, flag all prior OOS results as needing
+recalibration.
+
+### Files (research only)
+- `analysis/research/research_embargo_calibration.py` — ACF/PACF per asset,
+  `h*` computation, re-run of PBO with calibrated embargo; writeup
+  `analysis/research_embargo_calibration.md`.
+
+### Falsification / acceptance bar
+- **ACF computation check:** use `statsmodels.tsa.stattools.acf` with Bartlett
+  method; verify it matches a manual `np.correlate` computation on 100 bars.
+- **Embargo impact quantified:** the study must report the delta in OOS Sharpe
+  between the old and calibrated embargo — even if the delta is small, state it
+  explicitly so all prior studies' results can be interpreted with the correct
+  caveat.
+- **Adopt the calibrated embargo:** if `h*` is materially different from the
+  current fixed value (> ±20%), update the CPCV default embargo in
+  `analysis/significance.py` and annotate all prior OOS results with the
+  calibration uncertainty. This is an infrastructure fix, not a strategy change.
+
+## Sources (this round)
+- Fundamental Law of Active Management / Grinold (1989): <https://www.pm-research.com/content/iijpormgmt/15/3/30>
+- Information coefficient and active return prediction: <https://www.cfainstitute.org/insights/articles/fundamental-law-of-active-management>
+- Purged and embargo cross-validation / López de Prado (AFML ch. 7): <https://www.wiley.com/en-us/Advances+in+Financial+Machine+Learning-p-9781119482086>
+- Bartlett confidence bands for ACF (statsmodels docs): <https://www.statsmodels.org/stable/generated/statsmodels.graphics.tsaplots.plot_acf.html>
