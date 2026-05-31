@@ -6435,3 +6435,94 @@ Compute the optimal delay threshold that maximises `carry_saving − delay_IC_de
 - P&L autocorrelation and strategy health: practitioner reference (systematic fund monitoring)
 - Funding rate timing in perpetual futures: <https://insights.deribit.com/market-research/funding-rates-explained/>
 - Carry-optimal execution timing: related to Koijen et al. (2018) carry decomposition
+
+---
+
+## Study AAAAA — Margin call simulation (safe leverage envelope)
+
+### Why (research grounding)
+For leveraged perpetual futures, positions are force-liquidated when the margin
+ratio drops below the maintenance margin. For Bybit, the maintenance margin rate
+is approximately 0.5% for BTC, 0.5% for ETH, and 1.0% for SOL. The maximum
+drawdown before a margin call is:
+`max_safe_DD = (initial_margin_rate − maintenance_margin_rate) / gross_leverage`
+
+For the vol-targeted strategy with gross leverage ≈ 0.33× (at 20% target vol and
+60% asset vol), the margin call is very far from the current position — but this
+margin of safety narrows as vol increases (higher vol → higher gross leverage via
+vol-targeting). At 120% asset vol (e.g., during a flash crash), the gross leverage
+might reach 0.60×, and the margin call distance is halved.
+
+This study computes the margin call distance as a function of vol level and ensures
+the strategy's vol-targeting never inadvertently approaches the margin call boundary.
+
+### Mechanism
+For each combination of `(vol_level, gross_leverage)`: compute `margin_ratio[t] =
+(equity[t] − maintenance_margin × gross_notional) / gross_notional`. Simulate
+this ratio over the worst historical drawdown periods (Study AA). Report the
+minimum margin ratio observed and the distance to the maintenance margin level.
+
+Also compute: "At what vol level does the gross leverage (from vol-targeting) reach
+a point where the margin call distance < 5%?" — this is the vol threshold above
+which the strategy should not be running at the current vol-target.
+
+### Files (research only)
+- `analysis/research/research_margin_safety.py` — margin ratio simulation,
+  vol-level sensitivity, flash-crash margin distance; writeup
+  `analysis/research_margin_safety.md`.
+
+### Falsification / acceptance bar
+- **Margin call never triggered:** in all historical flash-crash scenarios (Study AA),
+  the simulated margin ratio must remain > maintenance margin. If any scenario
+  triggers a simulated margin call, the gross-exposure cap must be reduced — escalate.
+- **Deliverable:** "The strategy maintains a minimum margin ratio of X% in the
+  worst historical scenario (FTX crash with vol at 120%). The margin call threshold
+  is Y gross leverage, corresponding to vol of Z% above target."
+
+---
+
+## Study BBBBB — Crypto Fama-French factor regression
+
+### Why (research grounding)
+The Jensen alpha computation in Session 12 only controls for BTC beta. In a more
+complete factor model, TSMOM alpha should be computed after controlling for:
+1. **Crypto market factor** (equal-weight BTC+ETH+SOL return): the "beta" to the
+   overall crypto market.
+2. **Size factor** (large-cap vs. small-cap crypto, proxied by BTC-weighted vs.
+   SOL-weighted return): a size premium.
+3. **Momentum factor** (past-winner vs. past-loser, the "factor" version of TSMOM
+   itself): the strategy may be capturing the momentum risk premium, not generating
+   excess alpha above it.
+
+Computing `α_FF3 = TSMOM_return − β₁ × market − β₂ × size − β₃ × momentum`
+would show whether TSMOM generates alpha beyond what a passive momentum-factor
+ETF would provide.
+
+### Mechanism
+Construct the three factors from the OHLCV cache:
+- Market: equal-weight BTC+ETH+SOL return.
+- Size: BTC_return − SOL_return (large minus small, a proxy).
+- Momentum: the in-sample equal-weight of 30d-winners minus 30d-losers
+  (defined within the 3-asset universe).
+
+Run the three-factor regression of daily TSMOM P&L on these factors. Report
+the alpha (intercept), factor loadings, and R² of the model.
+
+### Files (research only)
+- `analysis/research/research_ff3_crypto.py` — factor construction, three-factor
+  regression, alpha report; writeup `analysis/research_ff3_crypto.md`.
+
+### Falsification / acceptance bar
+- **Alpha significantly positive:** the FF3 alpha must be positive and
+  significant at p < 0.10 (Newey-West) to claim genuine factor-adjusted alpha.
+  If the alpha is insignificant, TSMOM's apparent edge is fully explained by
+  exposure to the crypto momentum factor — a finding that deflates the uniqueness
+  of the signal.
+- **R² interpretation:** if R² > 0.8, the strategy is essentially a factor
+  portfolio with no idiosyncratic alpha. If R² < 0.3, the strategy has
+  substantial factor-unexplained return — both cases are informative.
+
+## Sources (this round)
+- Bybit margin requirements: practitioner reference (Bybit.com/en/help-center)
+- Fama-French three-factor model: Fama & French (1993): <https://www.sciencedirect.com/science/article/pii/0304405X93900235>
+- Crypto factor models / Liu, Tsyvinski & Wu (2022): <https://www.nber.org/papers/w28510>
