@@ -205,5 +205,7 @@ class TestBuildBrokerAndCli:
 
     def test_main_run_loop_path(self, hb_path, monkeypatch):
         write_heartbeat({}, path=hb_path)
-        monkeypatch.setattr(mon_mod.time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt))
+        monkeypatch.setattr(
+            mon_mod.time, "sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt)
+        )
         assert mon_mod.main(["--interval", "1", "--no-broker"]) == 0
