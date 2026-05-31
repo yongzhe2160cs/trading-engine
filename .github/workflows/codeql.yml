@@ -1,0 +1,60 @@
+name: CodeQL
+
+# Static security analysis of the Python source. Complements the other scanners:
+#   pip-audit (ci.yml)  — known CVEs in requirements.txt
+#   trivy (trivy.yml)   — known CVEs in the built image (OS + libs)
+#   codeql (here)       — code-level vulnerabilities in OUR source
+#                         (injection, unsafe deserialisation, path traversal, …)
+#
+# Runs on pushes/PRs that touch Python (or this workflow) plus a weekly sweep so
+# newly-added CodeQL queries re-scan an unchanged main.
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "**.py"
+      - ".github/workflows/codeql.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "**.py"
+      - ".github/workflows/codeql.yml"
+  schedule:
+    # Mondays 06:30 UTC — just after the weekly trivy scan (06:00).
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # CodeQL uploads its findings to the repo's Security tab (code scanning alerts).
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze (python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # github/codeql-action is GitHub's own first-party action; GitHub ships
+      # security fixes to the v3 major and recommends tracking it (rather than an
+      # exact patch pin) so analysis stays current. Dependabot still watches it.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python
+          # The default + security-extended suite catches more real issues at the
+          # cost of a little more noise; appropriate for a money-handling service.
+          queries: security-extended
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:python"
