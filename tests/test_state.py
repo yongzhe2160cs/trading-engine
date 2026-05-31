@@ -242,7 +242,11 @@ class TestSaveLoadRoundTrip:
         orig = state_mod.STATE_FILE
         state_mod.STATE_FILE = path
         try:
-            save_state(rm, {"ETH/USDT:USDT": {"order_id": "PENDING"}})
+            save_state(rm, {"ETH/USDT:USDT": {
+                "order_id": "PENDING", "side": "long", "entry": 100.0,
+                "sl": 90.0, "tp": 120.0, "size": 1.0,
+                "submitted_at": datetime.now(timezone.utc).isoformat(),
+            }})
             snapshot = load_snapshot(path)
         finally:
             state_mod.STATE_FILE = orig
@@ -252,3 +256,24 @@ class TestSaveLoadRoundTrip:
         assert restored._halted is True
         assert restored._consec_losses == 3
         assert snapshot["pending_entries"]["ETH/USDT:USDT"]["order_id"] == "PENDING"
+
+    @pytest.mark.parametrize(
+        ("key", "journal"),
+        [
+            ("pending_entries", {"BTC": []}),
+            ("pending_entries", {"BTC": {"order_id": "PENDING"}}),
+            ("pending_entries", {"BTC": {
+                "order_id": "PENDING", "side": "long", "entry": 100.0,
+                "sl": 110.0, "tp": 120.0, "size": 1.0,
+                "submitted_at": "2026-05-29T10:00:00+00:00",
+            }}),
+            ("pending_closes", {"BTC": {"submitted_at": "not-a-timestamp"}}),
+        ],
+    )
+    def test_load_rejects_invalid_pending_journals(self, tmp_path, key, journal):
+        path = tmp_path / "state.json"
+        path.write_text(json.dumps({key: journal}), encoding="utf-8")
+        snapshot = load_snapshot(path)
+        assert snapshot["pending_entries"] == {}
+        assert snapshot["pending_closes"] == {}
+        assert snapshot["load_error"]

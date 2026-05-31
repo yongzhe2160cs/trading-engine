@@ -27,6 +27,40 @@ log = get_logger("state")
 STATE_FILE = Path(os.getenv("STATE_FILE", str(DATA_DIR / "live_state.json")))
 
 
+def _parse_journal_timestamp(symbol: str, journal: dict, key: str) -> None:
+    value = journal.get(key)
+    if not isinstance(value, str):
+        raise ValueError(f"{symbol}: pending journal {key} must be an ISO timestamp")
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError(f"{symbol}: pending journal {key} must include a timezone")
+
+
+def _validate_pending_journals(pending_entries: dict, pending_closes: dict) -> None:
+    for symbol, journal in pending_entries.items():
+        if not isinstance(journal, dict):
+            raise ValueError(f"{symbol}: pending entry journal must be a mapping")
+        _parse_journal_timestamp(symbol, journal, "submitted_at")
+        if journal.get("cancel_requested_at") is not None:
+            _parse_journal_timestamp(symbol, journal, "cancel_requested_at")
+        if not isinstance(journal.get("order_id"), str) or not journal["order_id"]:
+            raise ValueError(f"{symbol}: pending entry order_id must be a non-empty string")
+        if journal.get("side") not in {"long", "short"}:
+            raise ValueError(f"{symbol}: pending entry side is invalid")
+        values = tuple(journal.get(field) for field in ("entry", "sl", "tp", "size"))
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                   and math.isfinite(value) and value > 0 for value in values):
+            raise ValueError(f"{symbol}: pending entry prices and size must be finite and positive")
+        entry, sl, tp, _ = values
+        if not ((journal["side"] == "long" and sl < entry < tp)
+                or (journal["side"] == "short" and tp < entry < sl)):
+            raise ValueError(f"{symbol}: pending entry stop and target are invalid")
+    for symbol, journal in pending_closes.items():
+        if not isinstance(journal, dict):
+            raise ValueError(f"{symbol}: pending close journal must be a mapping")
+        _parse_journal_timestamp(symbol, journal, "submitted_at")
+
+
 def _empty_snapshot(load_error: str | None = None) -> dict:
     snapshot = {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
     if load_error is not None:
@@ -101,6 +135,7 @@ def load_snapshot(path: Path | None = None) -> dict:
             raise ValueError("pending_entries snapshot must be a mapping")
         if not isinstance(pending_closes, dict):
             raise ValueError("pending_closes snapshot must be a mapping")
+        _validate_pending_journals(pending_entries, pending_closes)
         positions = {}
         for sym, d in positions_raw.items():
             if not isinstance(d, dict):
