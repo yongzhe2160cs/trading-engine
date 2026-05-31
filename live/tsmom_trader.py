@@ -46,8 +46,13 @@ from config.settings import CORR_GROUP, TSMOM_DEPLOY_PARAMS, RiskParams
 from execution.broker import Broker, PositionStatus
 from risk.manager import RiskManager, historical_var
 from strategy.tsmom import TsmomParams, latest_target_positions, book_vol_scalar
+from utils.obs_log import log_event
 
 log = logging.getLogger(__name__)
+
+# Component tag for the structured decision-path events this trader emits
+# (see utils.obs_log + GET /api/logs?component=tsmom_trader).
+_OBS = "tsmom_trader"
 
 # Single source of truth: the live momentum book reads its parameters from
 # config.settings.TSMOM_DEPLOY_PARAMS (and any active profile override) rather
@@ -497,6 +502,15 @@ class TsmomTrader:
         """Fill a single rebalance leg, raising ``RuntimeError`` on hard failure."""
         if not self.maker_first:
             if not self.broker.place_market_order(order.symbol, order.side, order.size):
+                log_event(
+                    _OBS,
+                    "order_failed",
+                    level="error",
+                    symbol=order.symbol,
+                    side=order.side,
+                    size=float(order.size),
+                    path="market",
+                )
                 raise RuntimeError(f"{order.symbol}: rebalance order failed")
             self.last_fills["taker"] += order.size
             # Record the leg for the executions table. The market path takes no
@@ -526,20 +540,23 @@ class TsmomTrader:
         crossed_reason: str,
     ) -> None:
         """Append one per-leg execution record to ``last_fills['legs']``."""
-        self.last_fills["legs"].append(
-            {
-                "symbol": order.symbol,
-                "side": order.side,
-                "target_contracts": float(order.size),
-                "arrival_mid": arrival_mid,
-                "avg_fill_price": avg_fill_price,
-                "slippage_vs_arrival_bps": slippage_vs_arrival_bps,
-                "maker_filled": float(maker_filled),
-                "taker_filled": float(taker_filled),
-                "attempts": int(attempts),
-                "crossed_reason": crossed_reason,
-            }
-        )
+        leg = {
+            "symbol": order.symbol,
+            "side": order.side,
+            "target_contracts": float(order.size),
+            "arrival_mid": arrival_mid,
+            "avg_fill_price": avg_fill_price,
+            "slippage_vs_arrival_bps": slippage_vs_arrival_bps,
+            "maker_filled": float(maker_filled),
+            "taker_filled": float(taker_filled),
+            "attempts": int(attempts),
+            "crossed_reason": crossed_reason,
+        }
+        self.last_fills["legs"].append(leg)
+        # Every executed leg (market or maker-first) funnels through here, so this
+        # is the one place that captures the full fill outcome — maker/taker split,
+        # slippage-vs-arrival and why we crossed — for the /api/logs audit trail.
+        log_event(_OBS, "order_filled", **leg)
 
     def _execute_maker_first(self, order: RebalanceOrder) -> None:
         """Rest a passive PostOnly limit, re-quoting the remainder, then market.
@@ -639,6 +656,15 @@ class TsmomTrader:
             # byte-for-byte the PR #120 path when the guards are off.
             mkt = self.broker.place_market_order(symbol, side, round(remaining, 4))
             if mkt is None:
+                log_event(
+                    _OBS,
+                    "order_failed",
+                    level="error",
+                    symbol=symbol,
+                    side=side,
+                    size=round(remaining, 4),
+                    path="maker_first_fallback",
+                )
                 raise RuntimeError(f"{symbol}: maker-first market fallback failed")
             self.last_fills["taker"] += remaining
             taker_qty = remaining
