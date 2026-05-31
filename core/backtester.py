@@ -2,6 +2,8 @@ import pandas as pd
 import numpy as np
 from datetime import datetime
 
+OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
+
 
 def _finite_float(value, label, minimum, maximum=None, maximum_inclusive=True):
     if isinstance(value, bool):
@@ -17,6 +19,32 @@ def _finite_float(value, label, minimum, maximum=None, maximum_inclusive=True):
         if invalid_maximum:
             operator = "at most" if maximum_inclusive else "less than"
             raise ValueError(f"{label} must be {operator} {maximum}")
+    return normalized
+
+
+def _validate_market_frame(df):
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        raise ValueError("market data must be a non-empty pandas DataFrame")
+    missing = [column for column in OHLCV_COLUMNS if column not in df.columns]
+    if missing:
+        raise ValueError(f"market data missing OHLCV column(s): {missing}")
+    if not isinstance(df.index, pd.DatetimeIndex) or df.index.isna().any():
+        raise ValueError("market data contains invalid timestamps")
+    if not df.index.is_monotonic_increasing or df.index.has_duplicates:
+        raise ValueError("market data timestamps must be ordered and unique")
+    values = df[OHLCV_COLUMNS].apply(pd.to_numeric, errors="coerce")
+    prices = values[["open", "high", "low", "close"]]
+    invalid = (
+        ~np.isfinite(values).all(axis=1)
+        | (prices <= 0).any(axis=1)
+        | (values["volume"] < 0)
+        | (values["high"] < prices[["open", "low", "close"]].max(axis=1))
+        | (values["low"] > prices[["open", "high", "close"]].min(axis=1))
+    )
+    if invalid.any():
+        raise ValueError(f"market data contains {int(invalid.sum())} invalid OHLCV row(s)")
+    normalized = df.copy()
+    normalized[OHLCV_COLUMNS] = values
     return normalized
 
 
@@ -53,9 +81,9 @@ class Backtester:
         Runs the backtest simulation over a dataframe containing historical candles and indicators.
         """
         self.reset()
-        
+
         # Make sure indicators are calculated
-        df = strategy.calculate_indicators(df_with_indicators)
+        df = strategy.calculate_indicators(_validate_market_frame(df_with_indicators))
         
         timestamps = df.index
         opens = df['open'].values

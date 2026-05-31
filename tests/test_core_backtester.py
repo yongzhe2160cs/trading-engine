@@ -160,3 +160,33 @@ def test_real_strategy_smoke_runs():
 def test_rejects_invalid_accounting_controls(kwargs, label):
     with pytest.raises(ValueError, match=label):
         Backtester(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("close", float("nan")),
+        ("close", 0),
+        ("volume", -1),
+        ("high", 99),
+        ("low", 101),
+    ],
+)
+def test_rejects_invalid_market_rows(column, value):
+    frame = flat_market()
+    frame.loc[frame.index[0], column] = value
+    with pytest.raises(ValueError, match="invalid OHLCV"):
+        Backtester().run(frame, OneShotLongStrategy())
+
+
+def test_rejects_missing_market_columns():
+    with pytest.raises(ValueError, match="missing OHLCV"):
+        Backtester().run(flat_market().drop(columns=["volume"]), OneShotLongStrategy())
+
+
+@pytest.mark.parametrize("index_transform", [lambda index: index[::-1], lambda index: index[:-1].append(index[-2:-1])])
+def test_rejects_invalid_market_chronology(index_transform):
+    frame = flat_market()
+    frame.index = index_transform(frame.index)
+    with pytest.raises(ValueError, match="ordered and unique"):
+        Backtester().run(frame, OneShotLongStrategy())
