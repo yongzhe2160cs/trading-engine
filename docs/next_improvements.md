@@ -2291,3 +2291,136 @@ GARCH forecast).
 - Monte Carlo risk simulation / López de Prado (AFML ch. 14): <https://www.wiley.com/en-us/Advances+in+Financial+Machine+Learning-p-9781119482086>
 - Momentum crashes / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
 - Value and momentum everywhere / Asness, Moskowitz & Pedersen (2013, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12021>
+
+---
+
+## Study HH — Vol-target sensitivity sweep (target_vol 10%–30%)
+
+### Why (research grounding)
+The strategy's vol-target (`target_vol = 0.20`, i.e. 20% annualised) is
+hardcoded in `strategy/tsmom.py`. The *theory* of vol-targeting predicts that the
+**Sharpe ratio should be invariant to the vol-target level**: a higher target only
+scales up both return and vol proportionally. If this invariance holds empirically,
+any target from 10%–30% is equivalent on a risk-adjusted basis, and the choice
+matters only for absolute P&L and drawdown level — not for Sharpe. If it does
+*not* hold (e.g., Sharpe is lower at 30% because the higher leverage amplifies
+transaction costs or margin-related friction), the optimal target is a calibration
+parameter, not a free dial.
+
+This is not in any existing research script. It is a direct production-config
+calibration study — its output is a concrete recommendation for the `target_vol`
+setting and a quantification of how much Sharpe degrades (or improves) with
+leverage.
+
+References: Moreira & Muir (2017) "Volatility-Managed Portfolios" (JF) — the
+foundational paper on managed-vol strategies, which shows vol-targeting lifts
+Sharpe for momentum portfolios; Hurst et al. (2017) on the role of leverage in
+trend following.
+
+### Hypothesis
+Sharpe is approximately invariant to `target_vol` in the 10%–25% range (the
+theory holds) but degrades at 30% because the leverage-adjusted position size
+exceeds the exchange's effective liquidity in thin periods, amplifying impact
+cost. **Prior:** the impact cost at current AUM levels should be small relative
+to the Sharpe lift from vol-targeting; degradation at 30% may not be visible
+at backtest scale (where impact is approximated by a fixed fee) but would be
+real in live trading.
+
+### Mechanism
+Sweep `target_vol ∈ {0.10, 0.12, 0.15, 0.18, 0.20, 0.22, 0.25, 0.28, 0.30}`.
+For each level, run `run_portfolio_backtest` with the vol-target parameter
+replaced. Report: Sharpe, CAGR, max-DD, Calmar, mean daily gross leverage,
+peak gross leverage (99th percentile), and estimated daily impact cost (using
+AC model from Study R at each leverage level). Bootstrap CI on Sharpe to confirm
+whether any observed difference is statistically significant or sampling noise.
+
+### Files (research only)
+- `analysis/research/research_vol_target_sweep.py` — parameter sweep with
+  bootstrap CIs on Sharpe; writeup `analysis/research_vol_target_sweep.md`.
+
+### Falsification / acceptance bar
+- **Sharpe invariance null:** test whether the observed Sharpe values across the
+  sweep are consistent with the null of Sharpe invariance (i.e., the variance
+  across target levels is within the bootstrap CI of any single level). If
+  invariance holds, report the finding as *positive* (the strategy is robust to
+  the vol-target setting) and recommend the current 20% as a reasonable default
+  with no compelling reason to change.
+- **Leverage sanity:** peak gross leverage must not exceed 5× at any vol target
+  in the sweep (a hard physical constraint given Bybit's max leverage); if it
+  does, cap the sweep at the level where peak leverage = 5×.
+- **Impact cost estimate included:** the impact cost at each target level must be
+  estimated (even roughly) and the impact-adjusted Sharpe reported alongside the
+  raw Sharpe. If the impact adjustment changes the optimal target, that is the
+  primary finding.
+- **Production recommendation:** the study must conclude with a specific
+  recommendation (keep 20%, or change to X%) with a stated confidence.
+
+---
+
+## Study II — Post-drawdown return analysis (persistence vs. mean-reversion)
+
+### Why (research grounding)
+The drawdown de-risk overlay (off by default, `risk/manager.py`) reduces gross
+exposure after the portfolio has entered a drawdown. The implicit assumption is
+that drawdowns are *persistent*: the strategy has entered a bad regime, and
+reducing size avoids further losses. But the opposite case — **mean-reversion of
+the drawdown** — is plausible for momentum strategies: after a momentum strategy
+enters a drawdown, the trend may have reversed and the strategy (which would
+then flip its signal) is positioned to profit. If post-drawdown returns are
+positive on average, the de-risk overlay *imposes a cost* by reducing size
+at exactly the wrong time.
+
+Daniel & Moskowitz (2016) document "momentum crashes" for equity momentum — the
+strategy goes into deep drawdown during sharp trend reversals, and post-crash
+returns can be either negative (persistent crash) or positive (recovery). For
+crypto TSMOM with a 720h lookback, the signal lag means the crash phase is
+likely shorter (720h = 30 days; signal may flip within 2–3 days of a sharp move)
+than for longer-lookback equity momentum.
+
+This study provides the *empirical* calibration for the drawdown de-risk overlay:
+is it a cost-saving feature or an alpha-destroying one?
+
+### Hypothesis
+Post-drawdown returns (the 1d, 3d, 7d window after the portfolio crosses −5% /
+−10% drawdown from peak) are **not significantly different from unconditional
+returns** — the drawdown carries no predictive information for the next return,
+consistent with the strategy having already priced in the regime change in its
+signal. If so, the de-risk overlay is neither helpful nor harmful as an alpha
+decision — but is justified purely as a *risk* control to limit worst-case loss.
+**Prior:** for short-lookback crypto TSMOM, drawdowns are expected to be followed
+by recovery as the signal adapts; equity momentum crash persistence may not apply.
+
+### Mechanism
+Define drawdown events: bars where the portfolio drawdown from its prior peak
+exceeds `−d` for `d ∈ {3%, 5%, 10%, 15%}`. For each event, measure the
+subsequent cumulative return over `{1d, 3d, 7d, 14d}` windows. Compare the
+distribution of these post-event returns to the unconditional distribution using a
+Wilcoxon signed-rank test (non-parametric, appropriate given the fat tails).
+
+Also: split events by whether the TSMOM signal was still in the same direction as
+the pre-drawdown signal vs. had already flipped. If post-event returns are better
+when the signal has flipped (the strategy adapted), this confirms the signal's
+mean-reversion capability and argues against the de-risk overlay.
+
+### Files (research only)
+- `analysis/research/research_post_dd.py` — event study (drawdown events ×
+  forward return windows), Wilcoxon tests, signal-flip conditioning; writeup
+  `analysis/research_post_dd.md`.
+
+### Falsification / acceptance bar
+- **Event count:** each `(d, window)` cell must have ≥ 30 events for the Wilcoxon
+  test to have adequate power; if not, pool depths or reduce the window count.
+- **Significance standard:** p < 0.10 Wilcoxon for any `(d, window)` pair to claim
+  post-drawdown return is significantly different from unconditional.
+- **Production implication:** if no significant persistence or mean-reversion is
+  found, conclude the overlay is a *neutral* alpha decision and the current "off
+  by default" setting is appropriate — it should only be enabled for risk-management
+  reasons (capping max-DD), not for alpha reasons.
+- **If persistence is found (p < 0.10 negative post-event returns):** this provides
+  the empirical justification to enable the drawdown de-risk overlay by default,
+  with the threshold parameter calibrated to the significant `d` level.
+
+## Sources (this round)
+- Volatility-managed portfolios / Moreira & Muir (2017, JF): <https://onlinelibrary.wiley.com/doi/abs/10.1111/jofi.12513>
+- Momentum crashes / Daniel & Moskowitz (2016, JFE): <https://www.sciencedirect.com/science/article/pii/S0304405X16300824>
+- Trend following and leverage / Hurst, Ooi & Pedersen (2017): <https://www.aqr.com/Insights/Research/Journal-Article/A-Century-of-Evidence-on-Trend-Following-Investing>
