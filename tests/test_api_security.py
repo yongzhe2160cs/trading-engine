@@ -18,6 +18,7 @@ def test_sensitive_controls_disabled_without_admin_token(monkeypatch):
     assert client.post("/api/forward/start", json={}).status_code == 503
     assert client.post("/api/forward/stop").status_code == 503
     assert client.post("/api/settings/save", json={}).status_code == 503
+    assert client.get("/api/forward/status").status_code == 503
 
 
 def test_sensitive_controls_reject_wrong_admin_token(monkeypatch):
@@ -50,6 +51,17 @@ def test_env_update_quotes_values_that_dotenv_could_reinterpret(tmp_path):
 def test_env_update_rejects_invalid_key(tmp_path):
     with pytest.raises(ValueError, match="Invalid environment key"):
         appmod._update_env_file(str(tmp_path / ".env"), {"GOOD\nINJECTED": "value"})
+
+
+def test_env_update_preserves_original_when_replace_fails(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    path.write_text("BYBIT_API_KEY=old\n", encoding="utf-8")
+    monkeypatch.setattr(appmod.os, "replace",
+                        lambda src, dst: (_ for _ in ()).throw(OSError("disk error")))
+    with pytest.raises(OSError, match="disk error"):
+        appmod._update_env_file(str(path), {"BYBIT_API_KEY": "new"})
+    assert path.read_text(encoding="utf-8") == "BYBIT_API_KEY=old\n"
+    assert not (tmp_path / ".env.tmp").exists()
 
 
 def test_forward_adapter_remains_stopping_when_worker_join_times_out():

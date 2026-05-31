@@ -20,7 +20,7 @@ let activeLiveLogs = new Set();
 document.addEventListener("DOMContentLoaded", () => {
     switchTab('forward');
     initLiveCharts();
-    
+
     // Start polling live forward testing status immediately
     startLivePolling();
 });
@@ -35,15 +35,15 @@ function switchTab(tabName) {
     document.querySelectorAll(".nav-btn").forEach(btn => {
         btn.classList.remove("active");
     });
-    
+
     // Show selected section
     const targetSec = document.getElementById(`sec-${tabName}`);
     if (targetSec) targetSec.classList.add("active");
-    
+
     // Set active button
     const targetBtn = document.getElementById(`nav-${tabName}`);
     if (targetBtn) targetBtn.classList.add("active");
-    
+
     // Handle chart resizing when visible
     setTimeout(() => {
         if (tabName === 'forward' && liveCandleChart) {
@@ -69,7 +69,7 @@ function initLiveCharts() {
     // 1. Initialize TradingView Candlestick Chart
     const container = document.getElementById('live-candle-chart');
     if (!container) return;
-    
+
     liveCandleChart = LightweightCharts.createChart(container, {
         width: container.clientWidth,
         height: 380,
@@ -94,7 +94,7 @@ function initLiveCharts() {
             secondsVisible: false,
         },
     });
-    
+
     liveCandleSeries = liveCandleChart.addCandlestickSeries({
         upColor: '#00e676',
         downColor: '#ff3d00',
@@ -103,7 +103,7 @@ function initLiveCharts() {
         wickDownColor: '#ff3d00',
         wickUpColor: '#00e676',
     });
-    
+
     liveEmaSeries = liveCandleChart.addLineSeries({
         color: '#00f2fe',
         lineWidth: 1.5,
@@ -118,14 +118,14 @@ function startLivePolling() {
 
 async function pollLiveStatus() {
     try {
-        const response = await fetch("/api/forward/status");
+        const response = await fetch("/api/forward/status", { headers: adminHeaders({}, false) });
         if (!response.ok) return;
         const data = await response.json();
-        
+
         // Update Sidebar connection pulse
         const pulse = document.getElementById("status-pulse");
         const statusText = document.getElementById("status-text");
-        
+
         if (data.status === "RUNNING") {
             pulse.className = "pulse-dot active";
             statusText.textContent = `Engine: RUNNING (${data.symbol})`;
@@ -140,18 +140,18 @@ async function pollLiveStatus() {
             document.getElementById("btn-forward-toggle").textContent = "Start Forward Tester";
             document.getElementById("btn-forward-toggle").className = "btn btn-success";
         }
-        
+
         // Update metrics
         document.getElementById("f-equity").textContent = formatUSD(data.metrics.current_equity);
         const profitPc = data.metrics.net_profit_pc;
         const profitPcEl = document.getElementById("f-profit-pc");
         profitPcEl.textContent = `${profitPc >= 0 ? '+' : ''}${profitPc.toFixed(2)}%`;
         profitPcEl.className = `metric-change ${profitPc >= 0 ? 'profit' : 'loss'}`;
-        
+
         document.getElementById("f-cash").textContent = formatUSD(data.metrics.cash);
         document.getElementById("f-trades").textContent = data.metrics.total_trades;
         document.getElementById("f-win-rate").textContent = `Win Rate: ${data.metrics.win_rate_pc.toFixed(1)}%`;
-        
+
         // Update live position banner
         const livePosBanner = document.getElementById("live-position-banner");
         if (data.position) {
@@ -160,14 +160,14 @@ async function pollLiveStatus() {
             document.getElementById("f-pos-size").textContent = `${pos.size.toFixed(4)} Units (${pos.type.toUpperCase()})`;
             document.getElementById("f-unrealized-pnl").textContent = `${pos.unrealized_pnl_usd >= 0 ? '+' : ''}${pos.unrealized_pnl_pc.toFixed(2)}%`;
             document.getElementById("f-unrealized-pnl").className = `metric-change ${pos.unrealized_pnl_usd >= 0 ? 'profit' : 'loss'}`;
-            
+
             // Banner details
             document.getElementById("lb-entry").textContent = formatUSD(pos.entry_price);
             document.getElementById("lb-sl").textContent = formatUSD(pos.stop_loss);
             document.getElementById("lb-tp").textContent = formatUSD(pos.take_profit);
             document.getElementById("lb-pnl").textContent = `${pos.unrealized_pnl_usd >= 0 ? '+$' : '-$'}${Math.abs(pos.unrealized_pnl_usd).toFixed(2)}`;
             document.getElementById("lb-pnl").className = pos.unrealized_pnl_usd >= 0 ? 'txt-profit' : 'txt-loss';
-            
+
             // Render SL/TP lines on chart
             // For simplicity, we can draw price lines if needed
         } else {
@@ -176,11 +176,11 @@ async function pollLiveStatus() {
             document.getElementById("f-unrealized-pnl").textContent = "--";
             document.getElementById("f-unrealized-pnl").className = "metric-change neutral";
         }
-        
+
         // Update Terminal Logs
         const terminal = document.getElementById("live-terminal");
         let newLogAdded = false;
-        
+
         data.logs.forEach(log => {
             if (!activeLiveLogs.has(log)) {
                 activeLiveLogs.add(log);
@@ -198,11 +198,11 @@ async function pollLiveStatus() {
                 newLogAdded = true;
             }
         });
-        
+
         if (newLogAdded) {
             terminal.scrollTop = terminal.scrollHeight;
         }
-        
+
         // Update Live Trades Ledger
         const tbody = document.getElementById("live-trades-table").querySelector("tbody");
         if (data.trades.length > 0) {
@@ -220,16 +220,16 @@ async function pollLiveStatus() {
                 tbody.appendChild(tr);
             });
         }
-        
+
         // Update Charts
         if (data.charts.equity.length > 0) {
             updateLiveEquityChart(data.charts.equity);
         }
-        
+
         // For public demo, fetch live price candles of selected symbol
         // and update Candlestick chart
         updateLiveCandleChart(data.symbol, data.timeframe);
-        
+
     } catch (err) {
         console.error("Error in live polling loop:", err);
     }
@@ -252,13 +252,13 @@ async function updateLiveCandleChart(symbol, timeframe) {
         });
         if (!response.ok) return;
         const data = await response.json();
-        
+
         // Parse candles for Lightweight-charts
         // The endpoint returns full backtest data which contains charts.price
         // Let's download the public raw candles instead using a simpler fetch
         // In CCXT, we can get the OHLCV data. Since we have our FastAPI server,
         // let's fetch historical candles through the same endpoint.
-        
+
         // Wait, backtest endpoint already fetches OHLCV. Let's extract the chart price curve!
         // For Lightweight charts, we need candles: { time, open, high, low, close }
         // Let's fetch live OHLCV data from a direct endpoint if available,
@@ -266,10 +266,10 @@ async function updateLiveCandleChart(symbol, timeframe) {
         // Let's calculate simple synthetic candles or just render the price line chart.
         // Wait! The backtest results contain the charts data. But wait, we can fetch
         // the public candle data. Let's make an API call to download the candles.
-        
+
         const priceChart = data.charts.price; // { time, value }
         if (!priceChart || priceChart.length === 0) return;
-        
+
         // Since we want candlestick details, let's load actual candles!
         // To be extremely premium, we can make a lightweight request.
         // Actually, we can fetch live candles from the server.
@@ -290,9 +290,9 @@ async function updateLiveCandleChart(symbol, timeframe) {
                 close: p
             });
         }
-        
+
         liveCandleSeries.setData(candles);
-        
+
         // EMA 200 overlay
         const emas = [];
         let sum = 0;
@@ -313,10 +313,10 @@ async function updateLiveCandleChart(symbol, timeframe) {
             }
         }
         liveEmaSeries.setData(emas);
-        
+
         const lastPrice = priceChart[priceChart.length - 1].value;
         document.getElementById("live-price-legend").textContent = `${symbol}: ${formatUSD(lastPrice)}`;
-        
+
     } catch (err) {
         console.error("Error updating live candles:", err);
     }
@@ -325,13 +325,13 @@ async function updateLiveCandleChart(symbol, timeframe) {
 function updateLiveEquityChart(equityHistory) {
     const ctx = document.getElementById("live-equity-chart").getContext("2d");
     if (!ctx) return;
-    
+
     const labels = equityHistory.map(h => {
         const d = new Date(h.time * 1000);
         return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     });
     const values = equityHistory.map(h => h.value);
-    
+
     if (liveEquityChartInstance) {
         liveEquityChartInstance.data.labels = labels;
         liveEquityChartInstance.data.datasets[0].data = values;
@@ -376,7 +376,7 @@ function updateLiveEquityChart(equityHistory) {
 async function toggleForwardTesting() {
     const btn = document.getElementById("btn-forward-toggle");
     const active = btn.classList.contains("btn-danger");
-    
+
     if (active) {
         // Stop
         btn.textContent = "Stopping...";
@@ -397,10 +397,10 @@ async function toggleForwardTesting() {
         // Start
         const symbol = document.getElementById("forward-symbol").value;
         const timeframe = document.getElementById("forward-timeframe").value;
-        
+
         btn.textContent = "Starting...";
         btn.disabled = true;
-        
+
         try {
             const res = await fetch("/api/forward/start", {
                 method: 'POST',
@@ -438,18 +438,18 @@ async function runBacktest() {
     const start_date = document.getElementById("b-start").value;
     const end_date = document.getElementById("b-end").value;
     const capital = parseFloat(document.getElementById("b-capital").value);
-    
+
     const fast_ema = parseInt(document.getElementById("b-fast-ema").value);
     const slow_ema = parseInt(document.getElementById("b-slow-ema").value);
     const atr_mult = parseFloat(document.getElementById("b-atr-mult").value);
     const rsi_low = parseInt(document.getElementById("b-rsi-low").value);
     const rsi_high = parseInt(document.getElementById("b-rsi-high").value);
     const shorting = document.getElementById("b-shorting").checked;
-    
+
     const runBtn = document.querySelector(".btn-run");
     runBtn.textContent = "Running Simulation...";
     runBtn.disabled = true;
-    
+
     try {
         const response = await fetch("/api/backtest", {
             method: 'POST',
@@ -469,37 +469,37 @@ async function runBacktest() {
                 enable_shorting: shorting
             })
         });
-        
+
         if (!response.ok) {
             const err = await response.json();
             throw new Error(err.detail || "Server error running backtest.");
         }
-        
+
         const data = await response.json();
-        
+
         // Show results container
         document.getElementById("backtest-results-container").classList.remove("hidden");
-        
+
         // Fill metrics
         const m = data.metrics;
         document.getElementById("br-net-profit").textContent = formatUSD(m.net_profit_usd);
         document.getElementById("br-net-profit-pc").textContent = `${m.net_profit_pc >= 0 ? '+' : ''}${m.net_profit_pc.toFixed(2)}%`;
         document.getElementById("br-net-profit-pc").className = `metric-change ${m.net_profit_pc >= 0 ? 'profit' : 'loss'}`;
-        
+
         document.getElementById("br-max-dd").textContent = `${m.max_drawdown_pc.toFixed(2)}%`;
         document.getElementById("br-max-dd-usd").textContent = formatUSD(m.max_drawdown_usd);
         document.getElementById("br-sharpe").textContent = m.sharpe_ratio.toFixed(2);
         document.getElementById("br-sortino").textContent = m.sortino_ratio.toFixed(2);
         document.getElementById("br-pf").textContent = m.profit_factor.toFixed(2);
         document.getElementById("br-recovery-factor").textContent = `Recovery Factor: ${m.recovery_factor.toFixed(2)}`;
-        
+
         document.getElementById("br-total-trades").textContent = m.total_trades;
         document.getElementById("br-win-rate").textContent = `Win Rate: ${m.win_rate_pc.toFixed(1)}%`;
-        
+
         // Fill trades table
         const tbody = document.getElementById("backtest-trades-table").querySelector("tbody");
         tbody.innerHTML = "";
-        
+
         if (data.trades.length === 0) {
             tbody.innerHTML = `
                 <tr class="empty-row"><td colspan="9">No trades executed during this historical period. Strategy remained flat.</td></tr>
@@ -521,13 +521,13 @@ async function runBacktest() {
                 tbody.appendChild(tr);
             });
         }
-        
+
         // Render Backtest Candlestick Chart
         renderBacktestCandleChart(data.charts.price, data.trades);
-        
+
         // Render Backtest Equity Chart
         renderBacktestEquityChart(data.charts.equity, data.charts.drawdown);
-        
+
     } catch (err) {
         alert("Error running backtest: " + err.message);
     } finally {
@@ -539,10 +539,10 @@ async function runBacktest() {
 function renderBacktestCandleChart(priceChart, trades) {
     const container = document.getElementById("backtest-candle-chart");
     if (!container) return;
-    
+
     // Clear previous
     container.innerHTML = "";
-    
+
     backtestCandleChart = LightweightCharts.createChart(container, {
         width: container.clientWidth,
         height: 380,
@@ -565,7 +565,7 @@ function renderBacktestCandleChart(priceChart, trades) {
             borderColor: 'rgba(255, 255, 255, 0.05)',
         },
     });
-    
+
     backtestCandleSeries = backtestCandleChart.addCandlestickSeries({
         upColor: '#00e676',
         downColor: '#ff3d00',
@@ -574,7 +574,7 @@ function renderBacktestCandleChart(priceChart, trades) {
         wickDownColor: '#ff3d00',
         wickUpColor: '#00e676',
     });
-    
+
     // Convert flat price line to synthetic candles for visualization
     const candles = [];
     for (let i = 0; i < priceChart.length; i++) {
@@ -589,14 +589,14 @@ function renderBacktestCandleChart(priceChart, trades) {
         });
     }
     backtestCandleSeries.setData(candles);
-    
+
     // Set buy/sell markers from trades list
     const markers = [];
     trades.forEach(t => {
         // Find approximate timestamps in seconds
         const entry_ts = Math.floor(new Date(t.entry_time).getTime() / 1000);
         const exit_ts = Math.floor(new Date(t.exit_time).getTime() / 1000);
-        
+
         markers.push({
             time: entry_ts,
             position: t.type === 'long' ? 'belowBar' : 'aboveBar',
@@ -604,7 +604,7 @@ function renderBacktestCandleChart(priceChart, trades) {
             shape: t.type === 'long' ? 'arrowUp' : 'arrowDown',
             text: `Entry ${t.type.toUpperCase()}`
         });
-        
+
         markers.push({
             time: exit_ts,
             position: t.type === 'long' ? 'aboveBar' : 'belowBar',
@@ -613,7 +613,7 @@ function renderBacktestCandleChart(priceChart, trades) {
             text: `Exit (${t.exit_reason})`
         });
     });
-    
+
     // Sort markers by time
     markers.sort((a,b) => a.time - b.time);
     backtestCandleSeries.setMarkers(markers);
@@ -622,18 +622,18 @@ function renderBacktestCandleChart(priceChart, trades) {
 function renderBacktestEquityChart(equityChart, drawdownChart) {
     const ctx = document.getElementById("backtest-equity-chart").getContext("2d");
     if (!ctx) return;
-    
+
     const labels = equityChart.map(h => {
         const d = new Date(h.time * 1000);
         return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     });
     const equityValues = equityChart.map(h => h.value);
     const drawdownValues = drawdownChart.map(h => h.value);
-    
+
     if (backtestEquityChartInstance) {
         backtestEquityChartInstance.destroy();
     }
-    
+
     backtestEquityChartInstance = new Chart(ctx, {
         type: 'line',
         data: {
@@ -702,7 +702,7 @@ async function runOptimization() {
     const start_date = document.getElementById("o-start").value;
     const end_date = document.getElementById("o-end").value;
     const shorting = document.getElementById("o-shorting").checked;
-    
+
     // Spaces
     const fast1 = parseInt(document.getElementById("o-fast-1").value);
     const fast2 = parseInt(document.getElementById("o-fast-2").value);
@@ -712,11 +712,11 @@ async function runOptimization() {
     const atr2 = parseFloat(document.getElementById("o-atr-2").value);
     const rsi_l = parseInt(document.getElementById("o-rsi-low").value);
     const rsi_h = parseInt(document.getElementById("o-rsi-high").value);
-    
+
     const runBtn = document.querySelector("#sec-optimize .btn-run");
     runBtn.textContent = "Optimizing Permutations...";
     runBtn.disabled = true;
-    
+
     try {
         const response = await fetch("/api/optimize", {
             method: 'POST',
@@ -735,17 +735,17 @@ async function runOptimization() {
                 enable_shorting: shorting
             })
         });
-        
+
         if (!response.ok) {
             const err = await response.json();
             throw new Error(err.detail || "Server error during grid search optimization.");
         }
-        
+
         const data = await response.json();
-        
+
         // Show container
         document.getElementById("optimize-results-container").classList.remove("hidden");
-        
+
         // Fill optimal params alert banner
         const bp = data.best_parameters;
         document.getElementById("or-fast").textContent = bp.ema_fast_period;
@@ -753,27 +753,27 @@ async function runOptimization() {
         document.getElementById("or-atr").textContent = bp.atr_multiplier.toFixed(1);
         document.getElementById("or-rsi-l").textContent = bp.rsi_oversold;
         document.getElementById("or-rsi-h").textContent = bp.rsi_overbought;
-        
+
         // Out-of-sample metrics
         const m = data.out_of_sample_metrics;
         document.getElementById("or-net-profit").textContent = formatUSD(m.net_profit_usd);
         document.getElementById("or-net-profit-pc").textContent = `${m.net_profit_pc >= 0 ? '+' : ''}${m.net_profit_pc.toFixed(2)}%`;
         document.getElementById("or-net-profit-pc").className = `metric-change ${m.net_profit_pc >= 0 ? 'profit' : 'loss'}`;
-        
+
         document.getElementById("or-max-dd").textContent = `${m.max_drawdown_pc.toFixed(2)}%`;
         document.getElementById("or-max-dd-usd").textContent = formatUSD(m.max_drawdown_usd);
         document.getElementById("or-sharpe").textContent = m.sharpe_ratio.toFixed(2);
         document.getElementById("or-sortino").textContent = m.sortino_ratio.toFixed(2);
         document.getElementById("or-win-rate").textContent = `${m.win_rate_pc.toFixed(1)}%`;
         document.getElementById("or-pf").textContent = m.profit_factor.toFixed(2);
-        
+
         // Populate rankings list table
         const tbody = document.getElementById("optimize-ranking-table").querySelector("tbody");
         tbody.innerHTML = "";
-        
+
         // Sort In-sample rankings by Net Profit %
         const sortedInSample = data.in_sample_results.sort((a,b) => b.metrics.net_profit_pc - a.metrics.net_profit_pc);
-        
+
         sortedInSample.forEach(r => {
             const tr = document.createElement("tr");
             tr.innerHTML = `
@@ -786,10 +786,10 @@ async function runOptimization() {
             `;
             tbody.appendChild(tr);
         });
-        
+
         // Render Out of sample equity curve
         renderOptimizeEquityChart(data.out_of_sample_charts.equity);
-        
+
     } catch (err) {
         alert("Error running optimization: " + err.message);
     } finally {
@@ -801,17 +801,17 @@ async function runOptimization() {
 function renderOptimizeEquityChart(equityHistory) {
     const ctx = document.getElementById("optimize-equity-chart").getContext("2d");
     if (!ctx) return;
-    
+
     const labels = equityHistory.map(h => {
         const d = new Date(h.time * 1000);
         return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     });
     const values = equityHistory.map(h => h.value);
-    
+
     if (optimizeEquityChartInstance) {
         optimizeEquityChartInstance.destroy();
     }
-    
+
     optimizeEquityChartInstance = new Chart(ctx, {
         type: 'line',
         data: {
@@ -879,12 +879,12 @@ async function saveSettings() {
     const risk = parseFloat(document.getElementById("s-risk").value);
     const fee = parseFloat(document.getElementById("s-fee").value);
     const slippage = parseFloat(document.getElementById("s-slippage").value);
-    
+
     const saveBtn = document.querySelector("#sec-settings .btn-primary");
     const originalText = saveBtn.textContent;
     saveBtn.textContent = "Saving...";
     saveBtn.disabled = true;
-    
+
     try {
         const response = await fetch("/api/settings/save", {
             method: 'POST',
@@ -909,9 +909,9 @@ async function saveSettings() {
     }
 }
 
-function adminHeaders(extra = {}) {
+function adminHeaders(extra = {}, promptIfMissing = true) {
     let token = sessionStorage.getItem("dashboardAdminToken");
-    if (!token) {
+    if (!token && promptIfMissing) {
         token = prompt("Dashboard admin token:");
         if (token) sessionStorage.setItem("dashboardAdminToken", token);
     }

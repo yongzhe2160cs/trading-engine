@@ -24,6 +24,7 @@ from data.csv_loader import load_multiple_csv
 import analysis.tsmom_gate as tsmom_gate
 
 app = FastAPI(title="Antigravity Unified Algorithmic Trading Engine")
+env_file_lock = threading.Lock()
 
 # Mount static folder for visual interface (repo-relative, not a hardcoded path)
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -60,24 +61,41 @@ def _update_env_file(path: str, updates: dict[str, str]) -> None:
         if value.strip() != value or any(char in value for char in "#'\"\\=$"):
             return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
         return value
-    lines = []
-    seen = set()
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as existing:
-            lines = existing.read().splitlines()
-    out = []
-    for line in lines:
-        key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
-        if key in updates:
-            out.append(f"{key}={format_value(updates[key])}")
-            seen.add(key)
-        else:
-            out.append(line)
-    for key, value in updates.items():
-        if key not in seen:
-            out.append(f"{key}={format_value(value)}")
-    with open(path, "w", encoding="utf-8") as target:
-        target.write("\n".join(out) + "\n")
+    tmp = f"{path}.tmp"
+    with env_file_lock:
+        lines = []
+        seen = set()
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as existing:
+                lines = existing.read().splitlines()
+        out = []
+        for line in lines:
+            key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else None
+            if key in updates:
+                out.append(f"{key}={format_value(updates[key])}")
+                seen.add(key)
+            else:
+                out.append(line)
+        for key, value in updates.items():
+            if key not in seen:
+                out.append(f"{key}={format_value(value)}")
+        try:
+            with open(tmp, "w", encoding="utf-8") as target:
+                target.write("\n".join(out) + "\n")
+                target.flush()
+                os.fsync(target.fileno())
+            os.replace(tmp, path)
+            dir_fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+            raise
 
 # ── API Models ────────────────────────────────────────────────────────────────
 
@@ -479,7 +497,7 @@ async def api_stop_forward(_: None = Depends(require_admin)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/forward/status")
-def api_get_status():
+def api_get_status(_: None = Depends(require_admin)):
     global live_engine
     if live_engine is None:
         return {
