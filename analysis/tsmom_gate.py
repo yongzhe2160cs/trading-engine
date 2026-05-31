@@ -29,7 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import (TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS,
+                             TSMOM_DEPLOY_PARAMS)
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns, backtest_tsmom
 from analysis.significance import significance_report
@@ -37,8 +38,8 @@ from analysis.edge_gate import verdict_from_sharpes
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
 SOL = "SOL_USDT_USDT"
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+# Built from TSMOM_DEPLOY_PARAMS so the gate always judges the live re-optimised config.
+DEPLOY = TsmomParams(**TSMOM_DEPLOY_PARAMS)
 MIN_BARS_PER_FOLD = 200
 
 

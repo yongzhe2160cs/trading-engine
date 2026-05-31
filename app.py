@@ -836,17 +836,20 @@ TSMOM_LABEL = {"BTC_USDT_USDT": "BTC/USDT", "ETH_USDT_USDT": "ETH/USDT",
 
 
 @app.get("/api/tsmom/signal")
-def tsmom_signal(equity: float = 10000.0, lookback: int = 720, rebalance: int = 24):
+def tsmom_signal(equity: float = 10000.0,
+                 lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
+                 rebalance: int = settings.TSMOM_DEPLOY_PARAMS["rebalance"]):
     """Today's TSMOM target positions for the deployable 3-major book (target
-    only — does not place orders). Equal-capital split across the majors."""
+    only — does not place orders). Equal-capital split across the majors.
+    Defaults to the live re-optimised config from settings.TSMOM_DEPLOY_PARAMS."""
     data = load_multiple_csv(TSMOM_CACHE, TSMOM_MAJORS, "1h")
     if not data:
         raise HTTPException(status_code=404, detail=(
             f"No cached OHLCV in {TSMOM_CACHE}. Run "
             "`python3 -m data.download_binance --symbols BTCUSDT ETHUSDT SOLUSDT "
             "--start 2021-01-01` first."))
-    params = TsmomParams(lookback=lookback, vol_window=336, target_vol=0.20,
-                         max_leverage=1.0, rebalance=rebalance)
+    params = TsmomParams(**{**settings.TSMOM_DEPLOY_PARAMS,
+                            "lookback": lookback, "rebalance": rebalance})
     targets = latest_target_positions(data, params)
     cap = equity / max(len(targets), 1)
     legs = []
@@ -862,15 +865,16 @@ def tsmom_signal(equity: float = 10000.0, lookback: int = 720, rebalance: int = 
             "notional": round(cap * pos, 2),
         })
     return {
-        "config": {"lookback": lookback, "vol_window": 336, "target_vol": 0.20,
-                   "max_leverage": 1.0, "rebalance": rebalance},
+        "config": {**settings.TSMOM_DEPLOY_PARAMS,
+                   "lookback": lookback, "rebalance": rebalance},
         "equity": equity, "capital_per_leg": round(cap, 2), "legs": legs,
     }
 
 
 @app.get("/api/tsmom/backtest")
-def tsmom_backtest(lookback: int = 720, rebalance: int = 24, funding_bps: float = 1.0,
-                   initial_equity: float = 10000.0):
+def tsmom_backtest(lookback: int = settings.TSMOM_DEPLOY_PARAMS["lookback"],
+                   rebalance: int = settings.TSMOM_DEPLOY_PARAMS["rebalance"],
+                   funding_bps: float = 1.0, initial_equity: float = 10000.0):
     """Historical performance of the equal-capital 3-major TSMOM book at the
     deployable config — headline metrics plus a downsampled equity curve for
     plotting. This is the track record behind the deploy-gate verdict."""
@@ -879,8 +883,8 @@ def tsmom_backtest(lookback: int = 720, rebalance: int = 24, funding_bps: float 
     if not data:
         raise HTTPException(status_code=404,
                             detail=f"No cached OHLCV in {TSMOM_CACHE}.")
-    params = TsmomParams(lookback=lookback, vol_window=336, target_vol=0.20,
-                         max_leverage=1.0, rebalance=rebalance)
+    params = TsmomParams(**{**settings.TSMOM_DEPLOY_PARAMS,
+                            "lookback": lookback, "rebalance": rebalance})
     m = backtest_tsmom_portfolio(data, params, fee_bps=settings.TAKER_FEE_BPS,
                                  slippage_bps=float(settings.SLIPPAGE_BPS),
                                  funding_bps=funding_bps,
@@ -938,6 +942,34 @@ def get_alerts(limit: int = 100):
     limit = max(1, min(int(limit), HISTORY_LIMIT))
     alerts = get_alerter().get_history(limit=limit)
     return {"count": len(alerts), "alerts": alerts}
+
+
+@app.get("/api/tsmom/reopt/history")
+def tsmom_reopt_history():
+    """Parameter-stability history from run_monthly_reopt.py (reopt_history.csv).
+    Returns one row per monthly run plus the live config, for the drift chart."""
+    from analysis import reopt as _reopt
+    hist_path = os.path.join(PROJECT_ROOT, "reopt_history.csv")
+    rows = _reopt.load_history(hist_path)
+
+    def _num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    history = [{
+        "run_date": r.get("run_date", ""),
+        "lookback": _num(r.get("lookback")),
+        "target_vol": _num(r.get("target_vol")),
+        "is_sharpe": _num(r.get("is_sharpe")),
+        "oos_sharpe": _num(r.get("oos_sharpe")),
+        "gate_passed": str(r.get("gate_passed", "")).lower() == "true",
+        "flagged": str(r.get("flagged", "")).lower() == "true",
+        "applied": str(r.get("applied", "")).lower() == "true",
+        "note": r.get("note", ""),
+    } for r in rows]
+    return {"live": settings.TSMOM_DEPLOY_PARAMS, "history": history}
 
 
 if __name__ == "__main__":

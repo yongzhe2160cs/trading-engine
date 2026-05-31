@@ -21,14 +21,15 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import pandas as pd
 
-from config.settings import TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS
+from config.settings import (TIMEFRAME, TAKER_FEE_BPS, SLIPPAGE_BPS, FUNDING_BPS,
+                             TSMOM_DEPLOY_PARAMS)
 from data.csv_loader import load_multiple_csv
 from strategy.tsmom import TsmomParams, tsmom_net_returns
 from analysis.significance import annualised_sharpe
 
 MAJORS = ["BTC_USDT_USDT", "ETH_USDT_USDT", "SOL_USDT_USDT"]
-DEPLOY = TsmomParams(lookback=720, vol_window=336, target_vol=0.20,
-                     max_leverage=1.0, rebalance=24)
+# Sourced from config.settings so holdout always reflects the live parameters.
+DEPLOY = TsmomParams(**TSMOM_DEPLOY_PARAMS)
 
 
 def _book_and_bh(data, fee_bps, slippage_bps, funding_bps):
