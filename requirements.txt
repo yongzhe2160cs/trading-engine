@@ -13,7 +13,7 @@ scipy==1.17.1
 pyarrow==24.0.0
 requests==2.34.2
 pydantic==2.13.4
-starlette==1.2.0
+starlette==1.2.1
 httpx==0.28.1
 aiohttp==3.13.5
 pyyaml==6.0.3
