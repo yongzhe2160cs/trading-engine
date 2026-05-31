@@ -1275,6 +1275,28 @@ def get_alerts(limit: int = 100):
     return {"count": len(alerts), "alerts": alerts}
 
 
+@app.get("/api/logs")
+def get_logs(
+    limit: int = 100,
+    component: Optional[str] = None,
+    level: Optional[str] = None,
+    event: Optional[str] = None,
+):
+    """Return recent structured decision-path events (newest first).
+
+    These are the machine-readable JSON events emitted by the live engine via
+    ``utils.obs_log.log_event`` — rebalance start/execute/veto/block, flatten,
+    circuit-breaker trips, data outages — so an operator can audit *why* the
+    daemon acted without grepping console output. Optional filters narrow by
+    ``component`` (e.g. ``tsmom_daemon``), ``level`` (info/warning/error/...),
+    or ``event`` key. ``limit`` is capped at 1000."""
+    from utils.obs_log import read_events
+
+    limit = max(1, min(int(limit), 1000))
+    events = read_events(limit=limit, component=component, level=level, event=event)
+    return {"count": len(events), "events": events}
+
+
 @app.get("/api/metrics/live")
 def api_metrics_live(days: int = 30):
     """Live performance time-series recorded by live/metrics.py: the equity curve

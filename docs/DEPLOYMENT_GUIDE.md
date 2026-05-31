@@ -266,6 +266,7 @@ See the DevOps infra and [`RUNBOOK.md`](../RUNBOOK.md) for the systemd/compose s
 | --- | --- |
 | Live equity / PnL / realised funding | `GET /api/metrics/live`, `GET /metrics` (Prometheus) — `live/metrics.py` |
 | Recent alerts | `GET /api/alerts` |
+| Decision-path event log | `GET /api/logs` — structured JSON events (rebalance start/execute/veto/block, flatten, breaker trips, data outages) from `utils/obs_log.py`; filter with `?component=tsmom_daemon&level=warning`. Backed by `logs/events.jsonl` (override path with `OBS_LOG_FILE`). |
 | Heartbeat | `data/tsmom_heartbeat.json` — `live/heartbeat.py` + `live/tsmom_monitor.py` |
 | Funding break-even | Alert fires when cumulative realised funding exceeds the ~0.7 bp/8h accrual by `FUNDING_ALERT_OVERSHOOT` (20 %) |
 
