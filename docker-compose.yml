@@ -26,6 +26,11 @@ x-common: &common
   image: trading-engine:latest
   restart: unless-stopped
   env_file: .env
+  # Run tini as PID 1 so SIGTERM is forwarded to the python process and any
+  # children it forks (e.g. the gate's multiprocessing workers) are reaped
+  # instead of lingering as zombies. Pairs with stop_grace_period for a clean
+  # `docker compose down`.
+  init: true
   stop_grace_period: 30s
   security_opt:
     - no-new-privileges:true
