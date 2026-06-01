@@ -30,8 +30,6 @@ if str(_repo) not in sys.path:
 
 from strategy.tsmom import (
     TsmomParams,
-    ewma_vol,
-    realised_vol,
     tsmom_signals,
 )
 
@@ -54,6 +52,7 @@ EWMA_LAMS = [0.94, 0.97]  # RiskMetrics standard and slower variant
 # Load or generate price data
 # ---------------------------------------------------------------------------
 
+
 def _make_synthetic_price(n: int = 2000, seed: int = SEED, vol: float = 0.02) -> pd.Series:
     rng = np.random.default_rng(seed)
     log_ret = rng.normal(vol / 10, vol, n)
@@ -66,6 +65,7 @@ def load_price_from_cache(symbol: str, results_dir: Path) -> pd.Series | None:
     """Try to load a price series from the data cache."""
     try:
         from data.csv_loader import load_ohlcv_csv
+
         df = load_ohlcv_csv(symbol)
         if df is not None and "close" in df.columns and len(df) > 500:
             return df["close"].dropna()
@@ -77,6 +77,7 @@ def load_price_from_cache(symbol: str, results_dir: Path) -> pd.Series | None:
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
+
 
 def tracking_error(returns: pd.Series, target_vol: float, bars_per_year: int) -> float:
     """RMSE between realised per-bar vol and the annualised target per bar."""
@@ -119,6 +120,7 @@ def mean_gross(signals_df: pd.DataFrame) -> float:
 # Run one backtest variant
 # ---------------------------------------------------------------------------
 
+
 def _backtest(close: pd.Series, params: TsmomParams) -> tuple[pd.Series, pd.DataFrame]:
     """Return (per-bar returns, signals_df)."""
     sigs = tsmom_signals(close.to_frame(name="close"), params)
@@ -132,6 +134,7 @@ def _backtest(close: pd.Series, params: TsmomParams) -> tuple[pd.Series, pd.Data
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
 
 def main() -> None:
     print("=" * 65)
@@ -172,13 +175,20 @@ def main() -> None:
         cal_base = calmar(ret_base)
         te_base = tracking_error(ret_base, DEPLOYED_TARGET_VOL, BARS_PER_YEAR_1H)
 
-        print(f"  BASELINE (realised): SR={sr_base:.3f}  "
-              f"Calmar={cal_base:.3f}  TE={te_base:.4f}  gross={gross_base:.3f}")
+        print(
+            f"  BASELINE (realised): SR={sr_base:.3f}  "
+            f"Calmar={cal_base:.3f}  TE={te_base:.4f}  gross={gross_base:.3f}"
+        )
 
         row_base = {
-            "symbol": sym, "estimator": "realised", "lam": None,
-            "sharpe": sr_base, "calmar": cal_base, "te": te_base,
-            "mean_gross": gross_base, "delta_sharpe": 0.0,
+            "symbol": sym,
+            "estimator": "realised",
+            "lam": None,
+            "sharpe": sr_base,
+            "calmar": cal_base,
+            "te": te_base,
+            "mean_gross": gross_base,
+            "delta_sharpe": 0.0,
         }
         results.append(row_base)
 
@@ -202,16 +212,24 @@ def main() -> None:
             te_ewma = tracking_error(ret_ewma_lm, DEPLOYED_TARGET_VOL, BARS_PER_YEAR_1H)
             dsr = sr_ewma - sr_base
 
-            print(f"  EWMA λ={lam}: SR={sr_ewma:.3f}  Calmar={cal_ewma:.3f}  "
-                  f"TE={te_ewma:.4f}  ΔSharpe={dsr:+.3f}  "
-                  f"TE-improvement={te_base - te_ewma:+.4f}")
+            print(
+                f"  EWMA λ={lam}: SR={sr_ewma:.3f}  Calmar={cal_ewma:.3f}  "
+                f"TE={te_ewma:.4f}  ΔSharpe={dsr:+.3f}  "
+                f"TE-improvement={te_base - te_ewma:+.4f}"
+            )
 
-            results.append({
-                "symbol": sym, "estimator": f"ewma_{lam}", "lam": lam,
-                "sharpe": sr_ewma, "calmar": cal_ewma, "te": te_ewma,
-                "mean_gross": gross_base,  # after leverage-match
-                "delta_sharpe": dsr,
-            })
+            results.append(
+                {
+                    "symbol": sym,
+                    "estimator": f"ewma_{lam}",
+                    "lam": lam,
+                    "sharpe": sr_ewma,
+                    "calmar": cal_ewma,
+                    "te": te_ewma,
+                    "mean_gross": gross_base,  # after leverage-match
+                    "delta_sharpe": dsr,
+                }
+            )
 
     # Aggregate verdict
     ewma_rows = [r for r in results if r["estimator"] != "realised"]
@@ -219,7 +237,7 @@ def main() -> None:
     dsr_ok = all(r["delta_sharpe"] >= -0.05 for r in ewma_rows)
     verdict = "ADOPTED" if (te_improved and dsr_ok) else "REFUTED"
 
-    print(f"\n--- Aggregate verdict ---")
+    print("\n--- Aggregate verdict ---")
     print(f"  TE improved: {te_improved}")
     print(f"  ΔSharpe ≥ −0.05 on all: {dsr_ok}")
     print(f"  VERDICT: {verdict}")

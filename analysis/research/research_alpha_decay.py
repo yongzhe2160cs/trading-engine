@@ -21,7 +21,6 @@ Outputs written to:
 from __future__ import annotations
 
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -49,8 +48,8 @@ from live.alpha_monitor import (
 # Config
 # ---------------------------------------------------------------------------
 
-PERIODS_PER_YEAR = 365.0        # daily bars
-ROLLING_WINDOW = 30             # 30 daily bars ≈ 1 month
+PERIODS_PER_YEAR = 365.0  # daily bars
+ROLLING_WINDOW = 30  # 30 daily bars ≈ 1 month
 K_CONSECUTIVE = 3
 N_BOOT = 2000
 SEED = 42
@@ -67,6 +66,7 @@ ARL_TARGET = 252.0
 # ---------------------------------------------------------------------------
 # Load best available equity curve
 # ---------------------------------------------------------------------------
+
 
 def _load_equity(results_dir: Path) -> pd.Series:
     """Load the longest available equity curve from results/."""
@@ -99,6 +99,7 @@ def equity_to_returns(equity: pd.Series) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # 1. ARL calibration on bootstrap resamples
 # ---------------------------------------------------------------------------
+
 
 def arl_false_alarm_rate(
     returns: np.ndarray,
@@ -153,6 +154,7 @@ def arl_false_alarm_rate(
 # ---------------------------------------------------------------------------
 # 2. Detection power on synthetic decayed series
 # ---------------------------------------------------------------------------
+
 
 def detection_delay_test(
     returns: np.ndarray,
@@ -217,7 +219,9 @@ def detection_delay_test(
         "break_fraction": break_fraction,
         "monitor_detection_rate": round(len(monitor_delays) / n_trials, 3),
         "monitor_median_delay_bars": int(np.median(monitor_delays)) if monitor_delays else None,
-        "monitor_p25_delay_bars": int(np.percentile(monitor_delays, 25)) if monitor_delays else None,
+        "monitor_p25_delay_bars": (
+            int(np.percentile(monitor_delays, 25)) if monitor_delays else None
+        ),
         "dd_detection_rate": round(len(dd_breaker_delays) / n_trials, 3),
         "dd_median_delay_bars": int(np.median(dd_breaker_delays)) if dd_breaker_delays else None,
         "monitor_beats_dd": (
@@ -232,6 +236,7 @@ def detection_delay_test(
 # ---------------------------------------------------------------------------
 # 3. Replay on real equity curve (backtest on 2026 drawdown)
 # ---------------------------------------------------------------------------
+
 
 def replay_on_equity(
     returns: np.ndarray,
@@ -277,9 +282,7 @@ def replay_on_equity(
         "first_decayed_date": first_decayed_date,
         "first_dd_breaker_date": first_dd_date,
         "monitor_fired_before_dd_breaker": (
-            first_decayed_date < first_dd_date
-            if first_decayed_date and first_dd_date
-            else None
+            first_decayed_date < first_dd_date if first_decayed_date and first_dd_date else None
         ),
     }
 
@@ -287,6 +290,7 @@ def replay_on_equity(
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
 
 def main() -> None:
     results_dir = _repo / "results"
@@ -331,8 +335,10 @@ def main() -> None:
     print("Study P: Live Alpha-Decay Monitor — Backtest Report")
     print("=" * 60)
     print(f"\nData: {len(returns)} daily bars")
-    print(f"Live Sharpe: {sig['sharpe_ann']:.3f}  "
-          f"CI [{sig['boot_ci_low']:.3f}, {sig['boot_ci_high']:.3f}]")
+    print(
+        f"Live Sharpe: {sig['sharpe_ann']:.3f}  "
+        f"CI [{sig['boot_ci_low']:.3f}, {sig['boot_ci_high']:.3f}]"
+    )
     print(f"Backtest reference CI: [{BACKTEST_CI_LOW:.2f}, {BACKTEST_CI_HIGH:.2f}]")
     print(f"\nCUSUM params: k={cusum_k:.6f}, h={cusum_h:.6f} (ARL target={ARL_TARGET:.0f} bars)")
 
@@ -377,12 +383,10 @@ def main() -> None:
         verdict=verdict,
         n_bars=n,
     )
-    print(f"\nWriteup → analysis/research_alpha_decay.md")
+    print("\nWriteup → analysis/research_alpha_decay.md")
 
 
-def _write_md(
-    sig, arl, delay, replay, cusum_k, cusum_h, verdict, n_bars
-) -> None:
+def _write_md(sig, arl, delay, replay, cusum_k, cusum_h, verdict, n_bars) -> None:
     lines = [
         "# Study P — Live alpha-decay / regime-health monitor",
         "",
@@ -403,8 +407,8 @@ def _write_md(
         "",
         "## Detector parameters",
         "",
-        f"| Param | Value |",
-        f"|---|---|",
+        "| Param | Value |",
+        "|---|---|",
         f"| CUSUM k | {cusum_k:.6f} |",
         f"| CUSUM h | {cusum_h:.6f} |",
         f"| Rolling window | {ROLLING_WINDOW} bars |",
@@ -415,8 +419,8 @@ def _write_md(
         "",
         "Simulated on 300 stationary-bootstrap resamples (in-distribution, no structural break).",
         "",
-        f"| Metric | Value | Pass? |",
-        f"|---|---|---|",
+        "| Metric | Value | Pass? |",
+        "|---|---|---|",
         f"| False-alarm rate (WATCH) | {arl['false_alarm_rate_watch']:.2%} | — |",
         f"| False-alarm rate (DECAYED) | {arl['false_alarm_rate_decayed']:.2%} | "
         f"{'✅' if arl['pass_decayed_le_1_per_yr'] else '❌'} |",
@@ -426,16 +430,16 @@ def _write_md(
         "",
         "## 2. Detection delay (Sharpe halved at midpoint)",
         "",
-        f"| Metric | Monitor | DD Breaker (15 %) |",
-        f"|---|---|---|",
+        "| Metric | Monitor | DD Breaker (15 %) |",
+        "|---|---|---|",
         f"| Detection rate | {delay['monitor_detection_rate']:.1%} | {delay['dd_detection_rate']:.1%} |",
         f"| Median delay (bars) | {delay['monitor_median_delay_bars']} | {delay['dd_median_delay_bars']} |",
         f"| Monitor faster | {delay['monitor_beats_dd']} | — |",
         "",
         "## 3. Replay on real equity curve",
         "",
-        f"| Metric | Value |",
-        f"|---|---|",
+        "| Metric | Value |",
+        "|---|---|",
         f"| Max drawdown | {replay['max_drawdown']:.1%} |",
         f"| First WATCH date | {replay['first_watch_date']} |",
         f"| First DECAYED date | {replay['first_decayed_date']} |",
@@ -455,7 +459,7 @@ def _write_md(
         f"- ARL DECAYED ≥ 252 bars (≤ 1 false alarm/yr): "
         f"{'PASS' if arl['pass_decayed_le_1_per_yr'] else 'FAIL'}",
         f"- Monitor faster than DD breaker at equal false-alarm rate: {delay['monitor_beats_dd']}",
-        f"- Decomposition sanity: three independent detectors, majority-vote state.",
+        "- Decomposition sanity: three independent detectors, majority-vote state.",
         "",
         f"**Overall: {verdict}**",
     ]

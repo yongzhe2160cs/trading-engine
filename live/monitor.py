@@ -159,7 +159,9 @@ class HealthMonitor:
                 mismatches.append(f"{sym}: exchange query failed ({e})")
                 continue
             if status == "unknown":
-                mismatches.append(f"{sym}: exchange state unreadable (API error) — could not verify")
+                mismatches.append(
+                    f"{sym}: exchange state unreadable (API error) — could not verify"
+                )
                 continue
             stored = local.get(sym)
 

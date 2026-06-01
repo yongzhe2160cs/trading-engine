@@ -13,14 +13,12 @@ Covers invariants listed in the NOTE for tests docstring in alpha_monitor.py:
 
 from __future__ import annotations
 
-import math
 import pytest
 import numpy as np
 
 from live.alpha_monitor import (
     AlphaMonitor,
     HealthState,
-    MonitorSnapshot,
     cusum_arl_threshold,
     from_significance_report,
 )
@@ -28,6 +26,7 @@ from live.alpha_monitor import (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_monitor(**kwargs) -> AlphaMonitor:
     defaults = dict(
@@ -45,6 +44,7 @@ def _make_monitor(**kwargs) -> AlphaMonitor:
 # ---------------------------------------------------------------------------
 # Construction
 # ---------------------------------------------------------------------------
+
 
 class TestConstruction:
     def test_defaults_set(self):
@@ -74,6 +74,7 @@ class TestConstruction:
 # ---------------------------------------------------------------------------
 # CUSUM
 # ---------------------------------------------------------------------------
+
 
 class TestCUSUM:
     def test_constant_equal_to_mean_stays_zero(self):
@@ -114,6 +115,7 @@ class TestCUSUM:
 # ---------------------------------------------------------------------------
 # Rolling-Sharpe detector
 # ---------------------------------------------------------------------------
+
 
 class TestRolling:
     def test_insufficient_bars_returns_none(self):
@@ -172,6 +174,7 @@ class TestRolling:
 # Page-Hinkley detector
 # ---------------------------------------------------------------------------
 
+
 class TestPageHinkley:
     def test_ph_stat_always_non_negative(self):
         """PH statistic must be non-negative at every bar."""
@@ -208,14 +211,16 @@ class TestPageHinkley:
 # Health state (majority vote)
 # ---------------------------------------------------------------------------
 
+
 class TestHealthState:
     def test_green_when_no_alarms(self):
         # Positive returns, easy thresholds
         m = _make_monitor(
             backtest_mean_return=0.001,
-            cusum_k=1.0, cusum_h=100.0,    # very hard to trip
-            backtest_ci_low=-100.0,          # always above
-            ph_lambda=1e9,                   # never trips
+            cusum_k=1.0,
+            cusum_h=100.0,  # very hard to trip
+            backtest_ci_low=-100.0,  # always above
+            ph_lambda=1e9,  # never trips
         )
         for _ in range(10):
             snap = m.update(0.001)
@@ -226,10 +231,12 @@ class TestHealthState:
         """DECAYED state fires only when all 3 detectors alarm together."""
         m = _make_monitor(
             backtest_mean_return=0.001,
-            cusum_k=0.00001, cusum_h=0.0001,   # trips easily
-            backtest_ci_low=1000.0,              # rolling always below
+            cusum_k=0.00001,
+            cusum_h=0.0001,  # trips easily
+            backtest_ci_low=1000.0,  # rolling always below
             k_consecutive=1,
-            ph_delta=0.00001, ph_lambda=0.0001, # trips easily
+            ph_delta=0.00001,
+            ph_lambda=0.0001,  # trips easily
         )
         # Feed negative returns to trip all three
         for _ in range(50):
@@ -243,10 +250,11 @@ class TestHealthState:
         # Trip CUSUM and rolling but not PH (high ph_lambda)
         m = _make_monitor(
             backtest_mean_return=0.001,
-            cusum_k=0.00001, cusum_h=0.0001,
+            cusum_k=0.00001,
+            cusum_h=0.0001,
             backtest_ci_low=1000.0,
             k_consecutive=1,
-            ph_lambda=1e9,   # PH won't fire
+            ph_lambda=1e9,  # PH won't fire
         )
         for _ in range(50):
             snap = m.update(-0.01)
@@ -258,6 +266,7 @@ class TestHealthState:
 # ---------------------------------------------------------------------------
 # reset()
 # ---------------------------------------------------------------------------
+
 
 class TestReset:
     def test_reset_clears_all_state(self):
@@ -292,6 +301,7 @@ class TestReset:
 # snapshot_dict
 # ---------------------------------------------------------------------------
 
+
 class TestSnapshotDict:
     def test_serialises_all_keys(self):
         m = _make_monitor()
@@ -314,6 +324,7 @@ class TestSnapshotDict:
 # from_significance_report factory
 # ---------------------------------------------------------------------------
 
+
 class TestFromSigReport:
     def test_factory_wires_params(self):
         sig = {
@@ -332,6 +343,7 @@ class TestFromSigReport:
 # ---------------------------------------------------------------------------
 # cusum_arl_threshold
 # ---------------------------------------------------------------------------
+
 
 class TestCusumArlThreshold:
     def test_returns_positive_pair(self):

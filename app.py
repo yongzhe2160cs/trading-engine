@@ -194,9 +194,7 @@ class OptimizationRequest(BaseModel):
             raise ValueError("atr_mult_range values must be > 0")
         return v
 
-    @field_validator(
-        "ema_fast_range", "ema_slow_range", "rsi_low_range", "rsi_high_range"
-    )
+    @field_validator("ema_fast_range", "ema_slow_range", "rsi_low_range", "rsi_high_range")
     @classmethod
     def _ranges_nonempty(cls, v: List[int]) -> List[int]:
         if not v:

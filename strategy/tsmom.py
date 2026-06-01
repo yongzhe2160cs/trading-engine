@@ -167,9 +167,7 @@ def multiscale_vol(
     return sum(vols) / len(vols)
 
 
-def ewma_vol(
-    close: pd.Series, lam: float, bars_per_year: int, min_periods: int = 5
-) -> pd.Series:
+def ewma_vol(close: pd.Series, lam: float, bars_per_year: int, min_periods: int = 5) -> pd.Series:
     """EWMA (RiskMetrics) one-step-ahead annualised volatility forecast.
 
     σ²_t = λ·σ²_{t-1} + (1-λ)·r²_{t-1}  where r_{t-1} = log(close_{t-1}/close_{t-2})
@@ -195,10 +193,10 @@ def ewma_vol(
     pd.Series aligned to ``close.index``, annualised EWMA volatility forecast.
     The first ``min_periods`` entries are NaN.  No future data is used.
     """
-    log_ret = np.log(close / close.shift(1))   # r_t = log(p_t / p_{t-1})
+    log_ret = np.log(close / close.shift(1))  # r_t = log(p_t / p_{t-1})
     # Recursive EWMA variance: σ²_t = λ·σ²_{t-1} + (1-λ)·r²_{t-1}
     # We shift the squared return by 1 so that σ²_t uses r through t-1 only.
-    r2 = (log_ret ** 2).shift(1)               # r²_{t-1}: no look-ahead
+    r2 = (log_ret**2).shift(1)  # r²_{t-1}: no look-ahead
     # pandas ewm with adjust=False computes the standard recursive EWMA
     var_ewma = r2.ewm(alpha=1.0 - lam, adjust=False, min_periods=min_periods).mean()
     # Clamp negatives from floating-point before sqrt
