@@ -172,28 +172,36 @@ def ensemble_position(
 ) -> pd.Series:
     """The ensemble's signed target exposure.
 
-        position = g_ens · M · weight_voltarget
+        position_ens = position_tsmom · (g_ens / direction) · M
 
-    ``backbone_signals`` is a ``tsmom_signals(...)`` frame (needs ``direction``
-    and ``weight`` columns — the validated TSMOM backbone and its inverse-vol
-    sizing). ``components`` are the overlays. With ``components`` empty/None this
-    returns ``backbone_signals['direction'] * backbone_signals['weight']`` ==
-    the TSMOM ``position`` column exactly — the provable "ensemble degrades to
-    pure TSMOM" guarantee.
+    ``backbone_signals`` is a ``tsmom_signals(...)`` frame (needs ``direction`` and
+    ``position`` columns). The ensemble modulates the *already-throttled* TSMOM
+    ``position`` by (a) a conviction-scale factor ``g_ens / direction`` — how much
+    the overlays changed conviction relative to the backbone — and (b) the
+    modulator product ``M``. With ``components`` empty/None, ``g_ens == direction``
+    so the scale is exactly 1 and this returns ``backbone_signals['position']``
+    **bit-for-bit** — the provable "ensemble degrades to pure TSMOM" guarantee.
 
-    Vol-targeting, the rebalance throttle, and funding accounting are untouched:
-    the ensemble only modulates *conviction* (direction) and applies the *gate /
-    modulator* product. Feed the result through the same backtest/live path as
-    ``tsmom_signals['position']``.
+    Crucially this builds on the throttled ``position`` rather than re-multiplying
+    the *un-throttled* ``weight``: vol-targeting AND the rebalance throttle are
+    inherited untouched, so the ensemble cannot silently re-introduce hourly
+    churn on the vol-target. Where the backbone is flat (``direction == 0``) the
+    position is already 0, so the scale is irrelevant (set to 1). Feed the result
+    through the same backtest/live path as ``tsmom_signals['position']``.
     """
     comps = components or []
     backbone = backbone_signals["direction"].astype(float)
-    weight = backbone_signals["weight"].astype(float)
+    base_position = backbone_signals["position"].astype(float)
 
     g_ens = aggregate_directional(comps, backbone, rho_max=rho_max, window=window)
+    # conviction scale relative to the backbone; 1 where the backbone is flat
+    # (base_position is 0 there anyway, so the factor cannot matter).
+    denom = backbone.where(backbone != 0.0, np.nan)
+    scale = (g_ens / denom).fillna(1.0)
+
     if any(c.kind == MODULATING for c in comps):
         M = aggregate_modulating(comps, window=window).reindex(g_ens.index).fillna(1.0)
     else:
         M = pd.Series(1.0, index=g_ens.index)
 
-    return (g_ens * M * weight).fillna(0.0)
+    return (base_position * scale * M).fillna(0.0)

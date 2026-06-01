@@ -45,7 +45,7 @@ def test_backbone_only_reproduces_tsmom_position():
     df = _ohlcv()
     sig = tsmom_signals(df, TsmomParams(lookback=720, vol_window=336, rebalance=24))
     pos = ensemble_position(sig, components=[])
-    expected = (sig["direction"] * sig["weight"]).fillna(0.0)
+    expected = sig["position"].fillna(0.0)
     pd.testing.assert_series_equal(pos, expected, check_names=False)
 
 
@@ -56,7 +56,7 @@ def test_unvalidated_directional_overlay_is_noop():
     noise = pd.Series(np.sign(rng.standard_normal(len(df))), index=df.index)
     overlay = Component("noise", "directional", noise, dsr=0.5)  # no evidence
     pos = ensemble_position(sig, components=[overlay])
-    expected = (sig["direction"] * sig["weight"]).fillna(0.0)
+    expected = sig["position"].fillna(0.0)
     pd.testing.assert_series_equal(pos, expected, check_names=False)
 
 
@@ -67,7 +67,7 @@ def test_unvalidated_modulator_is_noop():
     mult = pd.Series(np.abs(rng.standard_normal(len(df))) + 0.1, index=df.index)
     overlay = Component("mult", "modulating", mult, dsr=0.5)
     pos = ensemble_position(sig, components=[overlay])
-    expected = (sig["direction"] * sig["weight"]).fillna(0.0)
+    expected = sig["position"].fillna(0.0)
     pd.testing.assert_series_equal(pos, expected, check_names=False)
 
 
@@ -109,7 +109,7 @@ def test_gate_open_is_noop():
     gate = pd.Series(1.0, index=df.index)
     overlay = Component("regime_gate", "modulating", gate, dsr=0.5, is_gate=True)
     pos = ensemble_position(sig, components=[overlay])
-    expected = (sig["direction"] * sig["weight"]).fillna(0.0)
+    expected = sig["position"].fillna(0.0)
     pd.testing.assert_series_equal(pos, expected, check_names=False)
 
 
