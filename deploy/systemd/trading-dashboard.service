@@ -25,6 +25,11 @@ ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/opt/trading-engine/data /opt/trading-engine/logs /opt/trading-engine/results
+# Resource caps — mirror docker-compose.yml (on-demand backtests can be
+# memory-hungry, so cap them before they OOM the box).
+MemoryHigh=1280M
+MemoryMax=1500M
+TasksMax=256
 
 [Install]
 WantedBy=trading-engine.target

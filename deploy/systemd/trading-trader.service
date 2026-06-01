@@ -37,6 +37,13 @@ ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/opt/trading-engine/data /opt/trading-engine/logs /opt/trading-engine/results
+# Resource caps — mirror docker-compose.yml so a memory leak or a runaway gate
+# bootstrap can't OOM the whole VM (a kill stays scoped to this unit, then
+# Restart=always brings it back). MemoryHigh throttles before the hard MemoryMax
+# kill; the gate re-runs a 1000-sample bootstrap each rebalance, so headroom.
+MemoryHigh=1280M
+MemoryMax=1500M
+TasksMax=256
 
 [Install]
 WantedBy=trading-engine.target
