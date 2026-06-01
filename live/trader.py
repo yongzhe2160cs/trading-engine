@@ -89,6 +89,14 @@ class LiveTrader:
 
         # Restore position state from previous run
         saved = load_snapshot()
+        if saved.get("loaded_corrupt"):
+            # load_snapshot already quarantined the bad file and returned a
+            # halted snapshot; surface it loudly so the halt is attributed to
+            # lost state, not a tripped breaker.
+            log.error(
+                "[red]Live state file was corrupt — quarantined and starting "
+                "HALTED. Verify exchange positions before resuming.[/red]"
+            )
         self.risk.restore_snapshot(saved.get("risk", {}))
         self.pending_entries = saved.get("pending_entries", {})
         self.pending_closes = saved.get("pending_closes", {})

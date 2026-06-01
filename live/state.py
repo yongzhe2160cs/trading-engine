@@ -57,21 +57,61 @@ def save_state(
         log.error(f"save_state failed: {e}")
 
 
-def load_snapshot(path: Path | None = None) -> dict:
+def _quarantine(p: Path) -> None:
+    """Move a corrupt state file aside (best-effort) so it is preserved for
+    forensics and the next ``save_state`` cannot silently overwrite the evidence.
     """
-    Load persisted positions, pending orders, and risk controls from JSON.
+    try:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        dest = p.with_name(f"{p.name}.corrupt-{stamp}")
+        p.replace(dest)
+        log.error(f"[red]Quarantined corrupt live state -> {dest}[/red]")
+    except Exception as e:  # never let cleanup mask the original failure
+        log.error(f"could not quarantine corrupt live state {p}: {e}")
+
+
+def _fresh_snapshot() -> dict:
+    return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+
+
+def _halted_snapshot() -> dict:
+    """Fail-closed snapshot for a corrupt load: empty book, but a halted risk
+    snapshot so ``RiskManager.restore_snapshot`` re-arms the halt rather than
+    silently clearing it, and ``loaded_corrupt`` so the trader can surface it."""
+    return {
+        "positions": {},
+        "risk": {"halted": True},
+        "pending_entries": {},
+        "pending_closes": {},
+        "loaded_corrupt": True,
+    }
+
+
+def load_snapshot(path: Path | None = None) -> dict:
+    """Load persisted positions, pending orders, and risk controls from JSON.
+
+    An **absent** file is a legitimate fresh start. A file that **exists but
+    cannot be parsed** is lost durable safety state — including the persisted
+    circuit-breaker halt flag — so it fails *closed*: the corrupt file is
+    quarantined and a halted snapshot is returned, forcing the trader to start
+    HALTED rather than silently re-arming a tripped breaker and trading blind.
     """
     from risk.manager import Position
 
     p = path or STATE_FILE
     if not p.exists():
         log.info("No state file found — starting fresh")
-        return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+        return _fresh_snapshot()
 
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError(f"state root is {type(raw).__name__}, expected object")
+        risk = raw.get("risk")
+        if risk is not None and not isinstance(risk, dict):
+            raise ValueError(f"risk snapshot is {type(risk).__name__}, expected object")
         positions = {}
-        for sym, d in raw.get("positions", {}).items():
+        for sym, d in (raw.get("positions") or {}).items():
             # Parse ISO entry_time back to datetime if present
             et = d.get("entry_time")
             if isinstance(et, str):
@@ -85,13 +125,17 @@ def load_snapshot(path: Path | None = None) -> dict:
         log.info(f"Restored {len(positions)} position(s) from state " f"(saved {saved_at})")
         return {
             "positions": positions,
-            "risk": raw.get("risk", {"equity": raw.get("equity")}),
+            "risk": risk or {"equity": raw.get("equity")},
             "pending_entries": raw.get("pending_entries", {}),
             "pending_closes": raw.get("pending_closes", {}),
         }
     except Exception as e:
-        log.error(f"load_state failed: {e} — starting fresh")
-        return {"positions": {}, "risk": {}, "pending_entries": {}, "pending_closes": {}}
+        log.error(
+            f"[red]load_state: corrupt live state ({e}) — starting HALTED, "
+            f"operator must verify positions and resume[/red]"
+        )
+        _quarantine(p)
+        return _halted_snapshot()
 
 
 def load_state(path: Path | None = None) -> dict[str, "Position"]:

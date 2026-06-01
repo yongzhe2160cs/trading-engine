@@ -8,12 +8,53 @@ in environments where ccxt is not installed.
 """
 
 from __future__ import annotations
+import time
 from dataclasses import dataclass
 from enum import Enum
+from typing import Callable, TypeVar
 from config.settings import EXCHANGE_ID, API_KEY, API_SECRET, TESTNET, ORDER_TYPE
+from live.resilience import retry_call
 from utils.logger import get_logger
 
 log = get_logger("broker")
+
+T = TypeVar("T")
+
+# Class names (anywhere in the exception's MRO) we treat as *transient* — a
+# network blip, a momentary 5xx, a rate-limit, exchange maintenance. Every ccxt
+# transport error subclasses ``NetworkError``; RateLimitExceeded / DDoSProtection
+# / ExchangeNotAvailable / RequestTimeout all live under it, and socket-level
+# failures surface as the OSError family. Matching on names (not imported types)
+# keeps this module importable without ccxt installed (mock-broker unit tests).
+#
+# Deliberately EXCLUDED: AuthenticationError, PermissionDenied, InsufficientFunds,
+# InvalidOrder, BadSymbol, generic ExchangeError — these are deterministic and a
+# retry only wastes attempts (and, for writes, risks acting twice). They fail
+# fast, hit the caller's try/except, and degrade to the safe default.
+_TRANSIENT_ERROR_NAMES = frozenset(
+    {
+        "NetworkError",
+        "RequestTimeout",
+        "ExchangeNotAvailable",
+        "DDoSProtection",
+        "RateLimitExceeded",
+        "OnMaintenance",
+        "ConnectionError",
+        "ConnectionResetError",
+        "TimeoutError",
+        "OSError",
+    }
+)
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    """True if *exc* (by class-MRO name) is a retryable transient transport error.
+
+    Conservative: only known network/availability/rate-limit/socket classes are
+    retried. Anything else (auth, bad request, insufficient funds, a generic
+    ExchangeError) returns False so it propagates immediately without burning the
+    remaining attempts — fast failure for deterministic errors."""
+    return any(c.__name__ in _TRANSIENT_ERROR_NAMES for c in type(exc).__mro__)
 
 
 class PositionStatus(str, Enum):
@@ -81,26 +122,79 @@ class Broker:
     wrapped so a transient API failure degrades gracefully (logged + safe
     default) rather than crashing the loop — except position state, which
     surfaces UNKNOWN so an error is never read as flat.
+
+    Idempotent *reads* (balance, positions, orders, ticker, OHLCV, server time)
+    are additionally routed through bounded retry-on-transient (see
+    :meth:`_retry_read`) so a single network blip is ridden out before the safe
+    default kicks in. Order placement / cancellation are intentionally NOT
+    retried at this layer — they are not idempotent and a blind retry risks
+    double-filling.
     """
 
-    def __init__(self, testnet: bool = TESTNET):
+    def __init__(
+        self,
+        testnet: bool = TESTNET,
+        *,
+        retry_attempts: int = 3,
+        retry_base_delay: float = 0.5,
+        retry_max_delay: float = 4.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ):
         """Connect to the exchange and load market metadata.
 
         Args:
             testnet: When True, use the Bybit testnet sandbox.
+            retry_attempts: total tries for an idempotent *read* call before it
+                gives up to the caller's safe-default path (``1`` disables retry).
+            retry_base_delay / retry_max_delay: exponential-backoff bounds (seconds)
+                between read retries.
+            sleep_fn: injectable sleep (tests pass a no-op recorder).
         """
         self.ex = make_exchange(testnet)
+        self._retry_attempts = max(1, int(retry_attempts))
+        self._retry_base_delay = retry_base_delay
+        self._retry_max_delay = retry_max_delay
+        self._sleep_fn = sleep_fn
         self._load_markets()
 
     def _load_markets(self):
-        self.ex.load_markets()
+        self._retry_read(self.ex.load_markets, label="load_markets")
+
+    def _retry_read(self, fn: Callable[[], T], *, label: str) -> T:
+        """Call an *idempotent* exchange read through bounded retry-on-transient.
+
+        Rides out a momentary timeout / 5xx / rate-limit so a single network blip
+        does not collapse a tick into a safe default (equity 0, position UNKNOWN,
+        an OHLCV crash). The last error re-raises after the final attempt, so the
+        caller's existing try/except still owns the hard-failure degradation.
+
+        Use ONLY for reads. Order placement / cancellation are not idempotent —
+        retrying them risks double-fills — so those calls are never routed here.
+
+        Reads its config via ``getattr`` so a Broker built through ``__new__``
+        (test doubles that skip ``__init__``) degrades to a single attempt with
+        no sleep — i.e. exactly the pre-retry behaviour — instead of erroring on a
+        missing attribute.
+        """
+        return retry_call(
+            fn,
+            attempts=getattr(self, "_retry_attempts", 1),
+            base_delay=getattr(self, "_retry_base_delay", 0.5),
+            max_delay=getattr(self, "_retry_max_delay", 4.0),
+            retry_on=_is_transient_error,
+            sleep_fn=getattr(self, "_sleep_fn", time.sleep),
+            label=label,
+        )
 
     # ------------------------------------------------------------------
 
     def get_equity(self) -> float:
         """Return total USDT balance (wallet + unrealised PnL)."""
         try:
-            bal = self.ex.fetch_balance(params={"type": "unified"})
+            bal = self._retry_read(
+                lambda: self.ex.fetch_balance(params={"type": "unified"}),
+                label="get_equity",
+            )
             return float(bal["USDT"]["total"] or 0)
         except Exception as e:
             log.error(f"get_equity failed: {e}")
@@ -117,7 +211,10 @@ class Broker:
         returns 0.0 if the exchange call fails or reports nothing.
         """
         try:
-            history = self.ex.fetch_funding_history(symbol, since=since_ms)
+            history = self._retry_read(
+                lambda: self.ex.fetch_funding_history(symbol, since=since_ms),
+                label="fetch_funding_paid",
+            )
         except Exception as e:
             log.warning(f"fetch_funding_paid {symbol}: {e}")
             return 0.0
@@ -136,7 +233,10 @@ class Broker:
     def get_position_state(self, symbol: str) -> PositionQuery:
         """Return an explicit position state. API errors are never treated as flat."""
         try:
-            positions = self.ex.fetch_positions([symbol])
+            positions = self._retry_read(
+                lambda: self.ex.fetch_positions([symbol]),
+                label="get_position_state",
+            )
             for pos in positions:
                 if pos["contracts"] and float(pos["contracts"]) > 0:
                     return PositionQuery(PositionStatus.OPEN, position=pos)
@@ -161,7 +261,9 @@ class Broker:
             The ccxt order dict, or None if the lookup failed.
         """
         try:
-            return self.ex.fetch_order(order_id, symbol)
+            return self._retry_read(
+                lambda: self.ex.fetch_order(order_id, symbol), label="fetch_order"
+            )
         except Exception as e:
             log.warning(f"fetch_order {order_id} {symbol}: {e}")
             return None
@@ -224,7 +326,9 @@ class Broker:
     def get_order(self, symbol: str, order_id: str) -> dict | None:
         """Fetch a single order by id (status/filled amount). None on failure."""
         try:
-            return self.ex.fetch_order(order_id, symbol)
+            return self._retry_read(
+                lambda: self.ex.fetch_order(order_id, symbol), label="get_order"
+            )
         except Exception as e:
             log.warning(f"get_order {symbol} {order_id}: {e}")
             return None
@@ -305,7 +409,7 @@ class Broker:
         so the caller can fall back to a market order rather than guess a price.
         """
         try:
-            t = self.ex.fetch_ticker(symbol)
+            t = self._retry_read(lambda: self.ex.fetch_ticker(symbol), label="best_quote")
         except Exception as e:
             log.warning(f"best_quote {symbol}: {e}")
             return None
@@ -398,8 +502,16 @@ class Broker:
 
         Returns:
             A list of ``[timestamp_ms, open, high, low, close, volume]`` rows.
+
+        Retries a transient transport error a few times (this is the signal feed
+        for the whole tick — a momentary blip should not abort it). A persistent
+        failure re-raises so the caller's tick loop can skip the bar rather than
+        trade off stale data.
         """
-        return self.ex.fetch_ohlcv(symbol, timeframe, limit=limit)
+        return self._retry_read(
+            lambda: self.ex.fetch_ohlcv(symbol, timeframe, limit=limit),
+            label="fetch_ohlcv",
+        )
 
     def server_time_ms(self) -> int | None:
         """Exchange server time in epoch milliseconds, or ``None`` on failure.
@@ -409,7 +521,7 @@ class Broker:
         exchange/transport error returns ``None`` so the caller treats it as an
         unavailable signal rather than a crash."""
         try:
-            ms = self.ex.fetch_time()
+            ms = self._retry_read(self.ex.fetch_time, label="server_time_ms")
             return int(ms) if ms is not None else None
         except Exception as e:
             log.warning(f"server_time_ms failed: {e}")

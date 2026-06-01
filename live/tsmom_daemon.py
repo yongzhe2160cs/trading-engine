@@ -205,6 +205,15 @@ class TsmomDaemon:
 
         # ── Cross-restart state: reload persisted book + breaker snapshot ──────
         self.book = load_book(self.state_path)
+        if self.book.loaded_corrupt:
+            # Corruption already forced a halted snapshot in load_book; surface
+            # it loudly here so the halt is attributed to lost state, not a
+            # tripped breaker, and reaches the alerter rather than just the log.
+            self.notify(
+                "🛑 TSMOM state file was corrupt — quarantined and started HALTED. "
+                "Verify exchange positions before resuming.",
+                level="critical",
+            )
         if self.book.risk:
             self.risk.restore_snapshot(self.book.risk)
             if self.risk._halted:
@@ -561,34 +570,48 @@ class TsmomDaemon:
         self._running = True
         log.info("[bold]TsmomDaemon started[/bold]")
         while self._running:
-            wait = self.seconds_until_next(self._now())
-            if wait > 0:
-                slept = 0.0
-                since_monitor = 0.0
-                while slept < wait and self._running:
-                    self._heartbeat(sleeping=True, wait_seconds=round(wait - slept))
-                    chunk = min(float(self.poll_seconds), wait - slept)
-                    self._sleep(chunk)
-                    slept += chunk
-                    since_monitor += chunk
-                    if self.monitor_seconds and since_monitor >= self.monitor_seconds:
-                        since_monitor = 0.0
-                        if self._intraday_check():
-                            break  # breaker tripped & flattened; refresh and re-loop
-                continue
+            # Last-resort guard: no single iteration may kill the daemon. The
+            # rebalance path has its own specific handler below; this outer guard
+            # also covers the sleep / heartbeat / intraday-monitor path, which
+            # would otherwise propagate an unexpected error (a heartbeat write
+            # failure, a flatten that raises) straight out of run() and end all
+            # supervision. Both paths throttle so a persistent fault can't
+            # hot-loop. BaseException (KeyboardInterrupt/SystemExit) is *not*
+            # caught, so a real shutdown signal still stops the loop.
             try:
-                self.rebalance_once()
+                wait = self.seconds_until_next(self._now())
+                if wait > 0:
+                    slept = 0.0
+                    since_monitor = 0.0
+                    while slept < wait and self._running:
+                        self._heartbeat(sleeping=True, wait_seconds=round(wait - slept))
+                        chunk = min(float(self.poll_seconds), wait - slept)
+                        self._sleep(chunk)
+                        slept += chunk
+                        since_monitor += chunk
+                        if self.monitor_seconds and since_monitor >= self.monitor_seconds:
+                            since_monitor = 0.0
+                            if self._intraday_check():
+                                break  # breaker tripped & flattened; refresh and re-loop
+                    continue
+                try:
+                    self.rebalance_once()
+                except Exception as e:
+                    log.error(f"TSMOM rebalance error: {e}", exc_info=True)
+                    self.notify(f"TSMOM rebalance error: {e}", level="critical")
+                    # Throttle so a hard failure can't hot-loop the window.
+                    self._sleep(self.poll_seconds)
             except Exception as e:
-                log.error(f"TSMOM rebalance error: {e}", exc_info=True)
+                log.error(f"TSMOM loop iteration error: {e}", exc_info=True)
                 log_event(
                     _OBS,
-                    "rebalance_error",
+                    "loop_iteration_error",
                     level="critical",
                     error=str(e),
                     error_type=type(e).__name__,
                 )
-                self.notify(f"TSMOM rebalance error: {e}", level="critical")
-                # Throttle so a hard failure can't hot-loop the window.
+                self.notify(f"TSMOM loop iteration error: {e}", level="critical")
+                # Throttle so a persistent loop-path fault can't hot-loop.
                 self._sleep(self.poll_seconds)
         log.info("[bold]TsmomDaemon stopped[/bold]")
         self._persist()

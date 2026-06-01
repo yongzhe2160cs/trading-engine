@@ -159,7 +159,7 @@ class TestSaveLoadRoundTrip:
         path = tmp_path / "state.json"
         path.write_text("this is not valid json {{{", encoding="utf-8")
         result = load_state(path)
-        assert result == {}
+        assert result == {}  # no positions restored from a corrupt file
 
     def test_save_failure_is_swallowed(self, tmp_path):
         """Persistence must never crash the trading loop: an unwritable target
@@ -220,3 +220,53 @@ class TestSaveLoadRoundTrip:
         assert restored._halted is True
         assert restored._consec_losses == 3
         assert snapshot["pending_entries"]["ETH/USDT:USDT"]["order_id"] == "PENDING"
+
+
+class TestCorruptStateFailsSafe:
+    """A corrupt state file is lost durable safety state (incl. the halt flag),
+    not a fresh start: load_snapshot must fail *closed* — quarantine the bad file
+    and return a halted snapshot so the trader cannot silently re-arm a tripped
+    breaker and trade blind."""
+
+    def test_corrupt_file_returns_halted_and_quarantines(self, tmp_path):
+        path = tmp_path / "state.json"
+        path.write_text("}{ not json", encoding="utf-8")
+        snap = load_snapshot(path)
+        assert snap["loaded_corrupt"] is True
+        assert snap["risk"] == {"halted": True}
+        assert snap["positions"] == {}
+        # original moved aside, preserved, not left to be overwritten
+        assert not path.exists()
+        quarantined = list(tmp_path.glob("state.json.corrupt-*"))
+        assert len(quarantined) == 1
+        assert quarantined[0].read_text() == "}{ not json"
+
+    def test_halted_snapshot_actually_halts_a_risk_manager(self, tmp_path):
+        path = tmp_path / "state.json"
+        path.write_text("garbage", encoding="utf-8")
+        snap = load_snapshot(path)
+        rm = RiskManager(equity=10_000)
+        rm.restore_snapshot(snap["risk"])
+        assert rm._halted is True
+
+    def test_non_object_root_is_corrupt(self, tmp_path):
+        path = tmp_path / "state.json"
+        path.write_text("[1, 2, 3]", encoding="utf-8")
+        assert load_snapshot(path)["loaded_corrupt"] is True
+
+    def test_bad_risk_type_is_corrupt(self, tmp_path):
+        path = tmp_path / "state.json"
+        path.write_text('{"risk": "halted", "positions": {}}', encoding="utf-8")
+        assert load_snapshot(path)["loaded_corrupt"] is True
+
+    def test_unconstructable_position_is_corrupt(self, tmp_path):
+        # A position dict with bogus fields can't build a Position → corruption,
+        # not a silent partial load.
+        path = tmp_path / "state.json"
+        path.write_text('{"positions": {"BTC/USDT:USDT": {"not_a_field": 1}}}', encoding="utf-8")
+        assert load_snapshot(path)["loaded_corrupt"] is True
+
+    def test_missing_file_is_fresh_not_corrupt(self, tmp_path):
+        snap = load_snapshot(tmp_path / "nope.json")
+        assert "loaded_corrupt" not in snap
+        assert snap["risk"] == {} and snap["positions"] == {}
