@@ -1,6 +1,6 @@
 # PROJECT STATUS — Crypto Perpetual-Futures Trading Engine
 
-**As of:** 2026-05-31 · **Branch reviewed:** `main` (snapshot `5a1b241`) · **Release line:** `v1.0.0`
+**As of:** 2026-05-31 · **Branch reviewed:** `main` (snapshot `af5eb7b`, post-#262) · **Release line:** `v1.0.0`
 **Repo:** https://github.com/yongzhe2160cs/trading-engine
 
 ---
@@ -13,8 +13,9 @@ statistical-validation pipeline, a live execution loop, and a FastAPI dashboard.
 After implementing and screening five strategies on 5.4 years of real BTC/ETH/SOL
 hourly data, exactly **one survived honest validation — Time-Series Momentum (TSMOM)
 on the 3-major book, rebalanced daily** — and it ships behind a programmatic go/no-go
-deploy gate that currently reads **PASS**. The code is healthy and well-tested
-(1,573 tests across 145 files, all green when run); the principal gaps to real-money
+deploy gate that currently reads **PASS** (re-verified at `af5eb7b`: book Sharpe +1.12,
+HAC p = 0.009, bootstrap CI [+0.33, +1.89], SOL fold t = 2.18). The code is healthy and
+well-tested (1,573 test functions across 139 test files, CI green); the principal gaps to real-money
 deployment are an exchange-side forward test (no testnet keys yet) and disciplined
 position sizing below the backtest Sharpe (no configuration clears the Deflated Sharpe
 bar).
@@ -33,11 +34,11 @@ across BTC/ETH/SOL.
 
 | Metric | Value | Source |
 |--------|-------|--------|
-| Net annualised Sharpe (book) | **≈ 1.15** (conservative funding) · 1.349 at deployed config | README · quant deep-dive |
-| Bootstrap 95% Sharpe CI | **[+0.33, +1.89]** (excludes 0) · deep-dive [0.51, 2.16] | CHANGELOG v0.3.0 |
+| Net annualised Sharpe (book) | **+1.12** at the gate (1.0 bps/8h funding) · 1.349 at deployed config (deep-dive) | `analysis.tsmom_gate` · quant deep-dive |
+| Bootstrap 95% Sharpe CI | **[+0.33, +1.89]** (excludes 0) · deep-dive [0.51, 2.16] | gate · CHANGELOG |
 | Max drawdown | **−19%** (leverage-invariant — a property of the signal) | README |
-| Return-level significance (Newey-West HAC) | book **p = 0.008**; ETH p = 0.015, SOL p = 0.007 | TSMOM_SIGNIFICANCE |
-| Fold-stability t-test (12 folds) | SOL **t = 2.18**, BTC t = 2.02 → PASS | TSMOM_VALIDATION |
+| Return-level significance (Newey-West HAC) | **gate book p = 0.009** (PASS). Per-asset under stricter no-funding cost (TSMOM_SIGNIFICANCE): **SOL p = 0.032 — the only significant asset**; MAJORS borderline p = 0.055; ETH p = 0.115; BTC p = 0.446 | gate · TSMOM_SIGNIFICANCE |
+| Fold-stability t-test (lb=720/SOL) | **SOL t = 2.18** (12 folds) / 2.21 (6 folds) → **PASS** — the only config passing both fold counts; **BTC fails both** (t = 1.48 / 0.95) | TSMOM_VALIDATION |
 | BTC beta / Jensen alpha | ~0 beta · **+22.9 %/yr** alpha | quant deep-dive |
 | Estimated CAGR (vol-targeted, ≈ Sharpe × 20% target) | **≈ 20–23 %/yr** gross of regime drag (not a headline figure) | derived |
 | Return distribution | fat-tailed (kurtosis ≈ 25) | quant deep-dive |
@@ -81,8 +82,9 @@ are cost-dominated.**
 | `static/` | — | Browser dashboard UI |
 | `deploy/`, `scripts/` | — | systemd units + monitoring; `deploy.sh`, `backup.sh`, `smoke_test.sh`; Docker + docker-compose (python:3.12-slim) |
 
-**Test suite:** **1,573 test functions across 145 files** (126 unit + 19 end-to-end),
-network-free, using synthetic broker doubles for the live path.
+**Test suite:** **1,573 test functions across 139 test files** (123 unit + 16 end-to-end;
+145 `.py` files total in `tests/` incl. `conftest`/helpers), network-free, using synthetic
+broker doubles for the live path.
 
 ---
 
@@ -95,16 +97,17 @@ network-free, using synthetic broker doubles for the live path.
 | 3 | **MEDIUM** | **No exchange-side validation.** No Bybit testnet/mainnet API keys are available, so the live path is validated only by the keyless dry-run + unit/e2e doubles — never against a real order book. Release status is "validation pending." |
 | 4 | **MEDIUM** | **4 open PRs conflict with `main`** and were not merged this session: #243 (resilience retry wiring), #256 (obs on emergency-close), #233 (systemd caps), #237 (Dockerfile stage cleanup). Each needs a manual rebase. |
 | 5 | **MEDIUM** | **Single-strategy concentration.** The entire deployable edge is TSMOM. 5+ alternative strategies were implemented and honestly refuted; there is no diversifying second edge. |
-| 6 | LOW | **Environment can't complete a full local `pytest` in one process.** Under the dev box's concurrent agent load the full run is killed (exit 144 / SIGURG). This is environmental, not a code defect — the suite passes when run in batches. GitHub Actions CI is currently billing-blocked, so there is no remote test signal either. |
-| 7 | LOW | **Dual engine.** `core/` is legacy/standalone (only `data_manager` used). `backtest.engine` is authoritative; a parity suite guards against divergence, but the duplication is a maintenance hazard. |
-| 8 | LOW | **Fixed this session:** the dashboard's plotted TSMOM equity curve had regressed to start at end-of-first-bar instead of the initial capital, breaking 3 API tests — now rebased to anchor at initial capital, matching the buy-and-hold line (display-only; validated metrics untouched). |
+| 6 | LOW | **CodeQL check fails on the private repo.** GitHub code scanning requires Advanced Security, which is **not enabled** for this private repo (`code-scanning/default-setup` → 404), so the CodeQL job always errors ("Code scanning is not enabled for this repository"). This is an account/settings limitation, **not a code defect**, and CodeQL is **not** the required merge gate — the authoritative gate is `CI / Test & Quality Gates`, which is green. Either enable GHAS or scope the CodeQL workflow to push-on-`main` only. |
+| 7 | LOW | **Environment can't always complete a full local `pytest` in one process.** Under the dev box's concurrent-agent load the full run can be killed (exit 144 / SIGURG). Environmental, not a code defect — the suite passes in batches, and **GitHub Actions CI is restored and green** (it is now the authoritative test signal again, as of #262). |
+| 8 | LOW | **Dual engine.** `core/` is legacy/standalone (only `data_manager` used). `backtest.engine` is authoritative; a parity suite guards against divergence, but the duplication is a maintenance hazard. |
+| 9 | RESOLVED | The dashboard's plotted TSMOM equity curve had regressed to start at end-of-first-bar instead of the initial capital, breaking 3 API tests — **fixed and merged** in #262 (`1415bae`): rebased to anchor at initial capital, matching the buy-and-hold line (display-only; validated metrics untouched). |
 
 ---
 
 ## Test Coverage
 
-- **Scope:** 1,573 tests / 145 files. The coverage config (`pyproject.toml`) targets the
-  production-critical core: `strategy`, `risk`, `backtest`, `config`.
+- **Scope:** 1,573 test functions / 139 test files (123 unit + 16 e2e). The coverage config
+  (`pyproject.toml`) targets the production-critical core: `strategy`, `risk`, `backtest`, `config`.
 - **Live-money modules** (`live/tsmom_daemon`, `live/trader`, `live/tsmom_trader`,
   `risk/manager`) were driven to **~100%** in dedicated QA passes, including chaos/fault
   tests for the resilience layer (retry, circuit breaker, corrupt-state recovery).
@@ -116,9 +119,10 @@ network-free, using synthetic broker doubles for the live path.
 - **Lightly/un-tested (by design):** one-off research scripts under `analysis/research/`
   and exploratory `run_*.py` CLI wrappers (thin shells over tested library code);
   legacy `core/` beyond `data_manager`.
-- **Measurement caveat:** a fresh end-to-end `coverage` percentage could not be produced
-  this session because the full suite is killed under the dev machine's load (defect #6).
-  Per-batch runs of all 145 files were green apart from the 3 now-fixed API tests.
+- **Measurement caveat:** a fresh end-to-end local `coverage` percentage is unreliable on
+  the dev machine because the full suite can be killed under concurrent-agent load (defect #7).
+  The authoritative signal is **GitHub Actions CI (`Test & Quality Gates`), which is green**
+  on `main` as of #262; the 3 previously-failing API tests are fixed.
 
 ---
 
@@ -159,8 +163,10 @@ See `ARCHITECTURE.md`, `STRATEGY.md`, and `ENGINE_PARITY.md` for the full treatm
    `conservative` profile and scale up only on realised performance.
 4. **Regime monitoring.** TSMOM is weak in 2026 YTD — evaluate enabling the
    (currently OFF) crisis gate / book-vol-target overlays with their own validation.
-5. **Stabilise the dev/CI environment.** Disable the runaway agent fleet that thrashes
-   the shared checkout, and restore GitHub Actions billing so CI is the test signal again.
+5. **Stabilise the dev/CI environment.** GitHub Actions CI is **restored and green** (the
+   real gate is `CI / Test & Quality Gates`); remaining work is to disable the runaway
+   agent fleet that thrashes the shared checkout, and to either enable GHAS or scope the
+   CodeQL workflow so it stops red-flagging the private repo (defect #6).
 6. **Diversify the edge.** Work the specced-but-unimplemented studies in
    `docs/next_improvements.md` (Items + studies A–L, each with a falsification bar) to find
    a second, decorrelated strategy.
@@ -185,7 +191,7 @@ make backtest                     # EMA baseline
 python run_tsmom_portfolio.py     # the validated 3-major TSMOM book
 python -m analysis.tsmom_gate     # the programmatic deploy go/no-go
 
-# 3. Tests  (run in batches if the box is under load — see defect #6)
+# 3. Tests  (run in batches if the box is under load — see defect #7)
 make test                         # python -m pytest -q
 
 # 4. Dashboard
@@ -206,8 +212,9 @@ Quick start in one line: **`make install && make dryrun`**.
 (`deploy/systemd/`), `scripts/deploy.sh` / `backup.sh` / `smoke_test.sh`, a `/health`
 endpoint, live metrics + Prometheus export, structured JSON logging, config profiles,
 circuit breakers, a kill-switch file, startup reconciliation, and the resilience/health
-layer. The deploy gate reads **PASS** on the validated config (book HAC p ≈ 0.008,
-bootstrap Sharpe CI excludes 0, SOL fold t = 2.18; last re-verified at `efdb847`).
+layer. The deploy gate reads **PASS** on the validated config (book Sharpe +1.12, HAC
+p = 0.009, bootstrap Sharpe CI [+0.33, +1.89] excludes 0, SOL fold t = 2.18; last
+re-verified at `af5eb7b` via `python -m analysis.tsmom_gate`).
 
 **Required before real money:**
 
@@ -220,7 +227,8 @@ bootstrap Sharpe CI excludes 0, SOL fold t = 2.18; last re-verified at `efdb847`
    and that startup reconciliation matches exchange state, on testnet, before mainnet.
 5. **Capital & risk caps reviewed** — gross-exposure hard cap, daily-loss limit, and
    leverage cap confirmed against the account size.
-6. **Restore CI** so every change is gated remotely (defect #6).
+6. **CI is restored** — every change is now gated remotely by `Test & Quality Gates`
+   (the CodeQL job is non-blocking; see defect #6).
 
 **Verdict:** infrastructure-ready and statistically gated, but **not yet cleared for
 real money** until the testnet forward test and conservative-sizing discipline are in
