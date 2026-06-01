@@ -31,11 +31,12 @@ concurrency:
 
 permissions:
   contents: read
-  # CodeQL uploads its findings to the repo's Security tab (code scanning alerts).
+  # CodeQL would upload its findings to the repo's Security tab (code scanning
+  # alerts), but that endpoint requires GitHub Advanced Security, which is not
+  # available on this private repo without a paid plan. We therefore run
+  # analysis-only (see `upload: never` below) and these write/read scopes are
+  # kept for the day the repo goes public or GHAS is enabled — harmless now.
   security-events: write
-  # The analyze step reads the workflow-run via the Actions API to attach run
-  # metadata to the SARIF upload; without this it fails with
-  # "Resource not accessible by integration" on get-a-workflow-run.
   actions: read
 
 jobs:
@@ -62,3 +63,10 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:python"
+          # Analysis-only: the SARIF upload to code scanning requires GitHub
+          # Advanced Security, unavailable on this private repo. Without this the
+          # job fails at upload with "Code scanning is not enabled for this
+          # repository". Findings still surface in the job log; pip-audit and
+          # trivy cover dependency/image CVEs. Set back to the default ("always")
+          # if the repo goes public or GHAS is enabled.
+          upload: never

@@ -1,6 +1,6 @@
 # PROJECT STATUS — Crypto Perpetual-Futures Trading Engine
 
-**As of:** 2026-05-31 · **Branch reviewed:** `main` (snapshot `5a1b241`) · **Release line:** `v0.3.0`
+**As of:** 2026-05-31 · **Branch reviewed:** `main` (snapshot `5a1b241`) · **Release line:** `v1.0.0`
 **Repo:** https://github.com/yongzhe2160cs/trading-engine
 
 ---
