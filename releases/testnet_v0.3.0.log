@@ -1,0 +1,24 @@
+TESTNET FORWARD TEST — v0.3.0
+=============================
+Date:        2026-05-31
+Tag:         v0.3.0 (e9c33f0; gate verified on parent efdb847)
+Deploy gate: PASS (fresh run on efdb847)
+  [1] return-level (book)  Sharpe=+1.12  HAC p=0.009  boot CI=[+0.33,+1.89]  -> PASS
+  [2] fold test (SOL)      t=2.18  verdict=PASS                              -> PASS
+Note: every new v0.3.0 strategy capability (HRP/ensemble/Almgren-Chriss, regime gate,
+      book vol-targeting, config profiles) ships OFF by default and additive — the
+      deployable config (lb=720, daily rebal, lev cap 1.0, 3 majors) and its code path
+      are unchanged from v0.2.0/v0.1.0. The tagged commit adds only CHANGELOG + version
+      strings on top of the gated tree.
+
+Forward test: NOT RUN — SKIPPED
+Reason:       No .env / Bybit testnet API keys configured in this environment.
+              `run_forward_test.py` requires TESTNET=true + valid testnet keys; with no
+              keys it hangs in broker init (resilience retry/backoff) and was stopped.
+
+Production readiness: ⚠️ NOT READY — testnet validation pending.
+Action required before live:
+  1. cp .env.example .env  (set TESTNET=true + Bybit testnet keys)
+  2. python run_forward_test.py --duration-hours 4
+  3. Confirm: no crashes, risk controls fire, fills verify against target.
+  4. Human-only: set TESTNET=false to go live. (Releaser never does this.)
