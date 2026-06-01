@@ -59,9 +59,7 @@ def test_halted_daemon_resumes_halted(tmp_path):
     refuse to trade until explicitly resumed."""
     state = tmp_path / "state.json"
     save_book(
-        TsmomBook(
-            positions={EX_SYMBOL: 0.0}, risk={"halted": True}, last_rebalance="2026-05-30"
-        ),
+        TsmomBook(positions={EX_SYMBOL: 0.0}, risk={"halted": True}, last_rebalance="2026-05-30"),
         state,
     )
 

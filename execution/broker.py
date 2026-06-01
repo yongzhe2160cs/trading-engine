@@ -409,9 +409,7 @@ class Broker:
         so the caller can fall back to a market order rather than guess a price.
         """
         try:
-            t = self._retry_read(
-                lambda: self.ex.fetch_ticker(symbol), label="best_quote"
-            )
+            t = self._retry_read(lambda: self.ex.fetch_ticker(symbol), label="best_quote")
         except Exception as e:
             log.warning(f"best_quote {symbol}: {e}")
             return None

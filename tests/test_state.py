@@ -263,9 +263,7 @@ class TestCorruptStateFailsSafe:
         # A position dict with bogus fields can't build a Position → corruption,
         # not a silent partial load.
         path = tmp_path / "state.json"
-        path.write_text(
-            '{"positions": {"BTC/USDT:USDT": {"not_a_field": 1}}}', encoding="utf-8"
-        )
+        path.write_text('{"positions": {"BTC/USDT:USDT": {"not_a_field": 1}}}', encoding="utf-8")
         assert load_snapshot(path)["loaded_corrupt"] is True
 
     def test_missing_file_is_fresh_not_corrupt(self, tmp_path):

@@ -21,7 +21,6 @@ import pytest
 
 from execution.broker import Broker, _is_transient_error
 
-
 # ── transient classification ─────────────────────────────────────────────────
 
 
