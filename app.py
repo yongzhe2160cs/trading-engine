@@ -1251,6 +1251,11 @@ def tsmom_backtest(
     if "error" in m:
         raise HTTPException(status_code=422, detail=m["error"])
     eq = m["equity_curve"]
+    # Rebase the plotted curve so it starts at the initial capital, matching the
+    # buy-and-hold benchmark line (which `da.buy_and_hold` anchors at its first
+    # bar). Display-only: the validated metrics in ``m`` are left untouched.
+    if len(eq) and float(eq.iloc[0]) != 0.0:
+        eq = eq / float(eq.iloc[0]) * initial_equity
     step = max(1, len(eq) // 300)  # cap at ~300 points for the chart
     eq_ds = eq.iloc[::step]
 
@@ -1636,7 +1641,13 @@ def api_benchmark(
     if "error" in panel:
         raise HTTPException(status_code=422, detail=panel["error"])
     idx = panel["equity"].index
-    strat_eq = panel["equity"] * initial_equity
+    # Rebase the book curve to start at the initial capital so it shares a
+    # starting point with the buy-and-hold line (which `da.buy_and_hold`
+    # anchors at its first bar). Display-only; the alpha/beta stats below are
+    # computed from per-bar returns, not this rebased level.
+    book_eq = panel["equity"]
+    base = float(book_eq.iloc[0]) if len(book_eq) else 1.0
+    strat_eq = (book_eq / base if base else book_eq) * initial_equity
     btc_close = data["BTC_USDT_USDT"]["close"].astype(float)
     bh = da.buy_and_hold(btc_close, idx, initial_equity)
     stats = da.benchmark_stats(
