@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from tests.conftest import _make_ohlcv
 
-from backtest.engine import run_backtest, run_portfolio_backtest, BacktestResult
+from backtest.engine import run_backtest, BacktestResult
 from config.settings import StrategyParams, RiskParams
 
 
