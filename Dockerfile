@@ -15,7 +15,7 @@
 #     dashboard and monitor services share this one image and override the
 #     command (see docker-compose.yml).
 
-FROM python:3.14-slim AS base
+FROM python:3.14-slim
 
 # - PYTHONUNBUFFERED so logs stream to journald/docker logs without buffering.
 # - PYTHONDONTWRITEBYTECODE keeps the layer clean (no __pycache__).
