@@ -20,7 +20,7 @@ import argparse
 from dataclasses import dataclass
 
 from config.settings import SYMBOLS, TESTNET
-from live.reconcile import _exchange_side, _exchange_size
+from live.reconcile import _exchange_side, _exchange_size, _query_position
 from live.state import load_state, save_state
 from risk.manager import RiskManager
 from utils.logger import get_logger
@@ -37,6 +37,9 @@ class CloseResult:
     side: str = ""
     size: float = 0.0
     detail: str = ""
+    # The exchange position state could not be read (API error). The kill switch
+    # must NOT treat this as flat — it is surfaced as a distinct, loud outcome.
+    unknown: bool = False
 
 
 def emergency_close_all(
@@ -62,7 +65,7 @@ def emergency_close_all(
 
     for sym in universe:
         try:
-            live = broker.get_position(sym)
+            status, live = _query_position(broker, sym)
         except Exception as e:
             results.append(
                 CloseResult(
@@ -70,8 +73,28 @@ def emergency_close_all(
                 )
             )
             continue
+        # A kill switch must never read "couldn't reach the exchange" as "flat":
+        # ``get_position`` collapses an API error to ``None`` exactly like a flat
+        # book (the hazard fixed in reconcile, PR #175). Surface UNKNOWN loudly
+        # so the operator knows a position may still be open, rather than
+        # silently skipping it and reporting "no open positions found".
+        if status == "unknown":
+            results.append(
+                CloseResult(
+                    sym,
+                    attempted=False,
+                    closed=False,
+                    unknown=True,
+                    detail="position state UNKNOWN (API error) — could not confirm flat",
+                )
+            )
+            log.error(
+                f"[red]Emergency close: {sym} position state UNKNOWN — "
+                f"could NOT confirm flat; a position may still be open[/red]"
+            )
+            continue
         if live is None:
-            continue  # nothing open
+            continue  # genuinely flat — nothing open
 
         side = _exchange_side(live)
         size = _exchange_size(live)
@@ -126,12 +149,13 @@ def emergency_close_all(
 
     n_closed = sum(1 for r in results if r.closed)
     n_failed = sum(1 for r in results if r.attempted and not r.closed)
+    n_unknown = sum(1 for r in results if r.unknown)
     if notify:
         if results:
-            notify(
-                f"🛑 EMERGENCY CLOSE: {n_closed} position(s) closed, " f"{n_failed} failed",
-                level="critical",
-            )
+            msg = f"🛑 EMERGENCY CLOSE: {n_closed} position(s) closed, {n_failed} failed"
+            if n_unknown:
+                msg += f", {n_unknown} UNKNOWN (exchange unreadable — may still be open)"
+            notify(msg, level="critical")
         else:
             notify("🛑 EMERGENCY CLOSE: no open positions found", level="warning")
 
@@ -175,8 +199,10 @@ def main(argv=None) -> int:
     for r in results:
         status = "closed" if r.closed else f"FAILED ({r.detail})"
         log.info(f"  {r.symbol} {r.side} {r.size}: {status}")
-    failed = [r for r in results if r.attempted and not r.closed]
-    return 1 if failed else 0
+    # Exit non-zero on a failed close OR an UNKNOWN read — both mean a position
+    # may still be open, so a cron/operator must not see this as a clean success.
+    unresolved = [r for r in results if (r.attempted and not r.closed) or r.unknown]
+    return 1 if unresolved else 0
 
 
 if __name__ == "__main__":
