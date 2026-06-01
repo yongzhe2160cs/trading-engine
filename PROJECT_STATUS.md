@@ -119,10 +119,18 @@ broker doubles for the live path.
 - **Lightly/un-tested (by design):** one-off research scripts under `analysis/research/`
   and exploratory `run_*.py` CLI wrappers (thin shells over tested library code);
   legacy `core/` beyond `data_manager`.
+- **`test_ml_model.py` is environment-blocked, not failing:** it `importorskip`s
+  `lightgbm`, which hangs on import in the main Python 3.14 venv (binary
+  incompatibility — the ML path needs the separate `.venv-ml` on Python 3.11).
+  In a clean environment it skips cleanly. The underlying ML signal was refuted
+  anyway, so this is optional.
 - **Measurement caveat:** a fresh end-to-end local `coverage` percentage is unreliable on
   the dev machine because the full suite can be killed under concurrent-agent load (defect #7).
-  The authoritative signal is **GitHub Actions CI (`Test & Quality Gates`), which is green**
-  on `main` as of #262; the 3 previously-failing API tests are fixed.
+  Validation this session was done by running all 145 files in per-batch pytest invocations:
+  every batch passed (the previously-timed-out batches re-ran clean: 284 passed) except
+  (a) the 3 API tests, now fixed and re-verified green, and (b) `test_ml_model.py`,
+  environment-blocked as above. GitHub Actions CI (`Test & Quality Gates`) is the
+  authoritative remote signal.
 
 ---
 
