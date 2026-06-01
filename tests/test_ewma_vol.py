@@ -7,12 +7,12 @@ import pytest
 import numpy as np
 import pandas as pd
 
-from strategy.tsmom import TsmomParams, ewma_vol, realised_vol, tsmom_signals
-
+from strategy.tsmom import TsmomParams, ewma_vol, tsmom_signals
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _const_price(n: int = 100, val: float = 100.0) -> pd.Series:
     return pd.Series([val] * n, index=pd.date_range("2024-01-01", periods=n, freq="h"))
@@ -28,6 +28,7 @@ def _trend_price(n: int = 200, drift: float = 0.001, seed: int = 0) -> pd.Series
 # ---------------------------------------------------------------------------
 # ewma_vol function
 # ---------------------------------------------------------------------------
+
 
 class TestEwmaVol:
     def test_returns_series_aligned_to_close(self):
@@ -47,7 +48,10 @@ class TestEwmaVol:
         close = _const_price(n=100, val=100.0)
         v = ewma_vol(close, lam=0.94, bars_per_year=8760)
         valid = v.dropna()
-        assert (valid == pytest.approx(0.0, abs=1e-10)).all()
+        # Element-wise tolerance check: `Series == pytest.approx(scalar)` does
+        # not evaluate element-wise (pandas intercepts `==`, the approx fallback
+        # collapses to a single bool), so compare magnitudes directly.
+        assert (valid.abs() <= 1e-10).all()
 
     def test_no_lookahead(self):
         """EWMA vol at bar t must not use return at bar t.
@@ -74,10 +78,14 @@ class TestEwmaVol:
         n = 500
         low_ret = rng.normal(0.0, 0.01, n)
         high_ret = rng.normal(0.0, 0.05, n)
-        low_prices = pd.Series(100.0 * np.exp(np.cumsum(low_ret)),
-                               index=pd.date_range("2024-01-01", periods=n, freq="h"))
-        high_prices = pd.Series(100.0 * np.exp(np.cumsum(high_ret)),
-                                index=pd.date_range("2024-01-01", periods=n, freq="h"))
+        low_prices = pd.Series(
+            100.0 * np.exp(np.cumsum(low_ret)),
+            index=pd.date_range("2024-01-01", periods=n, freq="h"),
+        )
+        high_prices = pd.Series(
+            100.0 * np.exp(np.cumsum(high_ret)),
+            index=pd.date_range("2024-01-01", periods=n, freq="h"),
+        )
         v_low = ewma_vol(low_prices, lam=0.94, bars_per_year=8760).dropna().mean()
         v_high = ewma_vol(high_prices, lam=0.94, bars_per_year=8760).dropna().mean()
         assert v_high > v_low
@@ -86,8 +94,10 @@ class TestEwmaVol:
         """Higher λ → more weight on history → slower response to a shock."""
         rng = np.random.default_rng(42)
         n = 300
-        prices = pd.Series(100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.02, n))),
-                           index=pd.date_range("2024-01-01", periods=n, freq="h"))
+        prices = pd.Series(
+            100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.02, n))),
+            index=pd.date_range("2024-01-01", periods=n, freq="h"),
+        )
         v_94 = ewma_vol(prices, lam=0.94, bars_per_year=8760)
         v_97 = ewma_vol(prices, lam=0.97, bars_per_year=8760)
         # Higher λ → less variance in vol estimates (smoother)
@@ -113,6 +123,7 @@ class TestEwmaVol:
 # ---------------------------------------------------------------------------
 # TsmomParams vol_estimator integration
 # ---------------------------------------------------------------------------
+
 
 class TestTsmomParamsVolEstimator:
     def test_default_is_realised(self):
@@ -151,9 +162,7 @@ class TestTsmomParamsVolEstimator:
         )
         sigs_a = tsmom_signals(df, params_default)
         sigs_b = tsmom_signals(df, params_explicit)
-        pd.testing.assert_series_equal(
-            sigs_a["position"], sigs_b["position"], check_names=False
-        )
+        pd.testing.assert_series_equal(sigs_a["position"], sigs_b["position"], check_names=False)
 
     def test_ewma_and_realised_positions_differ(self):
         """EWMA vol should produce different positions than trailing realised."""
@@ -161,8 +170,7 @@ class TestTsmomParamsVolEstimator:
         df = close.to_frame(name="close")
         base_params = TsmomParams(lookback=30, vol_window=20, bars_per_year=8760)
         ewma_params = TsmomParams(
-            lookback=30, vol_window=20, bars_per_year=8760,
-            vol_estimator="ewma", ewma_lam=0.94
+            lookback=30, vol_window=20, bars_per_year=8760, vol_estimator="ewma", ewma_lam=0.94
         )
         sigs_base = tsmom_signals(df, base_params)
         sigs_ewma = tsmom_signals(df, ewma_params)

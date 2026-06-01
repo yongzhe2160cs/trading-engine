@@ -286,7 +286,9 @@ class StateBroker:
 
 def test_unknown_state_is_not_closed_silently():
     """An API error (UNKNOWN) must be surfaced, never treated as flat/closed."""
-    broker = StateBroker(states={"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")})
+    broker = StateBroker(
+        states={"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")}
+    )
     results = emergency_close_all(broker, symbols=["BTC/USDT:USDT"], notify=None)
     assert len(results) == 1
     r = results[0]
@@ -296,7 +298,9 @@ def test_unknown_state_is_not_closed_silently():
 
 
 def test_unknown_state_makes_main_exit_nonzero(monkeypatch):
-    broker = StateBroker(states={"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")})
+    broker = StateBroker(
+        states={"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")}
+    )
     monkeypatch.setattr(ec, "_build_broker", lambda testnet: broker)
     # Exchange unreadable → a position may still be open → must NOT report success.
     assert ec.main(["--yes"]) == 1
@@ -304,7 +308,9 @@ def test_unknown_state_makes_main_exit_nonzero(monkeypatch):
 
 def test_unknown_surfaced_in_notification():
     captured = []
-    broker = StateBroker(states={"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")})
+    broker = StateBroker(
+        states={"BTC/USDT:USDT": PositionQuery(PositionStatus.UNKNOWN, error="boom")}
+    )
     emergency_close_all(
         broker,
         symbols=["BTC/USDT:USDT"],

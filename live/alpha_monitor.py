@@ -40,16 +40,16 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
 import numpy as np
 
-
 # ---------------------------------------------------------------------------
 # Public API types
 # ---------------------------------------------------------------------------
+
 
 class HealthState(str, Enum):
     GREEN = "green"
@@ -60,6 +60,7 @@ class HealthState(str, Enum):
 @dataclass
 class MonitorSnapshot:
     """State returned by AlphaMonitor.update() after ingesting one bar."""
+
     state: HealthState
     n_bars: int
     cusum_alarm: bool
@@ -78,6 +79,7 @@ class MonitorSnapshot:
 # ---------------------------------------------------------------------------
 # AlphaMonitor
 # ---------------------------------------------------------------------------
+
 
 class AlphaMonitor:
     """Sequential monitor for TSMOM live alpha decay.
@@ -160,8 +162,8 @@ class AlphaMonitor:
         # Uses backtest_mean as the fixed null-hypothesis reference, NOT an
         # adaptive running mean — an adaptive mean would track any real drift
         # and suppress the test statistic even under genuine decay.
-        self._ph_cum: float = 0.0   # cumulative sum of (r - μ₀ + δ)
-        self._ph_max: float = 0.0   # running maximum of _ph_cum
+        self._ph_cum: float = 0.0  # cumulative sum of (r - μ₀ + δ)
+        self._ph_max: float = 0.0  # running maximum of _ph_cum
 
     # ------------------------------------------------------------------
     # Public interface
@@ -219,7 +221,9 @@ class AlphaMonitor:
             "cusum_alarm": snap.cusum_alarm,
             "cusum_pos": round(snap.cusum_pos, 8),
             "cusum_neg": round(snap.cusum_neg, 8),
-            "rolling_sharpe": round(snap.rolling_sharpe, 4) if snap.rolling_sharpe is not None else None,
+            "rolling_sharpe": (
+                round(snap.rolling_sharpe, 4) if snap.rolling_sharpe is not None else None
+            ),
             "backtest_ci_low": round(snap.ci_low, 4),
             "backtest_ci_high": round(snap.ci_high, 4),
             "rolling_below_ci": snap.rolling_below_ci,
@@ -288,7 +292,7 @@ class AlphaMonitor:
         """
         self._ph_cum += r - self.backtest_mean + self.ph_delta
         self._ph_max = max(self._ph_max, self._ph_cum)
-        ph_stat = self._ph_max - self._ph_cum   # always ≥ 0
+        ph_stat = self._ph_max - self._ph_cum  # always ≥ 0
 
         alarm = ph_stat > self.ph_lambda
         return alarm, ph_stat
@@ -297,6 +301,7 @@ class AlphaMonitor:
 # ---------------------------------------------------------------------------
 # Convenience factory calibrated from backtest significance output
 # ---------------------------------------------------------------------------
+
 
 def from_significance_report(
     sig_report: dict,
@@ -327,6 +332,7 @@ def from_significance_report(
 # ARL calibration helper (for threshold tuning in research)
 # ---------------------------------------------------------------------------
 
+
 def cusum_arl_threshold(
     sigma: float,
     target_arl: float,
@@ -350,7 +356,7 @@ def cusum_arl_threshold(
     # ARL ≈ exp(2 * k * h / sigma^2) → h = log(ARL) * sigma^2 / (2 * k)
     if k < 1e-15:
         raise ValueError("sigma or k_multiplier too small")
-    h = math.log(max(target_arl, 2.0)) * (sigma ** 2) / (2.0 * k)
+    h = math.log(max(target_arl, 2.0)) * (sigma**2) / (2.0 * k)
     return k, h
 
 

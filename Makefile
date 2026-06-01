@@ -1,6 +1,7 @@
 # Common operator commands for the trading engine.
 #   make            # list targets (same as `make help`)
 #   make run        # run the TSMOM daemon locally (dry-run / testnet)
+#   make dryrun     # keyless forward dry-run of the live loop
 #   make test       # run the test suite
 #   make backtest   # run a backtest
 #   make deploy     # update + restart via scripts/deploy.sh
@@ -12,7 +13,7 @@ PORT   ?= 8080
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install run dashboard monitor test backtest backup smoke \
+.PHONY: help install run dryrun dashboard monitor test backtest backup smoke \
         deploy logs docker-build docker-up docker-down fmt lint
 
 help: ## List available targets
@@ -25,6 +26,9 @@ install: ## Install production dependencies into the active environment
 
 run: ## Run the TSMOM daemon locally (dry-run on testnet)
 	$(PYTHON) run_tsmom_daemon.py
+
+dryrun: ## Keyless forward dry-run of the live loop (override: make dryrun ARGS="--days 90")
+	$(PYTHON) run_dryrun.py $(ARGS)
 
 dashboard: ## Serve the FastAPI dashboard on $(PORT)
 	$(PYTHON) -m uvicorn app:app --host 0.0.0.0 --port $(PORT)

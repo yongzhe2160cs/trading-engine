@@ -122,10 +122,11 @@ def log_event(
     fall back to ``"info"``. Never raises.
     """
     now = (clock or _utcnow)()
+    level_name = _coerce_level(level)
     record = {
         "ts": now.isoformat(),
         "epoch": now.timestamp(),
-        "level": _coerce_level(level),
+        "level": level_name,
         "component": str(component),
         "event": str(event),
     }
@@ -151,7 +152,7 @@ def log_event(
         _log.warning(f"obs_log write failed for {event!r}: {e}")
 
     # Mirror to the human logger so console/file operators see it too.
-    getattr(_log, record["level"], _log.info)(f"[{component}] {event} {fields}")
+    getattr(_log, level_name, _log.info)(f"[{component}] {event} {fields}")
     return record
 
 

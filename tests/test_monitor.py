@@ -243,7 +243,11 @@ def test_open_state_still_matches(monkeypatch):
         mon_mod, "load_state", lambda: {"BTC/USDT:USDT": _pos("BTC/USDT:USDT", "long", 1.0)}
     )
     broker = _StateBroker(
-        {"BTC/USDT:USDT": PositionQuery(PositionStatus.OPEN, position={"side": "long", "contracts": 1.0})}
+        {
+            "BTC/USDT:USDT": PositionQuery(
+                PositionStatus.OPEN, position={"side": "long", "contracts": 1.0}
+            )
+        }
     )
     mon = HealthMonitor(broker=broker, symbols=["BTC/USDT:USDT"])
     assert mon.check_positions_match().ok
