@@ -33,6 +33,10 @@ permissions:
   contents: read
   # CodeQL uploads its findings to the repo's Security tab (code scanning alerts).
   security-events: write
+  # The analyze step reads the workflow-run via the Actions API to attach run
+  # metadata to the SARIF upload; without this it fails with
+  # "Resource not accessible by integration" on get-a-workflow-run.
+  actions: read
 
 jobs:
   analyze:

@@ -47,7 +47,10 @@ class TestEwmaVol:
         close = _const_price(n=100, val=100.0)
         v = ewma_vol(close, lam=0.94, bars_per_year=8760)
         valid = v.dropna()
-        assert (valid == pytest.approx(0.0, abs=1e-10)).all()
+        # Element-wise tolerance check: `Series == pytest.approx(scalar)` does
+        # not evaluate element-wise (pandas intercepts `==`, the approx fallback
+        # collapses to a single bool), so compare magnitudes directly.
+        assert (valid.abs() <= 1e-10).all()
 
     def test_no_lookahead(self):
         """EWMA vol at bar t must not use return at bar t.
