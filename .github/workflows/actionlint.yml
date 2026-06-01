@@ -1,0 +1,46 @@
+name: Lint workflows
+
+# Static-lint the GitHub Actions workflow files themselves. The other linters
+# cover everything *except* the workflow YAML semantics:
+#   hadolint   → Dockerfile
+#   shellcheck → scripts/*.sh
+#   ruff/black/mypy → Python
+#   trivy/codeql   → security
+# actionlint catches workflow-specific bugs that plain YAML parsing misses:
+# bad `runs-on` labels, invalid `${{ }}` expressions, undefined `needs:`,
+# shellcheck findings inside `run:` blocks, deprecated syntax, etc.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/**"
+  pull_request:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+concurrency:
+  group: actionlint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # rhysd/actionlint ships a reviewdog-free runner action. Pinned to a
+      # release tag (Dependabot's github-actions ecosystem will bump it).
+      - name: Run actionlint
+        uses: rhysd/actionlint@v1.7.12
+        with:
+          # Fail the job on any error (the default), and also lint the bundled
+          # shellcheck inside run: steps.
+          fail_on_error: true
