@@ -30,8 +30,13 @@ from config.validate import validate_config
 from live.reconcile import _exchange_side, _exchange_size, _query_position
 from live.state import load_state
 from utils.logger import get_logger
+from utils.obs_log import log_event
 
 log = get_logger("preflight")
+
+# Component tag for the structured launch go/no-go events emitted by
+# assert_preflight (see utils.obs_log + GET /api/logs?component=preflight).
+_OBS = "preflight"
 
 # Minimum tradeable balance (USDT). Below this, position sizing rounds to dust
 # and fees dominate — refuse to start.
@@ -223,16 +228,38 @@ def assert_preflight(broker, **kwargs) -> list:
     for r in results:
         if r.passed:
             log.info(f"[green]{r}[/green]")
+            level = "info"
         elif r.critical:
             log.error(f"[red]{r}[/red]")
+            level = "error"
         else:
             log.warning(f"[yellow]{r}[/yellow]")
+            level = "warning"
+        # One event per check: preflight runs once at startup, so the full
+        # checklist (≈6 checks) is a bounded, complete go/no-go audit record.
+        log_event(
+            _OBS,
+            "preflight_check",
+            level=level,
+            name=r.name,
+            passed=r.passed,
+            critical=r.critical,
+            detail=r.detail,
+        )
 
     if failed:
         names = ", ".join(r.name for r in failed)
+        log_event(
+            _OBS,
+            "preflight_failed",
+            level="critical",
+            n_failed=len(failed),
+            failed=[r.name for r in failed],
+        )
         raise PreflightError(
             f"Pre-flight FAILED ({len(failed)} critical check(s): {names}) — "
             f"refusing to start. Fix the above and retry."
         )
     log.info("[green]Pre-flight passed — clear to start.[/green]")
+    log_event(_OBS, "preflight_passed", n_checks=len(results))
     return results
