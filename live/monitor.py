@@ -30,7 +30,7 @@ from pathlib import Path
 from config.settings import SYMBOLS, POLL_INTERVAL_SEC, LOG_DIR, TESTNET
 from live.heartbeat import read_heartbeat, heartbeat_age_seconds
 from live.state import load_state
-from live.reconcile import _exchange_side, _exchange_size, _size_mismatch
+from live.reconcile import _exchange_side, _exchange_size, _query_position, _size_mismatch
 from utils.logger import get_logger
 from utils.notifier import notify as _default_notify
 
@@ -148,10 +148,18 @@ class HealthMonitor:
         mismatches: list[str] = []
 
         for sym in sorted(symbols):
+            # ``_query_position`` distinguishes a genuinely flat book from an
+            # unreadable exchange (API error → "unknown"). The lossy
+            # ``get_position`` collapses an error to ``None``, which would be
+            # mis-reported below as "exchange flat" — a false mismatch alert
+            # claiming the position vanished when we simply couldn't read it.
             try:
-                live = self.broker.get_position(sym)
+                status, live = _query_position(self.broker, sym)
             except Exception as e:
                 mismatches.append(f"{sym}: exchange query failed ({e})")
+                continue
+            if status == "unknown":
+                mismatches.append(f"{sym}: exchange state unreadable (API error) — could not verify")
                 continue
             stored = local.get(sym)
 
