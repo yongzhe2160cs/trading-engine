@@ -7,7 +7,7 @@
 #   .venv-ml/bin/pip install --only-binary=:all: -r requirements-ml.txt
 #
 lightgbm>=4.6,<5
-scikit-learn>=1.8.0,<2
+scikit-learn>=1.9.0,<2
 numpy>=1.26,<2.2
 pandas>=2.0,<2.3
 python-dotenv>=1.0
