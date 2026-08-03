@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       # github/codeql-action is GitHub's own first-party action; GitHub ships
       # security fixes to the v3 major and recommends tracking it (rather than an

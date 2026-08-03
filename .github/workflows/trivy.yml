@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       # Fast static scan of the Dockerfile for misconfigurations (no build).
       - name: Trivy — Dockerfile misconfig
